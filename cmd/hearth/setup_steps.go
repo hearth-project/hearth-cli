@@ -29,17 +29,6 @@ func setupHeader() string {
 	return fmt.Sprintf("\nWelcome to Hearth %s\n\nThis sets up %s (%s) from your other machines.\n", version, shortHost(f.Hostname), hw)
 }
 
-// reportProxy says once when this process reaches the server through a
-// proxy it picked by itself.
-func reportProxy(out *setupOut) {
-	if client.AutoProxy != "" && !proxyReported {
-		proxyReported = true
-		out.fact("network", "no direct route to the server; using proxy "+client.AutoProxy+" (remembered)")
-	}
-}
-
-var proxyReported bool
-
 func printRecoveryKey(email, rk string) {
 	fmt.Printf("  %-*s  %s created\n\n"+
 		"Your recovery key, shown once. Store it offline (a password manager), never in a\n"+
@@ -80,13 +69,6 @@ func printSetupSummary(out *setupOut, e *client.Engine, envLeft, withSkill []str
 			// Installed in a directory this terminal's PATH does not have yet.
 			next = append(next, step{"Open a new terminal (this one does not find hearth yet), or run:", fmt.Sprintf("export PATH=\"%s:$PATH\"", filepath.Dir(exe))})
 		}
-	}
-	if n := len(e.LearnPending()); n > 0 {
-		verb := "needs"
-		if n > 1 {
-			verb = "need"
-		}
-		next = append(next, step{fmt.Sprintf("%s here %s your choice:", plural(n, "item", "items"), verb), "hearth learn"})
 	}
 	fmt.Printf("\nHearth is ready on %s.\n", thisAlias(e))
 	if len(next) > 0 {

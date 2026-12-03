@@ -57,10 +57,7 @@ func Decommission(home string) ([]string, error) {
 		done = append(done, name)
 	}
 	step("stop hearth sshd and its authorized_keys block", StopSSHD(home))
-	e := &Engine{Home: home}
-	_, err := e.UninstallShell()
-	step("remove shell hooks", err)
-	_, err = EnsureIdentityRC(home, "")
+	_, err := EnsureIdentityRC(home, "")
 	step("remove identity rc block", err)
 	_, err = RemoveTempCredentials(home, true, nil)
 	step("delete temporary credentials", err)

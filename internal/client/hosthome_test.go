@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/hearth-project/hearth-cli/internal/recipe"
 )
 
 // A workspace on a disk several machines mount: the machine that logged in
@@ -78,7 +76,7 @@ func TestMoveHomeRehomesRC(t *testing.T) {
 	saveJSON(filepath.Join(from, "config.json"), Config{DeviceName: hostKey(), Email: "a@x"})
 	rc := filepath.Join(h, ".bashrc")
 	os.WriteFile(rc, []byte("alias x=y\n"), 0o644)
-	if _, err := recipe.InstallRC(rc, hook); err != nil {
+	if _, err := installRC(rc, hook); err != nil {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Join(from, "opt", "node", "bin"), 0o755)

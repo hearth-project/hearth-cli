@@ -41,15 +41,10 @@ func AgentHomes(home string) map[string]string {
 			out[k] = v
 		}
 	}
-	// Chosen on this machine (hearth agents isolate): wins over the synced one.
-	for k, v := range LocalAgentHomes(home) {
-		out[k] = v
-	}
 	return out
 }
 
-// SetAgentHome records where an agent keeps its config for this user and
-// writes the recipe that exports it inside the workspace.
+// SetAgentHome records where an agent keeps its config for this user.
 func SetAgentHome(home, agent, dir string) error {
 	if _, ok := agentHomeEnv[agent]; !ok {
 		return fmt.Errorf("unknown agent %q", agent)
@@ -72,30 +67,7 @@ func SetAgentHome(home, agent, dir string) error {
 		return err
 	}
 	os.Remove(agentsPath(home))
-	return writeAgentHomesRecipe(home, c.Agents.Homes)
-}
-
-// writeAgentHomesRecipe keeps recipes/agent-homes.toml in step with the
-// configured homes: one env step, scoped to the workspace when there is one.
-func writeAgentHomesRecipe(home string, homes map[string]string) error {
-	var b strings.Builder
-	b.WriteString("# Managed by `hearth agents home`; edits are overwritten.\nname = \"agent-homes\"\ndescription = \"Per-user agent config directories\"\n\n[[step]]\ntype = \"env\"\n")
-	if WorkspaceOf(home) != "" {
-		b.WriteString("scope = [\"${WORKSPACE}\"]\n")
-	}
-	b.WriteString("set = { ")
-	var parts []string
-	for _, agent := range SupportedAgents {
-		if p, ok := homes[agent]; ok {
-			parts = append(parts, fmt.Sprintf("%s = %q", agentHomeEnv[agent], p))
-		}
-	}
-	b.WriteString(strings.Join(parts, ", ") + " }\n")
-	dir := RecipesDir(home)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(dir, "agent-homes.toml"), []byte(b.String()), 0o644)
+	return nil
 }
 
 func agentsPath(home string) string { return filepath.Join(LibraryDir(home), "agents.json") }

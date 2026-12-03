@@ -32,7 +32,7 @@ func userBinDirs() []string {
 		filepath.Join(h, ".local", "bin"), filepath.Join(h, "bin"), filepath.Join(h, ".npm-global", "bin"),
 		filepath.Join(h, ".cargo", "bin"), filepath.Join(h, ".bun", "bin"), filepath.Join(h, ".claude", "local"),
 		filepath.Join(h, ".volta", "bin"), filepath.Join(h, "Library", "pnpm"), filepath.Join(h, ".local", "share", "pnpm"),
-		filepath.Join(h, ".yarn", "bin"), filepath.Join(h, ".codex-mixin", "bin"),
+		filepath.Join(h, ".yarn", "bin"),
 		"/usr/local/bin", "/opt/homebrew/bin",
 	}
 	// nvm and Hearth's own Node installs, newest version first.

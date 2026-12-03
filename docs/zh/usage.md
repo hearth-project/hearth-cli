@@ -18,23 +18,30 @@ hearth onboard status         # 本机完整检查清单和下一步（--json �
 
 接入 `hearth mcp` 后，在**任意 Coding Agent 对话（Codex、Claude Code、AGY）**中都可以直接发现并控制你账号下的其他机器，无需切换终端：
 
-- **`list_machines`**（`online_only?`）：列出所有机器的别名、在线状态、直连/中转路由、OS/架构/GPU 与默认工作目录。
+- **`list_machines`**（`online_only?`, `tag?`）：列出所有机器的别名、在线状态、直连/中转路由、OS/架构/GPU、实时资源快照（GPU 显存/利用率、CPU 负载、内存、磁盘可用空间）、标签与默认工作目录。
 - **`run_on_machine`**（`machine`, `command`, `cwd?`, `env?`, `timeout_sec?`, `max_output_bytes?`）：在目标机（或 `"local"`）同步执行命令，默认工作目录为目标机的 workspace，自动选择直连 SSH 或 WebSocket 中转，返回结构化的 `exit_code`、`timed_out`、`duration_ms`、`route`、`stdout`、`stderr`。
+- **`run_on_machines`**（`machines?`, `tag?`, `all?`, `command`, `cwd?`, `env?`, `timeout_sec?`, `concurrency?`, `max_output_bytes?`）：按显式机器列表、标签或全部在线机器并发批量执行同一条命令，返回汇总计数和每台机器的结构化结果。
 - **`remote_job`**（`machine`, `action`: `start|status|logs|list|stop`, `command?`, `job_id?`, `cwd?`, `env?`, `tail_lines?`, `offset_bytes?`, `force?`）：启动和管理脱离终端的后台长任务（训练、编译、压测等），支持按行数或字节偏移增量读取日志；基于远端 POSIX `sh`（状态存放在 `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/`），远端无需额外部署协议。
+- **`read_remote_file`**（`machine`, `path`, `start_line?`, `limit?`, `max_bytes?`）：只读查看远端文本文件切片（带行号、支持 `~/` 与相对路径，自动检测二进制文件）。
+- **`list_remote_dir`**（`machine`, `path?`, `all?`, `limit?`）：只读列出远端目录内容（默认目标机工作目录）。
 - **`copy_between_machines`**（`source`, `target`, `no_clobber?`, `force?`）：调用 `hearth cp` 在本机与远端机或两台远端机之间并行加密传文件。
 
 在终端里也可以使用等价的 CLI 命令：
 
 ```bash
-hearth machine list                                         # 查看所有机器、GPU 与在线状态
-hearth exec <机器> -- nvidia-smi                            # 同步执行远程命令（也可用 hearth ssh exec）
+hearth machine list [--tag gpu]                             # 查看所有机器：实时 GPU/CPU/内存/磁盘、标签与在线状态
+hearth machine tag <机器> gpu train                         # 添加同步标签（支持 --set / --rm / --clear）
+hearth exec <机器> -- nvidia-smi                            # 单机同步执行远程命令（也可用 hearth ssh exec）
 hearth exec <机器> --cwd /workspace --timeout 60 -- make test
 hearth exec <机器> --env FOO=bar --json -- 'echo $FOO'      # 结构化 JSON 输出
+hearth exec --tag gpu --concurrency 8 -- nvidia-smi         # 按标签并发批量执行（也支持 --all / --machines）
 hearth ssh job start <机器> -- python train.py              # 启动脱离终端的后台任务
 hearth ssh job list <机器>                                  # 列出该机器上的后台任务
 hearth ssh job status <机器> <job-id>                       # 查看状态与退出码
 hearth ssh job logs <机器> <job-id> --tail 100              # 读取尾部日志（或 --offset N 增量读）
 hearth ssh job stop <机器> <job-id> [--force]               # 终止后台任务
+hearth forward <机器> 6006:6006                             # 端口转发（直连 SSH 或自动走 WebSocket 中转）
+hearth forward <机器> --reverse 9000:3000                   # 反向端口转发（远端端口映射到本地）
 hearth ssh -t <机器> -- <交互命令>                           # 需要 PTY 交互时使用
 ```
 
@@ -53,16 +60,16 @@ hearth config --edit         # 用 $EDITOR 打开
 |---|---|
 | `[skills]` | `dir` 指定 skills 唯一副本的存放位置；`resident` 指定常驻给所有 agent 的 skills（其余按需检索） |
 | `[agents]` | `enabled` 启用的 agent（默认 `codex`、`claude`、`agy`）；`[agents.homes]` 每个 agent 的配置目录 |
-| `[learn]` | `ignore` 不再询问的 learn 条目 |
-| `[tools]` | `[[tools.pin]]` 固定 agent CLI 版本；`[[tools.custom]]` 自定义工具的检查/安装命令 |
+| `[ssh]` | SSH 与中转开关、`forward_agent`、`[ssh.tags]` 跨机同步的机器标签 |
 | `[mcp]` | `[mcp.servers.<名字>]` 各 agent 共用的 MCP server |
+| `[teams]` | `share_top`、`use_top`、`follow_updates` 等团队共享策略 |
 | `[usage]` | `share_with` 把本机 skills 使用量分享给哪些团队（可选） |
 
-旧版本分散的 `agents.json`、`tools.json`、`resident.txt`、`learn-ignore.json`、`workspaces.json`、`mcp.toml` 会在第一次运行时自动合并进 `config.toml` 并删除。登录信息（`config.json`）、本机自动更新开关、本机配置了哪些 agent 属于机器本地状态，不在这个文件里。
+登录信息（`config.json`）、本机自动更新开关、本机配置了哪些 agent 属于机器本地状态，不在这个文件里。
 
 ## 4. 凭证与认证文件
 
-凭证作为端到端加密的 secret 保存，新机器在 `setup` 时写回原位置（权限 0600）。
+凭证作为端到端加密的 secret 保存，新机器在 `setup --full` 或按需调用时写回原位置（权限 0600）。为避免账号风控，Hearth **不会**自动采集或跨机同步 Codex / Claude Code / AGY 的订阅 OAuth 登录文件（如 `~/.codex/auth.json`、`~/.claude/.credentials.json`），请在每台机器独立完成登录。
 
 ```bash
 hearth secret list                                     # 只列名字
@@ -72,7 +79,7 @@ hearth secret restore                                  # 立即写回所有文�
 hearth secret exec -- <命令>                           # 以环境变量形式注入大写名字的 secret
 ```
 
-skill 或脚本需要 token 时，不要把真实值写进 skill：放在本地认证文件里（如 `${WORKSPACE}/.config/<工具>/…`），用上面的 `secret set --file` 加密备份，skill 从该文件读取。按需恢复的机器（所有新机器）上，凭证在用到时才取：agent 运行某个 skill 前调用 `hearth` MCP 工具 `prepare_credentials`，或者你执行 `hearth secret use <skill|名字>`（文件权限 0600，`--ttl` 后删除，默认 12 小时，也可以 `hearth secret clean` 立刻删；这台机器不会再上传它们）；`hearth secret exec [--for <skill>] -- <命令>` 只为这一条命令注入环境变量（加 `--for` 时连文件一起，命令结束即删）。凭证值不经过 agent。skill 自带的凭证文件（云 CLI 的 `credentials`、密钥、只有本人可读的文件）不会进明文 library：它们端到端加密同步，在你的其他机器上写回 skill 里。library 其他位置（配置、recipes、agents）发现疑似凭证仍会拒绝上传；确认是文档示例时，在该行加注释 `hearth:allow-secret`。
+skill 或脚本需要 token 时，不要把真实值写进 skill：放在本地认证文件里（如 `${WORKSPACE}/.config/<工具>/…`），用上面的 `secret set --file` 加密备份，skill 从该文件读取。按需恢复的机器（所有新机器）上，凭证在用到时才取：agent 运行某个 skill 前调用 `hearth` MCP 工具 `prepare_credentials`，或者你执行 `hearth secret use <skill|名字>`（文件权限 0600，`--ttl` 后删除，默认 12 小时，也可以 `hearth secret clean` 立刻删；这台机器不会再上传它们）；`hearth secret exec [--for <skill>] -- <命令>` 只为这一条命令注入环境变量（加 `--for` 时连文件一起，命令结束即删）。凭证值不经过 agent。skill 自带的凭证文件（云 CLI 的 `credentials`、密钥、只有本人可读的文件）不会进明文 library：它们端到端加密同步，在你的其他机器上写回 skill 里。library 其他位置（配置、agents）发现疑似凭证仍会拒绝上传；确认是文档示例时，在该行加注释 `hearth:allow-secret`。
 
 skill 把凭证放在自己目录之外时（`~/.config` 下的认证文件、token 缓存），在它的 `SKILL.md` front matter 里声明，Hearth 就会和这个 skill 一起备份：
 
@@ -84,67 +91,9 @@ metadata:
       - ~/.config/uuap/.eac_ugate_token_${HEARTH_USER}
 ```
 
-路径以 `~/`、`${HOME}/`、`${WORKSPACE}/` 或 `/` 开头；`${HEARTH_USER}` 是你 Hearth 账号的用户名（`@` 前面的部分），也可以用通配符。后台同步找到声明的文件，就把它记录成这个 skill 的加密 secret（`skill.<skill>.<文件>`，写回同一路径）；`prepare_credentials` / `hearth secret use <skill>` 会把它们写回 skill 读取的位置。还没有任何机器记录过时，返回信息会列出缺哪些文件，并提示在 skill 能用的机器上执行 `hearth learn`。
+路径以 `~/`、`${HOME}/`、`${WORKSPACE}/` 或 `/` 开头；`${HEARTH_USER}` 是你 Hearth 账号的用户名（`@` 前面的部分），也可以用通配符。后台同步找到声明的文件，就把它记录成这个 skill 的加密 secret（`skill.<skill>.<文件>`，写回同一路径）；`prepare_credentials` / `hearth secret use <skill>` 会把它们写回 skill 读取的位置。
 
-## 5. 记录这台机器的环境（learn）
-
-大部分不用手动做：后台同步每 20 分钟（以及 `hearth setup` 结束时）自动记录新发现的项目，用的是 `hearth learn` 会给的建议（看起来和机器有关的只记给同类机器）：
-
-- skills / agents：本机 agent 里新加的复制进个人库（疑似含凭证的不复制）；
-- 设置：环境变量、CLI 版本、MCP 配置、工作目录里的个人文件等；
-- 凭证（SSH key、git / gh 登录、token 文件、skill 声明的凭证文件）：同样自动记录（端到端加密），不再询问；`hearth learn --auto-credentials=false` 可改为只在执行 `hearth learn` 时由你选择。为避免账号风控，Hearth **不会**自动采集或跨机同步 Codex / Claude Code / AGY 的订阅 OAuth 登录文件；
-- shell：`~/.bashrc` / `~/.zshrc` 里你自己加的部分（去掉发行版默认内容、conda 等工具管理的块和 Hearth 自己的块）以及整个 `~/.bash_aliases`，加密保存。新机器上写到 `<hearth home>/shell/`，在 rc 文件里加一个受管块去 source，不覆盖新机器原有的 rc；新机器 rc 里已有的段落不重复，source 不存在的文件会被跳过。多台机器的修改会合并，在某台机器上删掉的段落会从备份里删掉。`hearth shell show` 查看会保存什么，`hearth shell save` / `restore` 立即执行。
-
-只有两类需要你决定：已经记录过、但本机的副本和备份不同的（可能另一台机器的才是对的），以及没开自动备份时的凭证。`hearth status` 会提示数量，`hearth learn` 处理。关闭自动记录：`config.toml` 里 `[learn] auto = false`；关闭 shell：`[shell] sync = false`。
-
-```bash
-hearth learn                      # 交互式：一张清单列出全部发现，每项带建议（所有机器 / 同类机器），回车保存；--one-by-one 逐项问
-hearth learn --list --json        # 列出发现的凭证、配置、工具、环境变量
-hearth learn --accept id1,id2 --here id3 --never id4 \
-  --step '$ pip install -U uv' --here-step '$ export NCCL_IB_HCA=mlx5' --step '登录 VPN'
-```
-
-- `accept`：所有机器都恢复（SSH key、git 身份、agent 登录、CLI 工具）。
-- `here`：只在同类机器上恢复（按 GPU / 系统自动建机器档案，如 `h800`、`mac`）。
-- `never`：不再询问。
-- `--step` 写命令（新机器上经确认后执行）或文字提醒。
-
-新机器上 `hearth setup` 只恢复其中的文件（凭证、配置）和环境变量；装软件、执行命令、扫码登录这些步骤组成这台机器的**恢复流程**（`hearth recipe plan`），由 agent 用 hearth skill 带着你一步步完成：推荐在另一台已登录 Hearth 的机器上说「恢复 <机器> 的 Codex 环境」（通过 `hearth ssh` 远程执行；`hearth machine list` 能看到每台机器的环境检查），也可以在这台机器上说「用 hearth 恢复这台机器的环境」：先跑每步的检查命令，按 [客户端软件环境安装指南](client-env.md)（`hearth docs env`）安装，再检查，完成后 `hearth recipe done <key>`。这台机器需要不同做法时，agent 会把新做法记回流程（`--here-step` 只给同类机器）。自己在终端执行也可以：`hearth recipe run <key>`，或整体 `hearth recipe apply`（列出全部命令、只问一次）。在任意一台机器上批准过的命令，在你的其他机器上直接执行，不再询问；批准记录端到端加密，服务器无法伪造，命令内容一改就会重新询问。不想共享批准时在 config.toml 设置 `[recipes] share_approvals = false`。机器档案：`hearth machine`（查看）、`hearth machine add <名字> --here`、`hearth machine use <名字>`。
-
-### 扫码登录
-
-在终端里显示二维码的登录（比如通过 DUCX 的 `codex-mixin setup`）是 `tty = true` 的 `manual` 步骤。在 `run` 里写上命令后，`hearth recipe login <key>` 会在你终端的前台运行它，二维码由程序自己画出来；命令成功后运行该步骤的检查并标记完成。环境变量来自 `set`，其中 `${secret:NAME}` 是你的某个 Hearth 密钥，在运行步骤的机器上取值（不会出现在命令行里）。
-
-```toml
-[[step]]
-type = "manual"
-name = "codex-mixin-login"
-text = "登录 codex-mixin（扫码）"
-tty = true
-run = 'PATH="$HOME/.local/bin:$PATH"; codex-mixin setup --no-tui --preset baidu-oneapi --key "$ONEAPI_KEY" --quota-username me --codex-mode custom'
-set = { ONEAPI_KEY = "${secret:ONEAPI_KEY}", https_proxy = "http://proxy.example.com:8080" }
-done_when = 'PATH="$HOME/.local/bin:$PATH"; codex-mixin doctor --no-tui | grep -q "doctor: ok"'
-```
-
-agent 恢复另一台机器、走到这样的步骤时，不会在聊天里显示二维码：它执行 `hearth recipe login <key> --on <机器>`，先确认那台机器能运行这个步骤，再打印出一条命令交给你：
-
-```bash
-hearth ssh -t gpu-a -- 'PATH="$HOME/.local/bin:$PATH"; exec hearth recipe login learned/5dc36cca78'
-```
-
-在你自己的终端里运行它，扫那里画出的二维码，然后告诉 agent，它会检查结果。`hearth recipe login <key> --print` 在终端里也只打印命令；不带 `--on` 时在本机运行。只能运行计划里这类步骤（目标机器上的 Hearth 要有 `recipe login`：`hearth self-update`）。
-
-### 组织默认配置
-
-管理员可以在服务器上发布全员通用的配方（如内部工具安装、代理、SSO token 位置），`setup` 时自动拿到并与你自己的配方一起执行：
-
-```bash
-hearth site status                   # 本机拿到的站点配置
-hearth site pull                     # 立即刷新
-hearth site disable <配方>           # 不对我执行某个站点配方（随账号同步）
-```
-
-## 6. skills、agents 与团队
+## 5. skills、agents 与团队
 
 ```bash
 hearth lib import codex               # 把本机 agent（codex / claude / comate）已有的 skills / agents 收进 library
@@ -219,7 +168,7 @@ hearth status                         # “updated in the last 7 days: bench v1 
 - **发布。** 维护者用 `hearth lib publish skill <name> --team <team>` 发布新版本；你最常用的 5 个 skill 和 agent 在内容变化时自动重新发布（`share_top`），其他的需要手动发布。
 - **新修改、旧副本与更新。** 自动共享会在本机内容相对上次发布或采纳的版本发生变化时发布；新的修改会成为最新版本（最后写入者赢）。本机没有变化时，不会拿旧副本覆盖新版本，而是自动用团队最新版替换本机旧副本。团队里已删除的包不会被自动重新创建。每次心跳还会返回团队包版本摘要；其他机器一发布，在线 daemon 就会立即同步 library 并重新渲染 agent，不再等 20 分钟的轮询。
 
-## 7. Agent
+## 6. Agent
 
 ```bash
 hearth agents list                                   # 支持的与已启用的 agent（默认 codex、claude、agy）
@@ -229,7 +178,7 @@ hearth lib mcp-install                               # 为所有已启用 agent�
 hearth onboard install-skill                         # 给本机 agent 安装 / 更新 hearth skill
 ```
 
-## 8. 账号与设备
+## 7. 账号与设备
 
 ```bash
 hearth device list | revoke <id>       # 设备丢失时撤销

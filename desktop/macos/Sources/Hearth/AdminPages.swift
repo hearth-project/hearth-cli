@@ -27,9 +27,8 @@ struct AdminDashboardPage: View {
             KPI(title: "用户", value: "\(s.Users ?? 0)", icon: "person.2", tint: Theme.blue)
             KPI(title: "30 天活跃", value: "\(s.ActiveUsers30d ?? 0)", icon: "waveform.path.ecg", tint: Theme.ok)
             KPI(title: "在线设备", value: "\(o.online_devices ?? 0) / \(s.Devices ?? 0)", icon: "desktopcomputer", tint: Theme.ok)
-            KPI(title: "会话", value: "\(s.Sessions ?? 0)", icon: "bubble.left.and.bubble.right", tint: Theme.blue)
             KPI(title: "团队包", value: "\(s.Packages ?? 0)", icon: "shippingbox", tint: Theme.accent)
-            KPI(title: "占用空间", value: Fmt.bytes((s.SessionBytes ?? 0) + (s.LibraryBytes ?? 0) + (s.PackageBytes ?? 0)), icon: "externaldrive", tint: Theme.slate)
+            KPI(title: "占用空间", value: Fmt.bytes((s.LibraryBytes ?? 0) + (s.PackageBytes ?? 0)), icon: "externaldrive", tint: Theme.slate)
         }
         CardRow(spans: [1, 1, 1]) {
             Panel(title: "每日上传") {
@@ -125,7 +124,7 @@ struct AdminUsersPage: View {
                 if let u = pendingDelete { Task { await store.call("DELETE", "/v1/admin/users/\(adminPath(u.email))", done: "已删除 \(u.email)") } }
                 pendingDelete = nil
             }
-        } message: { Text("会话、凭证和设备都会被清除，不能恢复。") }
+        } message: { Text("资料库、凭证和设备都会被清除，不能恢复。") }
         .confirmationDialog("下线 \(pendingRevoke?.email ?? "") 的全部设备？", isPresented: Binding(get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }), titleVisibility: .visible) {
             Button("下线全部设备", role: .destructive) {
                 if let u = pendingRevoke { Task { await store.call("POST", "/v1/admin/users/\(adminPath(u.email))/revoke-devices", done: "已下线 \(u.email) 的设备") } }
@@ -145,7 +144,7 @@ struct AdminUsersPage: View {
                     if u.status == "disabled" { Badge(text: "已停用", color: Theme.bad) }
                     if !(u.online ?? []).isEmpty { Badge(text: "在线 \(u.online!.count)", color: Theme.ok) }
                 }
-                Text("\(u.devices ?? 0) 台设备 · \(u.sessions ?? 0) 个会话 · 最近 \(AdminFmt.ago(u.last_seen))")
+                Text("\(u.devices ?? 0) 台设备 · 最近 \(AdminFmt.ago(u.last_seen))")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
@@ -235,7 +234,7 @@ struct UserDevicesSheet: View {
                     Text(d.alias?.isEmpty == false ? d.alias! : d.name).font(.system(size: 13, weight: .medium))
                     if d.alias?.isEmpty == false { Text(d.name).font(.system(size: 11)).foregroundStyle(.tertiary) }
                 }
-                Text([d.ip, d.version.map { "v" + $0 }, "\(d.sessions ?? 0) 个会话"].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([d.ip, d.version.map { "v" + $0 }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()

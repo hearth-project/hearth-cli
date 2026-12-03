@@ -393,8 +393,8 @@ func (s *Server) handleAccountUsage(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, api.AccountUsage{Used: u.Used(), Quota: u.QuotaBytes, Sessions: u.Sessions,
-		SessionBytes: u.SessionBytes, LibraryBytes: u.LibraryBytes, SecretBytes: u.SecretBytes, Devices: u.Devices})
+	writeJSON(w, http.StatusOK, api.AccountUsage{Used: u.Used(), Quota: u.QuotaBytes,
+		LibraryBytes: u.LibraryBytes, SecretBytes: u.SecretBytes, Devices: u.Devices})
 }
 
 // ServerStats summarises the whole deployment.

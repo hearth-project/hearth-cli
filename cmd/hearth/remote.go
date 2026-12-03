@@ -146,8 +146,9 @@ func deviceHardwareSummary(d api.Device) string {
 	return hw
 }
 
-// listMachinesSummary formats all active machines in the account for MCP/CLI.
-func listMachinesSummary(_ context.Context, e *client.Engine, onlineOnly bool) (string, error) {
+// listMachinesSummary formats active machines in the account for MCP/CLI,
+// including tags and live GPU/CPU/RAM/disk resources from recent heartbeats.
+func listMachinesSummary(_ context.Context, e *client.Engine, onlineOnly bool, tag string) (string, error) {
 	ds, err := e.API.Devices()
 	if err != nil {
 		return "", err
@@ -180,6 +181,9 @@ func listMachinesSummary(_ context.Context, e *client.Engine, onlineOnly bool) (
 		if onlineOnly && !isOnline {
 			continue
 		}
+		if tag != "" && !client.HasTag(e.Home, d, tag) {
+			continue
+		}
 		count++
 		alias := aliases[d.ID]
 		if alias == "" {
@@ -207,10 +211,26 @@ func listMachinesSummary(_ context.Context, e *client.Engine, onlineOnly bool) (
 		if ws == "" {
 			ws = "-"
 		}
-		fmt.Fprintf(&b, "- %s (%s)%s | %s | %s | hw: %s | workspace: %s | id: %s\n",
-			alias, d.Name, selfTag, state, sshInfo, deviceHardwareSummary(d), ws, d.ID[:min(8, len(d.ID))])
+		tags := client.DeviceTags(e.Home, d)
+		tagPart := ""
+		if len(tags) > 0 {
+			tagPart = " | tags: " + strings.Join(tags, ",")
+		}
+		resSummary := client.FormatResourceMap(d.Health["resources"])
+		if resSummary == "" && isSelf {
+			resSummary = client.FormatResources(client.SampleResources(e.Home))
+		}
+		resPart := ""
+		if resSummary != "" {
+			resPart = " | res: " + resSummary
+		}
+		fmt.Fprintf(&b, "- %s (%s)%s | %s | %s | hw: %s%s%s | workspace: %s | id: %s\n",
+			alias, d.Name, selfTag, state, sshInfo, deviceHardwareSummary(d), tagPart, resPart, ws, d.ID[:min(8, len(d.ID))])
 	}
 	if count == 0 {
+		if tag != "" {
+			return fmt.Sprintf("No matching machines found with tag %q.", tag), nil
+		}
 		if onlineOnly {
 			return "No online machines found.", nil
 		}
@@ -694,23 +714,30 @@ func copyBetweenMachines(ctx context.Context, e *client.Engine, req mcpserver.Co
 	return text, nil
 }
 
-// sshExecCmd provides non-interactive remote command execution:
-// `hearth ssh exec <machine> [--cwd ...] [--timeout ...] [--env K=V] [--json] -- <command...>`
-// Also mounted at top-level as `hearth exec`.
+// sshExecCmd provides non-interactive remote command execution on one machine
+// or concurrently across multiple machines (--all / --machines / --tag):
+// `hearth exec <machine> -- <command...>`
+// `hearth exec --all -- <command...>`
+// `hearth exec --machines a,b -- <command...>`
+// `hearth exec --tag gpu -- <command...>`
+// Also mounted under `hearth ssh exec`.
 func sshExecCmd(use string) *cobra.Command {
-	var cwd string
-	var timeoutSec, maxBytes int
-	var envPairs []string
-	var asJSON bool
+	var cwd, tag string
+	var timeoutSec, maxBytes, concurrency int
+	var envPairs, machines []string
+	var asJSON, allMachines bool
 	c := &cobra.Command{
-		Use:   use + " <machine> -- <command...>",
-		Short: "Run a non-interactive command on another machine with structured output and timeout",
-		Long: "Executes a command on another Hearth machine over managed SSH (direct or relay automatically),\n" +
-			"with optional working directory, timeout, and environment variables.\n\n" +
+		Use:   use + " [machine] -- <command...>",
+		Short: "Run a non-interactive command on one machine or concurrently across many (--all / --machines / --tag)",
+		Long: "Executes a command on one or more Hearth machines over managed SSH (direct or relay automatically),\n" +
+			"with optional working directory, timeout, environment variables, and bounded concurrency.\n\n" +
 			"  hearth exec gpu-a -- nvidia-smi\n" +
 			"  hearth exec gpu-a --cwd /workspace/app --timeout 120 -- pytest -q\n" +
+			"  hearth exec --all -- uptime\n" +
+			"  hearth exec --machines gpu-a,gpu-b -- nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader\n" +
+			"  hearth exec --tag gpu --concurrency 4 -- df -h\n" +
 			"  hearth ssh exec gpu-a --json -- uname -a",
-		Args: cobra.MinimumNArgs(2),
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			e, err := engine()
 			if err != nil {
@@ -723,6 +750,39 @@ func sshExecCmd(use string) *cobra.Command {
 					return fmt.Errorf("invalid --env %q (expected KEY=VALUE)", kv)
 				}
 				envMap[k] = v
+			}
+
+			batchMode := allMachines || len(machines) > 0 || strings.TrimSpace(tag) != ""
+			if batchMode {
+				command := strings.Join(args, " ")
+				res, err := runOnMachines(cmd.Context(), e, mcpserver.BatchExecRequest{
+					Machines:       machines,
+					Tag:            tag,
+					All:            allMachines,
+					Command:        command,
+					Cwd:            cwd,
+					TimeoutSec:     timeoutSec,
+					Env:            envMap,
+					Concurrency:    concurrency,
+					MaxOutputBytes: maxBytes,
+				})
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					b, _ := json.MarshalIndent(res, "", "  ")
+					fmt.Println(string(b))
+				} else {
+					os.Stdout.WriteString(formatBatchCLI(res))
+				}
+				if res.Failed > 0 {
+					os.Exit(1)
+				}
+				return nil
+			}
+
+			if len(args) < 2 {
+				return fmt.Errorf("expected <machine> and <command...>, or pass --all / --machines / --tag")
 			}
 			// Join command args: single arg is passed as a shell command string,
 			// multiple args are joined with spaces so `hearth exec host -- ls -la` works naturally.
@@ -764,11 +824,15 @@ func sshExecCmd(use string) *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().StringVar(&cwd, "cwd", "", "working directory on the target machine")
-	c.Flags().IntVar(&timeoutSec, "timeout", defaultExecTimeoutSec, "timeout in seconds (max 600)")
-	c.Flags().IntVar(&maxBytes, "max-bytes", defaultMaxOutputBytes, "max stdout/stderr bytes to capture")
+	c.Flags().StringVar(&cwd, "cwd", "", "working directory on the target machine(s)")
+	c.Flags().IntVar(&timeoutSec, "timeout", defaultExecTimeoutSec, "per-machine timeout in seconds (max 600)")
+	c.Flags().IntVar(&maxBytes, "max-bytes", defaultMaxOutputBytes, "max stdout/stderr bytes to capture per machine")
 	c.Flags().StringArrayVarP(&envPairs, "env", "e", nil, "environment variable KEY=VALUE (repeatable)")
 	c.Flags().BoolVar(&asJSON, "json", false, "output structured JSON")
+	c.Flags().BoolVar(&allMachines, "all", false, "run concurrently on all online machines in this account")
+	c.Flags().StringSliceVar(&machines, "machines", nil, "comma-separated list of target machines for concurrent batch execution")
+	c.Flags().StringVar(&tag, "tag", "", "run concurrently on all online machines carrying this tag")
+	c.Flags().IntVar(&concurrency, "concurrency", defaultBatchConcurrency, "max parallel executions in batch mode (max 20)")
 	return c
 }
 

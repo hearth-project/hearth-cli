@@ -1,5 +1,5 @@
-// Command hearth syncs coding-agent sessions across machines with
-// end-to-end encryption. See docs in the repository README.
+// Command hearth provides a centralized multi-agent skills library and
+// multi-machine remote control with end-to-end encryption. See README.md.
 package main
 
 import (
@@ -53,10 +53,10 @@ func main() {
 		return nil
 	}
 	root.AddCommand(initCmd(), serverCmd(), registerCmd(), loginCmd(), logoutCmd(), statusCmd(),
-		whoamiCmd(), identityCmd(),
-		daemonCmd(), appCmd(), cpCmd(), xferCmd(), transferCmd(), deviceCmd(), setupCmd(), libCmd(), mcpCmd(), secretCmd(), passwdCmd(), recoverCmd(), toolsCmd(),
-		recipeCmd(), doctorCmd(), saveCmd(), envCmd(), upCmd(), mcpConfigCmd(), agentsCmd(),
-		teamCmd(), sourceCmd(), findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), learnCmd(), siteCmd(), docsCmd(), selfUpdateCmd(), configCmd(), machineCmd(), onboardCmd(), recoveryKeyCmd(), sshProxyCmd(), relayAgentCmd(), shellCmd(), sshCmd(), sshExecCmd("exec"))
+		whoamiCmd(),
+		daemonCmd(), appCmd(), cpCmd(), xferCmd(), transferCmd(), deviceCmd(), setupCmd(), libCmd(), mcpCmd(), secretCmd(), passwdCmd(), recoverCmd(),
+		mcpConfigCmd(), agentsCmd(),
+		teamCmd(), sourceCmd(), findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), docsCmd(), selfUpdateCmd(), configCmd(), machineCmd(), onboardCmd(), recoveryKeyCmd(), sshProxyCmd(), relayAgentCmd(), sshCmd(), sshExecCmd("exec"), sshForwardCmd())
 	groupCommands(root)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -198,8 +198,7 @@ func initCmd() *cobra.Command {
 					fmt.Printf("not logged in here yet:  cd %s && hearth setup\n", abs)
 				}
 			}
-			fmt.Println("hearth commands run anywhere inside it use this state. On an account several people share,")
-			fmt.Println("keep your Codex config apart from the shared ~/.codex too:  hearth agents isolate codex")
+			fmt.Println("hearth commands run anywhere inside it use this state.")
 			return nil
 		},
 	}
@@ -298,9 +297,8 @@ func loginCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "login",
 		Short: "Log in and register this machine as a device",
-		Long: "Logs in with the account this machine already knows: an existing login, else the local identity\n" +
-			"(company SSO token cache, Comate login, platform user name) for --email. Only the password is asked for;\n" +
-			"pass --switch to replace another account.",
+		Long: "Logs in with the account this machine already knows: an existing login, $HEARTH_IDENTITY, or\n" +
+			"global git user.email for --email. Only the password is asked for; pass --switch to replace another account.",
 		RunE: func(*cobra.Command, []string) error {
 			home := client.Home()
 			cfg, cfgErr := client.LoadConfig(home)
@@ -316,9 +314,6 @@ func loginCmd() *cobra.Command {
 			if err := prepareServer(server, caCert, insecure); err != nil {
 				return err
 			}
-			// The public site defaults say where this organisation keeps its
-			// SSO token; take them before looking for a local identity.
-			_, _ = client.SiteSyncFrom(home, server)
 			if email == "" {
 				detect := client.DetectIdentity
 				if switchLogin {
@@ -343,24 +338,11 @@ func loginCmd() *cobra.Command {
 					cfg.ExpiresAt > time.Now().Unix() {
 					fmt.Printf("Already logged in as %s on %s (device %s, token valid until %s).\n",
 						cfg.Email, cfg.Server, cfg.DeviceName, time.Unix(cfg.ExpiresAt, 0).Format("2006-01-02 15:04"))
-					_ = client.AutoEnableIdentityLogin(home)
 					return nil
 				}
 			}
 			if device == "" {
 				device, _ = os.Hostname()
-			}
-			// Passwordless path: the server's identity broker holds the same
-			// platform secret this container was given, so possession proves
-			// the account. Anything else falls back to the master password.
-			user, _, _ := strings.Cut(email, "@")
-			if secret, ok := client.PlatformSecret(client.LocalIdentity{Username: user, Email: email}); ok {
-				if nc, err := client.LoginWithIdentity(home, server, email, secret, device); err == nil {
-					fmt.Printf("Logged in as %s on device %s (%s) via the platform identity.\n", nc.Email, nc.DeviceName, nc.DeviceID)
-					return nil
-				} else if st := client.StatusOf(err); st == 0 || st >= 500 {
-					fmt.Fprintf(os.Stderr, "platform identity login unavailable (%v); falling back to the master password\n", err)
-				}
 			}
 			pw, err := readPassword("Master password: ", false)
 			if err != nil {
@@ -370,7 +352,6 @@ func loginCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_ = client.AutoEnableIdentityLogin(home)
 			fmt.Printf("Logged in as %s on device %s (%s). State in %s\n", cfg.Email, cfg.DeviceName, cfg.DeviceID, client.Home())
 			return nil
 		},
@@ -416,70 +397,6 @@ func whoamiCmd() *cobra.Command {
 	}
 }
 
-// identityCmd manages passwordless login through a platform identity
-// broker: the server resolves the account's platform secret and the client
-// proves it holds the same one.
-func identityCmd() *cobra.Command {
-	c := &cobra.Command{
-		Use:   "identity",
-		Short: "Passwordless login through the platform identity broker",
-	}
-	c.AddCommand(&cobra.Command{
-		Use:   "enable",
-		Short: "Upload the platform unlock now (normally automatic)",
-		RunE: func(*cobra.Command, []string) error {
-			home := client.Home()
-			id, ok := client.DetectIdentity(home)
-			if !ok || id.Email == "" {
-				return errors.New("no local identity found; run this inside the workspace of the account")
-			}
-			secret, ok := client.PlatformSecret(id)
-			if !ok {
-				return fmt.Errorf("no platform credential for %s on this container (SYS_USER_NAME=%q); "+
-					"run this inside a job container created for that account", id.Username, os.Getenv("SYS_USER_NAME"))
-			}
-			if err := client.EnableIdentityLogin(home, secret, true); err != nil {
-				return err
-			}
-			fmt.Printf("platform identity login enabled for %s\n", id.Email)
-			return nil
-		},
-	}, &cobra.Command{
-		Use:   "disable",
-		Short: "Stop allowing passwordless login for this account",
-		RunE: func(*cobra.Command, []string) error {
-			if err := client.DisableIdentityLogin(client.Home()); err != nil {
-				return err
-			}
-			fmt.Println("platform identity login disabled")
-			return nil
-		},
-	}, &cobra.Command{
-		Use:   "status",
-		Short: "Show whether a platform credential is available on this machine",
-		RunE: func(*cobra.Command, []string) error {
-			home := client.Home()
-			id, ok := client.DetectIdentity(home)
-			if !ok {
-				fmt.Println("local identity: not found")
-				return nil
-			}
-			_, has := client.PlatformSecret(id)
-			who := id.Email
-			if who == "" {
-				who = id.Username + " (no mail domain known)"
-			}
-			fmt.Printf("local identity: %s (%s)\n", who, id.Source)
-			fmt.Printf("platform credential: %v (account user %q)\n", has, os.Getenv("SYS_USER_NAME"))
-			if st, err := client.IdentityServerStatus(home); err == nil {
-				fmt.Printf("hearth identity login: enabled=%v disabled=%v\n", st.Enabled, st.Disabled)
-			}
-			return nil
-		},
-	})
-	return c
-}
-
 func logoutCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "logout",
@@ -502,11 +419,11 @@ func groupCommands(root *cobra.Command) {
 		names     []string
 	}{
 		{"start", "Start here:", []string{"setup", "status", "config"}},
-		{"machines", "Multi-machine control:", []string{"ssh", "exec", "cp", "machine", "device"}},
+		{"machines", "Multi-machine control:", []string{"ssh", "exec", "forward", "cp", "transfer", "machine", "device"}},
 		{"library", "Skills and agents:", []string{"lib", "agents", "team", "mcp-config"}},
-		{"machine", "This machine's setup:", []string{"learn", "recipe", "doctor", "tools", "secret", "up", "init", "daemon", "self-update"}},
+		{"machine", "This machine's setup:", []string{"secret", "init", "daemon", "self-update"}},
 		{"account", "Account:", []string{"login", "logout", "whoami", "passwd", "recover", "recovery-key"}},
-		{"server", "Server (admins):", []string{"server", "site"}},
+		{"server", "Server (admins):", []string{"server"}},
 	}
 	byName := map[string]*cobra.Command{}
 	for _, c := range root.Commands() {
@@ -540,11 +457,11 @@ func groupCommands(root *cobra.Command) {
 	// Aliases and plumbing (agents, scripts): hidden from the list,
 	// documented in docs/cli.md.
 	for _, n := range []string{"mcp", "find", "link", "unlink", "links", "update", "publish", "source",
-		"onboard", "save", "env", "register", "identity"} {
+		"onboard", "register"} {
 		if c := byName[n]; c != nil {
 			c.Hidden = true
 			switch n { // agent plumbing without another documented home
-			case "mcp", "onboard", "save", "env", "register", "identity":
+			case "mcp", "onboard", "register":
 				c.Annotations = map[string]string{"documented": "yes"}
 			}
 		}

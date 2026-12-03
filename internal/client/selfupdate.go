@@ -46,7 +46,7 @@ type UpdateOptions struct {
 	Current string
 }
 
-// releaseRE: the versions the release scripts stamp (0.1.8, 0.1.8-20261125.1200).
+// releaseRE: the versions the release scripts stamp (0.2.0, 0.2.0-20261203.1200).
 var releaseRE = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)(?:-(\d{8})\.(\d{4}))?$`)
 
 func releaseParts(v string) ([]int, bool) {

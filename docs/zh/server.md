@@ -60,42 +60,9 @@ docker compose -f deploy/docker-compose.scale.yml up -d --scale hearth=2      # 
 
 设置 `HEARTH_PUBLIC_URL` 并提供 TLS（`hearth server gencert` 写入数据卷，或前置 HTTPS 反向代理）后才提供安装脚本。
 
-## 站点默认配置（组织内部的配方和文件）
+## 存储间传输服务配置
 
-公司内部的配置（内网 git 地址、代理、模型网关的安装配方、公司 SSO token 的位置）不应该写进开源代码，放在服务器的站点目录里即可。目录默认 `<data>/site`（`--site` 或 `$HEARTH_SITE` 修改），结构与个人 library 相同：
-
-```text
-<data>/site/
-  recipes/*.toml     所有用户的恢复配方（安装工具、写配置、检查、手动步骤）
-  files/client-env.md  客户端软件安装指南的组织补充（镜像、代理、网关配置），`hearth docs env` 打印在通用指南之后
-  files/...          配方安装用的文件（如 ssh 配置模板）
-  learn.json         {"token_files": ["~/.config/sso/token_*"], "identity": {"email_domain": "example.com"}}：登录 token 与本地身份配置
-  net.json           {"proxies": ["http://proxy.example.com:3128"]}：连不上服务器的机器用的代理
-```
-
-- **安装脚本在登录之前就会拉取**（`hearth site pull --server <url>`），之后 `hearth setup`、`hearth recipe apply` 和后台 library 同步（20 分钟）时刷新；接口 `GET /v1/site` 默认不需要登录（内容不变时返回 304），保存在 `<hearth home>/site`。只想给已登录用户时加 `--site-auth`（此时安装阶段拿不到，登录后才生效）。改目录无需重启服务器，10 秒内生效。
-- 用户自己 library 里同名的配方或文件优先；用户可以 `hearth site disable <配方>` 退出某个站点配方（选择随账号同步）。`hearth site status` 查看本机拿到的内容。
-- 站点配方里执行命令的步骤和个人配方一样，需要用户在每台机器上确认（`--yes`）后才会运行。
-- 站点配方面向所有用户，不要假设某个用户的 secret 名字；依赖 secret 的步骤加 `when_secret = "<名字>"`。
-- 站点内容以明文提供给所有能访问服务器的人（`--site-auth` 时为所有已登录用户），**不要放凭证**；凭证由每个用户自己用 `hearth secret` 保存。
-- 带共享凭证的设置放在 `<data>/transfer.json`，只提供给已登录用户：`hearth transfer` 用的 DataTool 兼容传输服务的地址、token 和路径规则（格式见[使用指南](usage.md#在存储系统之间传大数据)）。文件权限保持 0600；token 对所有能登录的用户可见。
-- `learn.json` 的 `token_files` 也是 `hearth login` / `hearth whoami` 查找本地身份的地方：`identity.email_domain` 把 token 里的用户名拼成账号邮箱，`identity.username_claim` 指定读哪个 JWT claim（默认 `username`）；不配域名时用用户 git email 的域名。建议配上：新机器能直接从 Comate 登录或 SSO token 得出账号，不用再问。
-- `net.json` 的 `proxies`：只能通过代理访问服务器的机器。下载页给出的安装命令连不上时会退回第一个代理（`{ curl --connect-timeout 5 … || curl -x <代理> …; } | sh`），`install.sh` 直连不通时逐个尝试，客户端在 shell 没设代理时也会这样做；能用的代理会记下来（`<home>/net.json`）。`HEARTH_NO_AUTO_PROXY=1` 关闭客户端这一步。
-
-### 通过平台 broker 免密登录
-
-如果平台会往每个作业容器注入用户凭证，可以让服务端把身份校验委托给 broker：
-
-```bash
-hearth server start ... \
-  --identity-broker https://identity.example.com \
-  --identity-broker-key <系统密钥>          # 或 $HEARTH_IDENTITY_BROKER_URL / _KEY
-```
-
-- 服务端请求 `GET <broker>/v3/user/userAuth?userName=<erp>`，带 `Authorization: Bearer <unix-ts>/<hex HMAC-SHA256(key, ts)>`，读取 `data.sk`。系统密钥不会下发到客户端。
-- 不需要用户命令：已登录时 `hearth login`、`hearth setup` 和 daemon 启动会检查一次，容器里有该账号的平台凭证就自动把 vault key 用派生密钥包裹后上传。之后新机器 `hearth login` 用同一凭证做时间戳签名，服务端通过 broker 解析出同一凭证并校验，全程不需要密码。`hearth identity enable` 只用于强制重传/排查。
-- `hearth identity disable` 删除免密路径，且该选择是粘性的：自动检查不会把它重新打开。主密码登录始终可用。
-- **安全边界**：拿到该平台凭证的人可以解开对应账号的 vault；broker 系统密钥可以取任意用户的凭证，必须按 root 级凭据保护。启动 broker 前创建的账号在没执行 `identity enable` 之前不受影响。
+用于集群间大数据传输（`hearth transfer`）的共享配置放在 `<data>/transfer.json`，只提供给已登录用户（`GET /v1/transfer/config`）：包含 DataTool 兼容传输服务的地址、token 和路径规则（格式见[使用指南](usage.md#在存储系统之间传大数据)）。文件权限保持 `0600`；token 对所有能登录的用户可见。
 
 ## 用户与配额
 

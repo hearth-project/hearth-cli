@@ -1,6 +1,6 @@
 ---
 name: hearth
-description: Hearth - centralized multi-agent skills library (Codex, Claude Code, AGY) and multi-machine remote control. Checks whether Hearth is installed and logged in; helps sync and share skills across machines and agents, run commands or detached background jobs on any of the user's machines, copy files between machines, and restore a machine's software environment. Use when the user mentions Hearth, syncing skills across Codex/Claude/AGY, sharing skills with a team, controlling another machine ("在另一台机器跑", "看看 GPU 机器", "远程执行", "传文件到另一台机器", "查看后台任务日志"), or setting up a new machine ("换机器了", "恢复环境", "配置 hearth").
+description: Hearth - centralized multi-agent skills library (Codex, Claude Code, AGY, Comate) and multi-machine remote control. Checks whether Hearth is installed and logged in; helps sync and share skills across machines and agents, inspect live GPU/CPU/RAM/disk resources and machine tags, run synchronous or concurrent batch commands, manage detached background jobs, read remote files/directories, forward ports, and copy files between machines. Use when the user mentions Hearth, syncing skills across Codex/Claude/AGY, sharing skills with a team, controlling other machines ("在另一台机器跑", "看看 GPU 机器", "批量执行", "远程读文件", "端口转发", "传文件到另一台机器", "查看后台任务日志"), or setting up Hearth on a new machine ("换机器了", "配置 hearth").
 ---
 
 # Hearth
@@ -8,7 +8,7 @@ description: Hearth - centralized multi-agent skills library (Codex, Claude Code
 Hearth provides two core capabilities across the user's machines, end-to-end encrypted on a server they or their team host:
 
 1. **Centralized Skills Library (Codex, Claude Code, AGY, Comate)**: store skills once, sync them encrypted across machines, link resident skills into each enabled agent, and search/load additional personal and team skills on demand via MCP.
-2. **Multi-Machine Connectivity & Remote Control**: discover online machines, run synchronous commands with structured output (`exit_code`, `stdout`, `stderr`, timeout), manage detached background jobs (`start`, `status`, `logs`, `list`, `stop`), and transfer files directly between machines — available both as MCP tools inside any coding-agent chat and via the `hearth` CLI.
+2. **Multi-Machine Connectivity & Remote Control**: discover online machines with live resource snapshots (GPU VRAM/utilization, CPU load, RAM, disk free space) and tags, run single-machine or concurrent multi-machine batch commands, manage detached background jobs (`start`, `status`, `logs`, `list`, `stop`), inspect remote files and directories read-only, forward TCP ports (direct SSH or Hearth WebSocket relay), and transfer files directly between machines — available both as MCP tools inside any coding-agent chat and via the `hearth` CLI.
 
 Run the commands or MCP tools yourself and talk to the user in their language. Ask everything you need in one message, with your recommended answers filled in.
 
@@ -29,7 +29,7 @@ command -v hearth && hearth onboard status --json
 
 - `hearth` not found → **A. Install**.
 - `logged_in` is false → **B. Log in and set up this machine**.
-- logged in → **C. Daily use**. If `next` lists open items (daemon not running, MCP not registered, recipe steps to do, things to learn), mention them in one line and offer to fix them; `recipes` in `next` → **D**.
+- logged in → **C. Daily use**. If `next` lists open items (daemon not running, MCP not registered), mention them in one line and offer to fix them.
 
 Re-run `hearth onboard status --json` after each step; it is cheap and is the source of truth.
 
@@ -67,49 +67,58 @@ Keep the curl options exactly as given (a self-signed server's command has `-k`,
    cd <workspace> && hearth setup --invite <code>   # new account on an invite-only server
    ```
 
-   `setup` logs in, sets up SSH keys + relay connectivity, syncs the skills library, registers the Hearth MCP server for Codex, Claude Code, and AGY, and starts the background daemon. Pass `--full` to restore credentials, shell lines, and agent setup immediately instead of on demand. Wait until the user says it finished.
+   `setup` logs in, sets up SSH keys + relay connectivity, syncs the skills library, registers the Hearth MCP server for Codex, Claude Code, and AGY, and starts the background daemon. Pass `--full` to restore credentials and agent setup immediately instead of on demand. Wait until the user says it finished.
 4. Finish following `next` in `onboard status`:
    - MCP integration: if an agent was installed after setup, run `hearth lib mcp-install` (registers `hearth mcp` for Codex, Claude Code, and AGY's `mcp_config.json`).
    - `hearth daemon start` if the daemon is not running.
-   - Software setup: follow **D** if recipe steps remain.
+   - Verify with `hearth machine check`.
 
 ## C. Daily use (logged in)
 
-Settings (skills directory, resident skills, enabled agents, tool versions, MCP servers, SSH options) live in one synced file: `hearth config` shows it, `hearth config --edit` opens it.
+Settings (skills directory, resident skills, enabled agents, MCP servers, SSH options, machine tags) live in one synced file: `hearth config` shows it, `hearth config --edit` opens it.
 
 ### 1. Multi-machine remote control (MCP tools & CLI)
 
 When the `hearth` MCP server is connected (registered automatically for Codex, Claude Code, and AGY), prefer calling the MCP tools directly:
 
-- `list_machines` (`online_only?: bool`) — list all machines in the account with alias, online/offline status, direct or relay SSH route, hardware (OS/arch/GPU), and workspace path.
+- `list_machines` (`online_only?: bool`, `tag?: string`) — list all machines in the account with alias, online/offline status, direct or relay SSH route, hardware (OS/arch/GPU), live resource snapshot (GPU VRAM/utilization, CPU load, RAM, disk free space), tags, and workspace path.
 - `run_on_machine` (`machine`, `command`, `cwd?`, `env?`, `timeout_sec?`, `max_output_bytes?`) — run a short command synchronously on a remote machine (or `"local"`), returning structured `exit_code`, `stdout`, `stderr`, `duration_ms`, and `route` (`direct` / `relay` / `local`). Defaults `cwd` to the remote machine's workspace.
+- `run_on_machines` (`machines?`, `tag?`, `all?`, `command`, `cwd?`, `env?`, `timeout_sec?`, `concurrency?`, `max_output_bytes?`) — run the same command concurrently across multiple machines selected by explicit list, tag, or `all: true` (online SSH-reachable machines), returning per-machine structured results and summary counts.
 - `remote_job` (`machine`, `action`: `start|status|logs|list|stop`, `command?`, `job_id?`, `cwd?`, `env?`, `tail_lines?`, `offset_bytes?`, `force?`) — launch and monitor detached long-running commands (training runs, builds, benchmarks, servers) that survive disconnects.
+- `read_remote_file` (`machine`, `path`, `start_line?`, `limit?`, `max_bytes?`) — read-only slice of a remote text file with line numbers and binary detection.
+- `list_remote_dir` (`machine`, `path?`, `all?`, `limit?`) — read-only directory listing on a remote machine (defaults to its workspace).
 - `copy_between_machines` (`source`, `target`, `force?`, `no_clobber?`) — fast encrypted direct file/directory transfer between this machine and remote machines, or between two remote machines (`machine:/path`).
 
 Equivalent CLI commands (usable in any shell or when MCP is not attached):
 
 ```bash
-hearth ssh                                               # list SSH-reachable machines and aliases
-hearth machine list                                      # all machines, hardware, health status
-hearth exec <machine> -- nvidia-smi                      # run a synchronous command (also: hearth ssh exec)
-hearth exec <machine> --cwd /workspace --timeout 60 -- make test
-hearth ssh job start <machine> -- python train.py        # start a detached background job
-hearth ssh job list <machine>                            # list jobs on that machine
-hearth ssh job status <machine> <job-id>                 # check running/exited + exit code
-hearth ssh job logs <machine> <job-id> --tail 100        # read tail or --offset N --max-bytes M
-hearth ssh job stop <machine> <job-id>                   # terminate a running job
-hearth cp ./local.tar.gz <machine>:/data/                # parallel encrypted file transfer
-hearth cp <src-machine>:/ckpt <dst-machine>:/ckpt        # machine-to-machine copy
-hearth ssh -t <machine> -- <interactive-command>         # interactive terminal when needed
+hearth ssh                                                     # list SSH-reachable machines and aliases
+hearth machine list [--tag <tag>]                              # machines, live resources (GPU/CPU/RAM/disk), tags
+hearth machine tag <machine> gpu prod                          # add synced tags (--set / --rm / --clear)
+hearth exec <machine> -- nvidia-smi                            # synchronous command on one machine
+hearth exec --tag gpu -- nvidia-smi                            # concurrent batch execution by tag
+hearth exec --all --concurrency 8 -- df -h /                   # concurrent batch execution on all online machines
+hearth exec --machines box1,box2 --json -- git status          # concurrent batch execution on explicit list
+hearth ssh job start <machine> -- python train.py              # start a detached background job
+hearth ssh job list <machine>                                  # list jobs on that machine
+hearth ssh job status <machine> <job-id>                       # check running/exited + exit code
+hearth ssh job logs <machine> <job-id> --tail 100              # read tail or --offset N --max-bytes M
+hearth ssh job stop <machine> <job-id>                         # terminate a running job
+hearth forward <machine> 8000:8000                             # local port forward (direct SSH or relay)
+hearth forward <machine> --reverse 9000:3000                   # reverse port forward (remote -> local)
+hearth cp ./local.tar.gz <machine>:/data/                      # parallel encrypted file transfer
+hearth cp <src-machine>:/ckpt <dst-machine>:/ckpt              # machine-to-machine copy
+hearth ssh -t <machine> -- <interactive-command>               # interactive terminal when needed
 ```
 
-Recommended workflow for controlling another machine:
-1. Call `list_machines` (or `hearth machine list`) first to get the exact machine alias and verify it is online.
-2. Use `run_on_machine` / `hearth exec` for fast checks, git status, builds, or quick commands (up to a few minutes).
-3. Use `remote_job` (`action: "start"`) for long-running tasks (> 1–2 minutes) so the conversation stays responsive; poll with `status` and `logs` (using `offset` or `tail_lines`).
-4. Use `copy_between_machines` / `hearth cp` instead of `scp`/`rsync` for moving code, datasets, or checkpoints.
+Recommended workflow for controlling other machines:
+1. Call `list_machines` (optionally with `online_only: true` or `tag`) first to see aliases, online status, and live GPU/CPU/RAM/disk availability.
+2. Prefer `read_remote_file` and `list_remote_dir` for read-only inspection of remote logs, configs, and source files.
+3. Use `run_on_machine` / `hearth exec` for single-machine checks, builds, or quick commands; use `run_on_machines` / `hearth exec --tag|--all|--machines` when checking or updating multiple machines at once.
+4. Use `remote_job` (`action: "start"`) for long-running tasks (> 1–2 minutes) so the conversation stays responsive; poll with `status` and `logs` (using `offset` or `tail_lines`).
+5. Use `copy_between_machines` / `hearth cp` instead of `scp`/`rsync` for moving code, datasets, or checkpoints; suggest `hearth forward <machine> <port>` in the user's terminal for accessing remote TensorBoard, Jupyter, vLLM, or web UIs locally.
 
-### 2. Centralized Skills Library (Codex, Claude Code, AGY)
+### 2. Centralized Skills Library (Codex, Claude Code, AGY, Comate)
 
 Skills are stored once in the Hearth library (`hearth lib skills-dir` shows the location) and rendered/linked into all enabled agents (`codex`, `claude`, `agy`, `comate`):
 
@@ -146,43 +155,10 @@ hearth team use-top [--dry-run]
 hearth team leave <name>
 ```
 
-### 4. Learn this machine's setup
-
-The background daemon automatically records new skills, env vars, CLI versions, and MCP servers every 20 minutes. Review items that need a choice:
-
-```bash
-hearth learn --list --json
-hearth learn --accept id1,id2 --here id3 --never id4 --step '$ pip install -U uv'
-```
-
-### 5. SSH configuration and large transfers
+### 4. SSH configuration, machine management, and large transfers
 
 - `hearth ssh config`: writes Host entries for all reachable machines into `~/.ssh/config` (kept fresh automatically by the daemon) for `ssh`, VS Code / Cursor Remote-SSH, and Codex Desktop.
 - `hearth ssh status | keys | authorize <pubkey|file> | disable`: inspect or manage SSH access.
 - `hearth device list | rename [<machine>] <name> | revoke <id>`: manage devices.
 - `hearth transfer meta | submit | list | status | cancel`: cluster-to-cluster large dataset transfers when configured by the server admin.
-
-## D. Restore this machine's environment
-
-When setting up software on a new machine (or remotely on another machine via `run_on_machine` / `hearth exec`):
-
-1. Read the plan and guide:
-
-   ```bash
-   hearth recipe plan --json
-   hearth docs env
-   uname -sm
-   ```
-
-2. Show pending `todo` steps to the user and ask which to run (recommend all).
-3. For each step, run its `check` first; if it passes, mark `hearth recipe done <key>`. Otherwise run the step (or hand interactive `hearth recipe login <key> --on <machine>` commands to the user for their terminal), verify `check`, then mark done.
-4. Once an agent is installed, run `hearth agents pull <agent>` to link its skills and register Hearth MCP.
-5. Finish with `hearth onboard status --json` and `hearth machine check`.
-
-## Status and troubleshooting
-
-```bash
-hearth status             # overview: account, online machines, SSH, daemon, storage, agents, library, next steps
-hearth status --json      # machine-readable status + daemon heartbeat
-hearth self-update        # update binary from server (daemon also auto-updates every 30 min)
-```
+- `hearth docs env`: software setup reference for Node / Codex CLI / Claude Code on a new machine.

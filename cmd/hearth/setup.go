@@ -14,7 +14,6 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/client"
-	"github.com/hearth-project/hearth-cli/internal/recipe"
 )
 
 // setupCmd is the one-shot "new machine" flow run by install.sh:
@@ -44,12 +43,10 @@ func setupCmd() *cobra.Command {
 			cfg, err := client.LoadConfig(home)
 			if email == "" {
 				// Same as login: the account comes from this machine's local
-				// identity (existing login, SSO token, Comate login, ...).
+				// identity (existing login, $HEARTH_IDENTITY, git user.email).
 				if prepErr := prepareServer(server, caCert, insecure); prepErr != nil {
 					return prepErr
 				}
-				_, _ = client.SiteSyncFrom(home, server)
-				reportProxy(out)
 				detect := client.DetectIdentity
 				if switchLogin {
 					detect = client.DetectLocalIdentity
@@ -167,17 +164,12 @@ func setupCmd() *cobra.Command {
 					}
 				}
 				out.fact("login", "already signed in as "+cfg.Email)
-				_ = client.AutoEnableIdentityLogin(home)
 			case err == nil && !switchLogin:
 				return client.CheckSwitch(home, server, email)
 			case err == nil || errors.Is(err, client.ErrNotLoggedIn):
 				if err := prepareServer(server, caCert, insecure); err != nil {
 					return err
 				}
-				// Organisation defaults are public on the server: take them
-				// before logging in (the installer usually did already).
-				_, _ = client.SiteSyncFrom(home, server)
-				reportProxy(out)
 				if device == "" {
 					device, _ = os.Hostname()
 				}
@@ -199,17 +191,6 @@ func setupCmd() *cobra.Command {
 						return err
 					} else {
 						fmt.Fprintf(os.Stderr, "  %v\n", err)
-					}
-				}
-				if !loggedIn && !create && invite == "" {
-					user, _, _ := strings.Cut(email, "@")
-					if secret, ok := client.PlatformSecret(client.LocalIdentity{Username: user, Email: email}); ok {
-						if nc, err := client.LoginWithIdentity(home, server, email, secret, device); err == nil {
-							cfg, loggedIn = nc, true
-							via = " with this platform's identity (no password needed)"
-						} else if st := client.StatusOf(err); st == 0 || st >= 500 {
-							fmt.Fprintf(os.Stderr, "  platform identity unavailable (%v); asking for the master password\n", err)
-						}
 					}
 				}
 				if !loggedIn {
@@ -241,7 +222,6 @@ func setupCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					_ = client.AutoEnableIdentityLogin(home)
 				}
 				out.fact("login", "signed in"+via)
 				// Record the restore policy before prompting. If naming fails or is
@@ -276,11 +256,6 @@ func setupCmd() *cobra.Command {
 
 			client.RememberSetupWorkspace(home, cfg)
 
-			// Shared account: this person's Codex config and conversations
-			// in their own dir, not in the ~/.codex everybody falls back to.
-			if dir := client.PreferOwnCodexHome(home); dir != "" {
-				out.line("codex home", dir+" (yours; the shared ~/.codex is left alone)")
-			}
 			e, err := engine()
 			if err != nil {
 				return err
@@ -317,11 +292,6 @@ func setupCmd() *cobra.Command {
 				if _, err := client.EnsureUserConfig(home); err != nil {
 					fmt.Println("config:", err)
 				}
-				// Organisation defaults the admin publishes on the server
-				// (internal hosts, gateway recipes, token locations).
-				if _, err := e.SiteSync(); err != nil {
-					fmt.Println("site defaults:", err)
-				}
 			})
 			if libErr != nil {
 				out.warn("library", libErr)
@@ -354,50 +324,8 @@ func setupCmd() *cobra.Command {
 					fmt.Println("secrets:", err)
 					failed++
 				}
-				if rs, err := e.RestoreShell(); err != nil {
-					fmt.Println("shell:", err)
-				} else {
-					for _, r := range rs {
-						if r.Paragraphs > 0 {
-							fmt.Printf("shell: %d paragraph(s) of your %s, sourced from %s\n", r.Paragraphs, r.File.Path, r.Hooked)
-							rcs = append(rcs, r.File.Path)
-						}
-						if len(r.Missing) > 0 {
-							fmt.Printf("shell: not on this machine, skipped: %s\n", joinMax(r.Missing, 4))
-						}
-					}
-				}
-				// Credentials and config files of the recipes, and their shell
-				// environment. Software (agent CLIs, gateways, services) is not
-				// installed here: the hearth skill goes through this machine's
-				// plan with the user (hearth recipe plan).
-				if res, err := e.RunRecipes(nil, recipe.Options{Mode: recipe.Restore}); err != nil {
-					fmt.Println("recipes:", err)
-					failed++
-				} else {
-					for _, r := range res {
-						switch {
-						case r.Op == "applied" && strings.Contains(r.Step, ":file "):
-							secretFiles++
-							fmt.Println(strings.TrimSpace(r.Recipe + " " + r.Step + ": " + r.Detail))
-						case r.Op == "failed" || r.Op == "warn":
-							fmt.Printf("%s %s / %s: %s\n", r.Op, r.Recipe, r.Step, r.Detail)
-							failed++
-						}
-					}
-				}
 			})
 			out.quiet(func() {
-				if plan, err := e.Plan(); err == nil {
-					for _, p := range plan {
-						if p.Status == "todo" && !(p.Type == "check" && p.Why == "optional") {
-							envLeft = append(envLeft, orDefault(p.Name, p.Type))
-						}
-					}
-				}
-				// After the recipes: registering the MCP server creates the
-				// agent's config file (~/.codex/config.toml), which would stop
-				// a recorded one from being restored.
 				if len(client.MachineAgents(home)) == 0 {
 					return // no agent set up here yet
 				}
@@ -504,11 +432,11 @@ func setupCmd() *cobra.Command {
 	c.Flags().BoolVar(&insecure, "insecure", false, "allow plain HTTP to a non-loopback server")
 	c.Flags().BoolVar(&noDaemon, "no-daemon", false, "do not start background sync")
 	c.Flags().StringVar(&alias, "alias", "", "a name for this machine (default: asked in a terminal, proposing e.g. gb-node-e05-13); an offline machine's name continues that machine; hearth device rename changes it")
-	c.Flags().BoolVar(&full, "full", false, "restore everything now (credentials, shell lines, agent setup) instead of on demand")
-	c.Flags().BoolVarP(&yes, "yes", "y", false, "unused: setup no longer runs recipe commands (the hearth skill goes through hearth recipe plan)")
+	c.Flags().BoolVar(&full, "full", false, "restore everything now (credentials and agent setup) instead of on demand")
+	c.Flags().BoolVarP(&yes, "yes", "y", false, "non-interactive (kept for compatibility)")
 	_ = c.Flags().MarkHidden("yes")
 	c.Flags().BoolVar(&noApp, "no-app", false, "on a Mac, do not install the menu bar app [$HEARTH_NO_APP=1]")
-	c.Flags().BoolVar(&noImport, "no-import", false, "do not record this machine for new ones (its skills and agents, new setup items, shell lines)")
+	c.Flags().BoolVar(&noImport, "no-import", false, "do not auto-import this machine's skills and agents into the library")
 	c.Flags().BoolVar(&noRegister, "no-register", false, "never create the account; fail when the login does not exist")
 	c.Flags().StringVar(&team, "team", "", "join a team with this invite code, or create a team of this name (asked in a terminal when you have none)")
 	return c

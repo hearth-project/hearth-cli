@@ -57,9 +57,9 @@ func (d *distState) prepareBundles() error {
 		return fmt.Errorf("invalid offline bootstrap URL")
 	}
 	d.bundles = make(map[string]offlineBundle, len(d.bins))
-	// No site configuration or credentials in the public tar. setup and site
-	// pull use the main HTTPS origin and the certificate inside the installer.
-	script := d.installer(nil, `cp "$(dirname "$0")/hearth" "$tmp"`)
+	// No credentials in the public tar. setup uses the main HTTPS origin and
+	// the certificate inside the installer.
+	script := d.installer(`cp "$(dirname "$0")/hearth" "$tmp"`)
 	for name, bin := range d.bins {
 		b := offlineBundle{binary: bin.path, installer: script}
 		h := sha256.New()

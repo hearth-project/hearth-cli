@@ -61,10 +61,10 @@ enum Actions {
 
         让你的 coding agents 在多台机器之间保持连续工作。
 
-        • 查看所有机器的在线状态、环境和 SSH 连接
-        • 恢复 Codex、Claude Code 和 Comate 的会话与记忆
-        • 管理个人和团队共享的 Skills、Agents 与凭证
-        • 远程恢复机器环境，直接连接其他机器
+        • 查看所有机器的在线状态、资源负载、环境和 SSH 连接
+        • 跨机器集中同步 Codex、Claude Code 和 AGY 的 Skills 与 Agents
+        • 管理个人和团队共享的 Skills、Agents 与加密凭证
+        • 远程执行命令、并发批量运维、读取文件与端口转发
         • 在机器之间高速传输文件和文件夹
         • 在菜单栏快速打开控制台和团队功能
         """

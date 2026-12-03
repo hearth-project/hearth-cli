@@ -23,9 +23,7 @@ var schemaSQL string
 var (
 	errNotFound   = errors.New("not found")
 	errExists     = errors.New("already exists")
-	errGone       = errors.New("session deleted")
 	errConflict   = errors.New("conflict")
-	errLocked     = errors.New("leased by another device")
 	errInvite     = errors.New("invalid, used or expired invite code")
 	errBadRequest = errors.New("bad request")
 )

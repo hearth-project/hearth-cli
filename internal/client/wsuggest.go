@@ -13,7 +13,6 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	mach "github.com/hearth-project/hearth-cli/internal/machine"
-	"github.com/hearth-project/hearth-cli/internal/recipe"
 )
 
 // WorkspaceSuggestion is the working directory proposed for a new machine:
@@ -165,8 +164,8 @@ func rehomeRC(from, to string) {
 		for _, s := range scripts {
 			rel, _ := filepath.Rel(to, s)
 			old := filepath.Join(from, rel)
-			if changed, err := recipe.UninstallRC(rc, old); err == nil && changed {
-				_, _ = recipe.InstallRC(rc, s)
+			if changed, err := uninstallRC(rc, old); err == nil && changed {
+				_, _ = installRC(rc, s)
 			}
 		}
 	}

@@ -80,13 +80,7 @@ func TestMCPToolsEndToEnd(t *testing.T) {
 }
 
 func TestMCPSetupTools(t *testing.T) {
-	var got []string
 	svc := &Service{Sources: []Source{{"library", t.TempDir()}},
-		Recipes: func() string { return "## learned\n[[step]]\ntype = \"manual\"\n" },
-		Propose: func(r, steps, reason string) (string, error) {
-			got = append(got, r, steps, reason)
-			return "42-abc", nil
-		},
 		PrepareCredentials: func(names []string) (string, error) {
 			return "bos: /x/skills/bos/assets/credentials written\n", nil
 		}}
@@ -104,19 +98,10 @@ func TestMCPSetupTools(t *testing.T) {
 	}
 	defer cs.Close()
 	tools, err := cs.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 6 {
+	if err != nil || len(tools.Tools) != 4 {
 		t.Fatalf("tools: %v %v", tools, err)
 	}
-	r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_setup_recipes", Arguments: map[string]any{}})
-	if err != nil || !strings.Contains(r.Content[0].(*mcp.TextContent).Text, "## learned") {
-		t.Fatalf("list_setup_recipes: %v %+v", err, r)
-	}
-	r, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "propose_setup_step", Arguments: map[string]any{
-		"steps": "[[step]]\ntype = \"run\"\nrun = \"npm i -g x\"\n", "reason": "installed x"}})
-	if err != nil || !strings.Contains(r.Content[0].(*mcp.TextContent).Text, "42-abc") || len(got) != 3 || got[2] != "installed x" {
-		t.Fatalf("propose_setup_step: %v %+v %q", err, r, got)
-	}
-	r, err = cs.CallTool(ctx, &mcp.CallToolParams{Name: "prepare_credentials", Arguments: map[string]any{"names": []string{"bos"}}})
+	r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "prepare_credentials", Arguments: map[string]any{"names": []string{"bos"}}})
 	if err != nil || !strings.Contains(r.Content[0].(*mcp.TextContent).Text, "assets/credentials written") {
 		t.Fatalf("prepare_credentials: %v %+v", err, r)
 	}
@@ -166,15 +151,20 @@ func TestMCPTeamSkills(t *testing.T) {
 
 func TestMCPMultiMachineTools(t *testing.T) {
 	var gotExec RemoteExecRequest
+	var gotBatch BatchExecRequest
 	var gotJob RemoteJobRequest
 	var gotCopy CopyRequest
+	var gotRead ReadRemoteFileRequest
+	var gotList ListRemoteDirRequest
+	var gotTag string
 	svc := &Service{
 		Sources: []Source{{"library", t.TempDir()}},
-		ListMachines: func(_ context.Context, onlineOnly bool) (string, error) {
+		ListMachines: func(_ context.Context, onlineOnly bool, tag string) (string, error) {
+			gotTag = tag
 			if onlineOnly {
-				return "gpu-a  online  ssh:direct\n", nil
+				return "gpu-a  online  tags:gpu  ssh:direct\n", nil
 			}
-			return "gpu-a  online  ssh:direct\nlaptop  offline\n", nil
+			return "gpu-a  online  tags:gpu  ssh:direct\nlaptop  offline\n", nil
 		},
 		RunOnMachine: func(_ context.Context, req RemoteExecRequest) (RemoteExecResult, error) {
 			gotExec = req
@@ -187,9 +177,30 @@ func TestMCPMultiMachineTools(t *testing.T) {
 				Stdout:     "NVIDIA H100\n",
 			}, nil
 		},
+		RunOnMachines: func(_ context.Context, req BatchExecRequest) (BatchExecResult, error) {
+			gotBatch = req
+			return BatchExecResult{
+				Total:      2,
+				Succeeded:  1,
+				Failed:     1,
+				DurationMs: 120,
+				Results: []BatchExecItem{
+					{Target: "gpu-a", Result: RemoteExecResult{Machine: "gpu-a", Route: "direct", ExitCode: 0, DurationMs: 50, Stdout: "ok\n"}},
+					{Target: "gpu-b", Error: "offline"},
+				},
+			}, nil
+		},
 		RemoteJob: func(_ context.Context, req RemoteJobRequest) (string, error) {
 			gotJob = req
 			return "job_id: train-1\nstatus: running\n", nil
+		},
+		ReadRemoteFile: func(_ context.Context, req ReadRemoteFileRequest) (string, error) {
+			gotRead = req
+			return "1: hello\n2: world\n", nil
+		},
+		ListRemoteDir: func(_ context.Context, req ListRemoteDirRequest) (string, error) {
+			gotList = req
+			return "d  -  2026-01-01  src\nf  12  2026-01-01  README.md\n", nil
 		},
 		CopyBetweenMachines: func(_ context.Context, req CopyRequest) (string, error) {
 			gotCopy = req
@@ -212,7 +223,7 @@ func TestMCPMultiMachineTools(t *testing.T) {
 	defer cs.Close()
 
 	tools, err := cs.ListTools(ctx, nil)
-	if err != nil || len(tools.Tools) != 7 {
+	if err != nil || len(tools.Tools) != 10 {
 		t.Fatalf("tools: %d %v", len(tools.Tools), err)
 	}
 	call := func(name string, args map[string]any) string {
@@ -224,9 +235,9 @@ func TestMCPMultiMachineTools(t *testing.T) {
 		return r.Content[0].(*mcp.TextContent).Text
 	}
 
-	out := call("list_machines", map[string]any{"online_only": true})
-	if !strings.Contains(out, "gpu-a") || strings.Contains(out, "laptop") {
-		t.Fatalf("list_machines: %s", out)
+	out := call("list_machines", map[string]any{"online_only": true, "tag": "gpu"})
+	if gotTag != "gpu" || !strings.Contains(out, "gpu-a") || strings.Contains(out, "laptop") {
+		t.Fatalf("list_machines: tag=%q out=%s", gotTag, out)
 	}
 	out = call("run_on_machine", map[string]any{
 		"machine":     "gpu-a",
@@ -237,6 +248,31 @@ func TestMCPMultiMachineTools(t *testing.T) {
 	})
 	if gotExec.Machine != "gpu-a" || gotExec.Env["CUDA_VISIBLE_DEVICES"] != "0" || !strings.Contains(out, "NVIDIA H100") || !strings.Contains(out, "route: relay") {
 		t.Fatalf("run_on_machine: %+v\n%s", gotExec, out)
+	}
+	out = call("run_on_machines", map[string]any{
+		"machines":    []string{"gpu-a", "gpu-b"},
+		"command":     "uptime",
+		"concurrency": 2,
+	})
+	if len(gotBatch.Machines) != 2 || gotBatch.Concurrency != 2 || !strings.Contains(out, "1/2 succeeded, 1 failed") || !strings.Contains(out, "=== gpu-b [error] ===") {
+		t.Fatalf("run_on_machines: %+v\n%s", gotBatch, out)
+	}
+	out = call("read_remote_file", map[string]any{
+		"machine":    "gpu-a",
+		"path":       "/work/train.log",
+		"start_line": 1,
+		"limit":      50,
+	})
+	if gotRead.Machine != "gpu-a" || gotRead.Path != "/work/train.log" || !strings.Contains(out, "1: hello") {
+		t.Fatalf("read_remote_file: %+v\n%s", gotRead, out)
+	}
+	out = call("list_remote_dir", map[string]any{
+		"machine": "gpu-a",
+		"path":    "/work",
+		"limit":   100,
+	})
+	if gotList.Machine != "gpu-a" || gotList.Path != "/work" || !strings.Contains(out, "README.md") {
+		t.Fatalf("list_remote_dir: %+v\n%s", gotList, out)
 	}
 	out = call("remote_job", map[string]any{
 		"machine": "gpu-a",

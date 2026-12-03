@@ -10,7 +10,6 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/mcpcfg"
-	"github.com/hearth-project/hearth-cli/internal/tools"
 )
 
 // UserConfig is the one editable file, <library>/config.toml. Machine-local
@@ -58,12 +57,6 @@ func agentsSet(c *library.Config) bool {
 }
 func skillsSet(c *library.Config) bool {
 	return c.Skills != nil && (strings.TrimSpace(c.Skills.Dir) != "" || len(c.Skills.Resident) > 0)
-}
-func learnSet(c *library.Config) bool {
-	return c.Learn != nil && len(c.Learn.Ignore) > 0
-}
-func toolsSet(c *library.Config) bool {
-	return c.Tools != nil && (len(c.Tools.Pins) > 0 || len(c.Tools.Custom) > 0)
 }
 func mcpSet(c *library.Config) bool {
 	return c.MCP != nil && len(c.MCP.Servers) > 0
@@ -130,38 +123,8 @@ func migrateLegacy(home string, c *library.Config) (bool, error) {
 	}
 
 	del("backup.conf")
-
-	if !learnSet(c) {
-		var f learnIgnore
-		if loadJSON(filepath.Join(libDir, "learn-ignore.json"), &f) == nil && len(f.IDs) > 0 {
-			c.Learn = &library.LearnConfig{Ignore: f.IDs}
-			changed = true
-		}
-		del("learn-ignore.json")
-	}
-
-	if !toolsSet(c) {
-		if b, err := os.ReadFile(filepath.Join(libDir, "tools.json")); err == nil {
-			var m struct {
-				Tools []struct {
-					Name, Version, Check, Install string
-				} `json:"tools"`
-			}
-			if json.Unmarshal(b, &m) == nil && len(m.Tools) > 0 {
-				tc := &library.ToolsConfig{}
-				for _, t := range m.Tools {
-					if t.Check == "" && t.Install == "" {
-						tc.Pins = append(tc.Pins, library.ToolPin{Name: t.Name, Version: t.Version})
-					} else {
-						tc.Custom = append(tc.Custom, library.ToolCustom{Name: t.Name, Version: t.Version, Check: t.Check, Install: t.Install})
-					}
-				}
-				c.Tools = tc
-				changed = true
-			}
-			del("tools.json")
-		}
-	}
+	del("learn-ignore.json")
+	del("tools.json")
 
 	// Uncommitted-work snapshots were dropped: their settings go.
 	if c.Workspaces != nil {
@@ -228,44 +191,6 @@ func backupRules(text string) (include, exclude []string, categories map[string]
 		}
 	}
 	return
-}
-
-// LoadTools returns the tool manifest from config.toml [tools], or the old
-// library/tools.json when the section is absent.
-func LoadTools(home string) (*tools.Manifest, error) {
-	if c, err := UserConfig(home); err == nil && toolsSet(&c) {
-		m := &tools.Manifest{}
-		for _, p := range c.Tools.Pins {
-			m.Tools = append(m.Tools, tools.Tool{Name: p.Name, Version: p.Version})
-		}
-		for _, t := range c.Tools.Custom {
-			m.Tools = append(m.Tools, tools.Tool{Name: t.Name, Version: t.Version, Check: t.Check, Install: t.Install})
-		}
-		return m, nil
-	}
-	return tools.Load(filepath.Join(LibraryDir(home), "tools.json"))
-}
-
-// SaveTools writes the manifest into config.toml [tools].
-func SaveTools(home string, m *tools.Manifest) error {
-	c, err := UserConfig(home)
-	if err != nil {
-		return err
-	}
-	tc := &library.ToolsConfig{}
-	for _, t := range m.Tools {
-		if t.Check == "" && t.Install == "" {
-			tc.Pins = append(tc.Pins, library.ToolPin{Name: t.Name, Version: t.Version})
-		} else {
-			tc.Custom = append(tc.Custom, library.ToolCustom{Name: t.Name, Version: t.Version, Check: t.Check, Install: t.Install})
-		}
-	}
-	c.Tools = tc
-	if err := SaveUserConfig(home, c); err != nil {
-		return err
-	}
-	os.Remove(filepath.Join(LibraryDir(home), "tools.json"))
-	return nil
 }
 
 // AddResident keeps newly added skills in the agents' own skill lists: a

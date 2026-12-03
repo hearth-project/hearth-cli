@@ -63,8 +63,6 @@ curl -fsSk https://<server-host>:8787/healthz           # prints ok
 
 Open `https://<server-host>:8787/` in a browser: the download page shows this server's install command, download links and SHA-256 checksums. **Share that address with your colleagues.**
 
-> Company-specific setup (internal git, proxies, install recipes for internal tools, the SSO token location) goes into `$D/site/`; users get it automatically when they install. See [Site defaults](server.md#site-defaults-your-organisations-recipes-and-files).
->
 > Start at boot: with systemd, `hearth server install-service --data $D --addr 0.0.0.0:8787 --public-url https://<server-host>:8787 --registration open` prints a unit; in a container put the `hearth server start …` line in the entrypoint. With `--registration invite`, create a code per new user with `hearth server invite --data $D`.
 
 ---
@@ -85,15 +83,15 @@ The installer:
 4. copies the skills and agents your Codex / Claude Code / AGY / Comate already have into your library (items that look like they hold a credential are listed and left out; `--no-import` skips), so the next machine has them;
 5. starts SSH (with automatic WebSocket relay) and background sync: library (skills, agents, settings) every 20 min and `~/.ssh/config` refresh every 5 min.
 
-The installer installs no other software. On later machines the software is set up by your agent, preferably from another machine (Step 3): it follows your recorded restore flow (`hearth recipe plan`) and the [client software setup guide](client-env.md) to install Node, Codex CLI, Claude Code, codex-mixin and so on.
+The installer installs no other software. For installing Node, Codex CLI, or Claude Code on a new machine, see the [client software setup guide](client-env.md) (`hearth docs env`).
 
 > The recovery key is shown once: store it in a password manager. Use it if you forget the master password. Never send the password or the key to anyone, or to an agent.
 
 After the login setup asks for your working directory on this machine (your home on the first machine; later machines get the one your machines of the same kind use). Several people on one Unix account: type your own directory there (or `mkdir -p ~/work/<you> && cd ~/work/<you> && hearth init .` before installing).
 
-### Record this machine's setup
+### What syncs automatically
 
-New skills, environment variables, tool versions, MCP servers and your shell lines (your own part of `~/.bashrc`) are recorded by the background sync; credentials (SSH keys, git / gh logins, the files skills declare) are recorded automatically too, encrypted (`hearth learn --auto-credentials=false` to decide each yourself). To avoid account-ban risks, Hearth intentionally does **not** auto-collect or sync coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`); authenticate each machine's agent CLI directly. You can also run `hearth learn` in a terminal or ask your agent to record this machine's setup.
+The background daemon automatically imports new local skills/agents and backs up skill-declared credential files (end-to-end encrypted), while streaming live resource heartbeats (GPU VRAM/utilization, CPU load, RAM, disk free space). To avoid account-ban risks, Hearth intentionally does **not** auto-collect or sync coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`); authenticate each machine's agent CLI directly.
 
 ### Look around
 
@@ -101,7 +99,7 @@ New skills, environment variables, tool versions, MCP servers and your shell lin
 hearth status
 hearth agents list            # enabled agents (default: codex, claude, agy)
 hearth lib list               # synced skills and agents
-hearth machine list           # online machines, GPUs and SSH aliases
+hearth machine list           # online machines, live GPU/CPU/RAM/disk, tags, SSH aliases
 ```
 
 ---
@@ -118,16 +116,17 @@ After the master password, setup proposes the working directory from your machin
 
 - syncs your personal and team skills, agents, and MCP configuration, and registers `hearth mcp` for Codex, Claude Code, and AGY;
 - enables public-key SSH and automatic WebSocket relay connectivity;
-- restores managed credentials and shell snippets (pass `--full` to write them immediately, otherwise on demand);
+- restores managed credentials (pass `--full` to write them immediately, otherwise on demand);
 - starts the background daemon.
 
-**3.2 From any other machine with Hearth**, control the new machine or restore its software environment directly from any Codex, Claude Code, or AGY conversation:
+**3.2 From any other machine with Hearth**, control the new machine directly from any Codex, Claude Code, or AGY conversation:
 
-- "list my online machines" (`list_machines`)
+- "list my online idle GPU machines" (`list_machines`)
 - "run `nvidia-smi` on `b-node-gpu-0126`" (`run_on_machine`)
+- "check disk space across all `gpu` machines in parallel" (`run_on_machines`)
 - "start a background training job on `b-node-gpu-0126` and inspect its logs" (`remote_job`)
+- "read `train.yaml` on `b-node-gpu-0126`" (`read_remote_file` / `list_remote_dir`)
 - "copy `./ckpt` to `b-node-gpu-0126:/data/`" (`copy_between_machines`)
-- "restore the Codex environment of `b-node-gpu-0126`"
 
 ---
 
@@ -135,10 +134,12 @@ After the master password, setup proposes the working directory from your machin
 
 | Task | Command |
 | --- | --- |
-| sync state | `hearth status`, `hearth daemon status` |
-| list online machines | `hearth machine list`, `hearth ssh` |
-| run a remote command | `hearth exec <machine> -- <command>` |
+| sync state & local resources | `hearth status`, `hearth daemon status` |
+| list online machines & live load | `hearth machine list [--tag <tag>]`, `hearth ssh` |
+| tag a machine | `hearth machine tag <machine> <tag...>` |
+| single / concurrent batch exec | `hearth exec <machine> -- <cmd>`, `hearth exec --tag <tag> -- <cmd>` |
 | manage remote background jobs | `hearth ssh job start\|status\|logs\|list\|stop <machine> ...` |
+| port forwarding (direct or relay) | `hearth forward <machine> <local:remote>` |
 | copy files between machines | `hearth cp <src> <dst>` |
 | manage multi-agent skills & MCP | `hearth agents list`, `hearth lib list`, `hearth lib mcp-install` |
 | keep an auth file | `hearth secret set <name> --file <file>` |
@@ -148,7 +149,7 @@ After the master password, setup proposes the working directory from your machin
 ## Next
 
 - [Installation](installation.md): manual / offline installs, options, uninstalling
-- [Client software setup](client-env.md): installing and checking Node, Codex CLI, Claude Code, codex-mixin; where the latest versions are
-- [Usage](usage.md): multi-machine remote control, skills library, credentials, learn, teams
+- [Client software setup](client-env.md): installing and checking Node, Codex CLI, Claude Code
+- [Usage](usage.md): multi-machine remote control, skills library, credentials, teams
 - [Server](server.md): Docker, systemd, PostgreSQL + S3, backups, migration
 - [Troubleshooting](troubleshooting.md)

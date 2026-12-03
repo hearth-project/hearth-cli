@@ -8,13 +8,14 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth status`](#hearth-status) | Everything at a glance: login, background sync, storage, agents, library and what to do next |
 | [`hearth config`](#hearth-config) | Show the single settings file (skills, agents, tools, MCP, workspaces) |
 | [`hearth ssh`](#hearth-ssh) | SSH to your machines with Hearth managing the keys (no machine: list them) |
-| [`hearth ssh exec`](#hearth-ssh-exec) | Run a non-interactive command on another machine with structured output and timeout |
+| [`hearth ssh exec`](#hearth-ssh-exec) | Run a non-interactive command on one machine or concurrently across many (--all / --machines / --tag) |
 | [`hearth ssh job`](#hearth-ssh-job) | Start and monitor detached background jobs on remote machines |
 | [`hearth ssh job start`](#hearth-ssh-job-start) | Start a detached background job on a remote machine |
 | [`hearth ssh job status`](#hearth-ssh-job-status) | Show whether a remote job is running and tail its output |
 | [`hearth ssh job logs`](#hearth-ssh-job-logs) | Read output logs from a remote job |
 | [`hearth ssh job list`](#hearth-ssh-job-list) | List remote background jobs on a machine |
 | [`hearth ssh job stop`](#hearth-ssh-job-stop) | Stop a running remote job |
+| [`hearth ssh forward`](#hearth-ssh-forward) | Forward TCP ports to/from another machine (direct SSH or Hearth relay automatically) |
 | [`hearth ssh enable`](#hearth-ssh-enable) | Accept SSH on this machine (default on Linux) |
 | [`hearth ssh disable`](#hearth-ssh-disable) | Stop accepting SSH on this machine (--all: on every machine of the account) |
 | [`hearth ssh authorize`](#hearth-ssh-authorize) | Also accept a key that is not a Hearth device (e.g. an existing laptop key) |
@@ -22,13 +23,21 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth ssh keys`](#hearth-ssh-keys) | Keys your machines accept |
 | [`hearth ssh unauthorize`](#hearth-ssh-unauthorize) | Remove a key added with authorize |
 | [`hearth ssh config`](#hearth-ssh-config) | Write Host entries for your machines into ~/.ssh/config (kept up to date by the daemon) |
-| [`hearth exec`](#hearth-exec) | Run a non-interactive command on another machine with structured output and timeout |
+| [`hearth exec`](#hearth-exec) | Run a non-interactive command on one machine or concurrently across many (--all / --machines / --tag) |
+| [`hearth forward`](#hearth-forward) | Forward TCP ports to/from another machine (direct SSH or Hearth relay automatically) |
 | [`hearth cp`](#hearth-cp) | Copy files or directories between your machines, directly (parallel connections, resumable) |
+| [`hearth transfer`](#hearth-transfer) | Copy large directories between storage systems with a DataTool-compatible service (asynchronous, server-side) |
+| [`hearth transfer meta`](#hearth-transfer-meta) | What the service can copy: storages, allowed directions, path hints, defaults and limits |
+| [`hearth transfer submit`](#hearth-transfer-submit) | Submit a copy task (shows the plan and asks first) |
+| [`hearth transfer list`](#hearth-transfer-list) | Tasks submitted from this machine (--all: every task on the service) |
+| [`hearth transfer status`](#hearth-transfer-status) | State, progress and error of one task |
+| [`hearth transfer cancel`](#hearth-transfer-cancel) | Cancel a task (only your own, unless --force) |
 | [`hearth machine`](#hearth-machine) | Kinds of machines (H800, GB200, Mac, ...) with their own setup steps and working directory |
-| [`hearth machine list`](#hearth-machine-list) | List your machines, architecture and agent readiness |
+| [`hearth machine list`](#hearth-machine-list) | List your machines, tags, live resources and agent readiness |
 | [`hearth machine inspect`](#hearth-machine-inspect) | Show a machine's public health report |
 | [`hearth machine check`](#hearth-machine-check) | Check this machine's environment now and report it (the daemon does it every 5 minutes) |
 | [`hearth machine add`](#hearth-machine-add) | Add or update a profile (--here: match machines like this one) |
+| [`hearth machine tag`](#hearth-machine-tag) | View or update tags on a machine (synced via config.toml [ssh.tags]) |
 | [`hearth machine install-command`](#hearth-machine-install-command) | Print a one-time command that installs hearth on a new machine and logs it in (30 minutes, once) |
 | [`hearth machine rm`](#hearth-machine-rm) | Remove a profile |
 | [`hearth machine use`](#hearth-machine-use) | Apply profiles to this machine even if they do not match (no names: clear) |
@@ -68,9 +77,6 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth agents enable`](#hearth-agents-enable) | Enable an agent (synced setting) |
 | [`hearth agents home`](#hearth-agents-home) | Use a per-user config dir for an agent, e.g. '${WORKSPACE}/.codex' (synced) |
 | [`hearth agents pull`](#hearth-agents-pull) | Set up an agent on this machine: link skills/agents and register Hearth MCP |
-| [`hearth agents isolate`](#hearth-agents-isolate) | Shared account: move your agent config and conversations into your workspace, so nobody else on the account uses your gateway login |
-| [`hearth agents where`](#hearth-agents-where) | Print the config dir an agent uses for you here (e.g. CODEX_HOME=$(hearth agents where codex)) |
-| [`hearth agents restart-app-server`](#hearth-agents-restart-app-server) | Stop your Codex app-servers that still use the CODEX_HOME from before Hearth switched it (Codex Desktop starts new ones) |
 | [`hearth agents disable`](#hearth-agents-disable) | Disable an agent |
 | [`hearth team`](#hearth-team) | Teams: share skills and agents with colleagues (create, invite, join, share) |
 | [`hearth team create`](#hearth-team-create) | Create a team (you become owner); then invite people with hearth team invite |
@@ -97,26 +103,6 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth mcp-config import`](#hearth-mcp-config-import) | Import an agent's mcpServers; credential env values become secrets |
 | [`hearth mcp-config sync`](#hearth-mcp-config-sync) | Register the config.toml [mcp.servers] in Codex, Claude Code and Comate |
 | [`hearth mcp-config list`](#hearth-mcp-config-list) | List the MCP servers of config.toml |
-| [`hearth learn`](#hearth-learn) | Discover this user's credentials, configs and setup steps and record them in the synced recipe "learned" |
-| [`hearth recipe`](#hearth-recipe) | Restore recipes: files, env, commands, checks and manual steps (library/recipes) |
-| [`hearth recipe apply`](#hearth-recipe-apply) | Run the recipes' commands yourself (setup only restores their files; agents go through hearth recipe plan) |
-| [`hearth recipe plan`](#hearth-recipe-plan) | This machine's restore plan: software and commands to set up, with checks (the hearth skill works through it) |
-| [`hearth recipe run`](#hearth-recipe-run) | Run steps of this machine's plan now (the user has agreed to them) and mark the ones that worked done |
-| [`hearth recipe done`](#hearth-recipe-done) | Mark restore steps as done on this machine (keys from hearth recipe plan; none: pick) |
-| [`hearth recipe proposals`](#hearth-recipe-proposals) | Setup steps proposed by agents (MCP propose_setup_step), waiting for review |
-| [`hearth recipe proposals accept`](#hearth-recipe-proposals-accept) | Merge proposals into their recipes |
-| [`hearth recipe proposals reject`](#hearth-recipe-proposals-reject) | Drop proposals |
-| [`hearth recipe login`](#hearth-recipe-login) | Run a QR-code login step in this terminal (--on <machine>: over hearth ssh); without a terminal, print the command for the user |
-| [`hearth recipe list`](#hearth-recipe-list) | List recipes |
-| [`hearth recipe show`](#hearth-recipe-show) | Print a recipe |
-| [`hearth recipe add`](#hearth-recipe-add) | Validate a recipe and copy it into the library |
-| [`hearth recipe rm`](#hearth-recipe-rm) | Remove a recipe |
-| [`hearth doctor`](#hearth-doctor) | Run recipe checks and show pending manual steps (changes nothing) |
-| [`hearth tools`](#hearth-tools) | Pin and install the agent CLIs themselves (codex, claude, custom) |
-| [`hearth tools add`](#hearth-tools-add) | Add a tool to the synced manifest (built in: claude, codex) |
-| [`hearth tools install`](#hearth-tools-install) | Install missing or mismatched tools from the manifest |
-| [`hearth tools list`](#hearth-tools-list) | Manifest versus this machine |
-| [`hearth tools rm`](#hearth-tools-rm) | Remove a tool from the manifest |
 | [`hearth secret`](#hearth-secret) | End-to-end encrypted credentials (tokens, config files, keys) |
 | [`hearth secret set`](#hearth-secret-set) | Store a secret (value from --file, stdin, or a hidden prompt) |
 | [`hearth secret restore`](#hearth-secret-restore) | Write file secrets back to their paths (mode 0600); names: only those |
@@ -126,7 +112,6 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth secret exec`](#hearth-secret-exec) | Run a command with env-style secrets (UPPER_CASE names) in its environment; --for: credential files too, removed after |
 | [`hearth secret use`](#hearth-secret-use) | Write the credentials a skill or file secret needs (0600) for a while; removed after --ttl |
 | [`hearth secret clean`](#hearth-secret-clean) | Remove the credential files written on demand (hearth secret use, prepare_credentials) now |
-| [`hearth up`](#hearth-up) | After a container restart: start the sync daemon and recipe services |
 | [`hearth init`](#hearth-init) | Make a directory your hearth workspace (state in <dir>/.hearth; --move-login brings the login of ~/.hearth) |
 | [`hearth daemon`](#hearth-daemon) | Continuously sync skills library, SSH connectivity, and machine heartbeat in the foreground |
 | [`hearth daemon start`](#hearth-daemon-start) | Start the daemon in the background |
@@ -168,11 +153,6 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth server restart`](#hearth-server-restart) | Restart the supervised server with the flags it was started with |
 | [`hearth server status`](#hearth-server-status) | Show the supervised server: pids, uptime, restarts, health |
 | [`hearth server install-service`](#hearth-server-install-service) | Print a systemd unit for these server flags (when systemd runs; containers: use `hearth server start`) |
-| [`hearth site`](#hearth-site) | Organisation defaults published on the server (recipes, files, learn settings) |
-| [`hearth site disable`](#hearth-site-disable) | Do not apply a site recipe for you (synced choice) |
-| [`hearth site enable`](#hearth-site-enable) | Apply a site recipe you disabled |
-| [`hearth site pull`](#hearth-site-pull) | Fetch the site defaults now (works before login with --server) |
-| [`hearth site status`](#hearth-site-status) | List the site defaults on this machine |
 | [`hearth app`](#hearth-app) | The macOS menu bar app: your machines at a glance, and the console in a window |
 | [`hearth app data`](#hearth-app-data) | Print the account's overview, library and teams as JSON (the macOS app's own pages read it) |
 | [`hearth app admin-data`](#hearth-app-admin-data) | Print the administration pages' documents as JSON (admin accounts only; the macOS app reads it) |
@@ -183,32 +163,13 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth app open`](#hearth-app-open) | Start the menu bar app |
 | [`hearth app uninstall`](#hearth-app-uninstall) | Quit and remove the menu bar app |
 | [`hearth docs`](#hearth-docs) | Documentation: how to install the agents' software (env), the command reference (cli) |
-| [`hearth docs env`](#hearth-docs-env) | How to install and check Node, Codex CLI, Claude Code and codex-mixin, plus your organisation's notes from the server |
+| [`hearth docs env`](#hearth-docs-env) | How to install and check Node, Codex CLI and Claude Code |
 | [`hearth docs cli`](#hearth-docs-cli) | Print the command reference as Markdown |
-| [`hearth env`](#hearth-env) | The shell activation installed by env steps |
-| [`hearth env status`](#hearth-env-status) | Show the generated script and rc hook |
-| [`hearth env uninstall`](#hearth-env-uninstall) | Remove the managed block from ~/.bashrc and ~/.zshrc |
-| [`hearth identity`](#hearth-identity) | Passwordless login through the platform identity broker |
-| [`hearth identity enable`](#hearth-identity-enable) | Upload the platform unlock now (normally automatic) |
-| [`hearth identity disable`](#hearth-identity-disable) | Stop allowing passwordless login for this account |
-| [`hearth identity status`](#hearth-identity-status) | Show whether a platform credential is available on this machine |
 | [`hearth mcp`](#hearth-mcp) | Serve centralized skill search and multi-machine remote control over MCP on stdio |
 | [`hearth onboard`](#hearth-onboard) | Machine setup status and next steps (used by the hearth agent skill) |
 | [`hearth onboard status`](#hearth-onboard-status) | What is set up on this machine and what to do next |
 | [`hearth onboard install-skill`](#hearth-onboard-install-skill) | Install the hearth skill into every agent on this machine (--print shows it) |
 | [`hearth register`](#hearth-register) | Create an account (prints a one-time recovery key) |
-| [`hearth save`](#hearth-save) | Run every capture step now (the daemon also runs them on schedule) |
-| [`hearth shell`](#hearth-shell) | Your own lines of ~/.bashrc / ~/.zshrc / ~/.bash_aliases, kept encrypted for new machines ([shell] in config.toml) |
-| [`hearth shell show`](#hearth-shell-show) | Print what Hearth keeps of each rc file on this machine (your lines, without the distribution default and Hearth's blocks) |
-| [`hearth shell save`](#hearth-shell-save) | Upload the changed rc files now (the background sync does it every 20 min) |
-| [`hearth shell restore`](#hearth-shell-restore) | Write the stored lines as snippets in <hearth home>/shell and source them from the rc files (setup does this; --dry-run shows them) |
-| [`hearth shell uninstall`](#hearth-shell-uninstall) | Take Hearth's lines out of this machine's rc files (the stored copy stays; stop syncing: [shell] sync = false) |
-| [`hearth transfer`](#hearth-transfer) | Copy large directories between storage systems with a DataTool-compatible service (asynchronous, server-side) |
-| [`hearth transfer meta`](#hearth-transfer-meta) | What the service can copy: storages, allowed directions, path hints, defaults and limits |
-| [`hearth transfer submit`](#hearth-transfer-submit) | Submit a copy task (shows the plan and asks first) |
-| [`hearth transfer list`](#hearth-transfer-list) | Tasks submitted from this machine (--all: every task on the service) |
-| [`hearth transfer status`](#hearth-transfer-status) | State, progress and error of one task |
-| [`hearth transfer cancel`](#hearth-transfer-cancel) | Cancel a task (only your own, unless --force) |
 
 ## hearth setup
 
@@ -222,13 +183,13 @@ Flags:
       --ca-cert string             PEM certificate to trust for a self-signed server
       --device string              device name (default: hostname)
       --email string               account email (default: this machine's local identity, as hearth login)
-      --full[=true|false]          restore everything now (credentials, shell lines, agent setup) instead of on demand
+      --full[=true|false]          restore everything now (credentials and agent setup) instead of on demand
       --insecure[=true|false]      allow plain HTTP to a non-loopback server
       --invite string              invite code: create the account first (first machine only)
       --new[=true|false]           create the account first (first machine only; servers in invite mode also need --invite)
       --no-app[=true|false]        on a Mac, do not install the menu bar app [$HEARTH_NO_APP=1]
       --no-daemon[=true|false]     do not start background sync
-      --no-import[=true|false]     do not record this machine for new ones (its skills and agents, new setup items, shell lines)
+      --no-import[=true|false]     do not auto-import this machine's skills and agents into the library
       --no-register[=true|false]   never create the account; fail when the login does not exist
       --server string              server URL (default: this login's, $HEARTH_SERVER, or the server hearth was installed from)
       --switch[=true|false]        replace an existing login to another account or server
@@ -270,6 +231,7 @@ there is used as it is). Revoking a device removes its keys everywhere within a 
   hearth ssh <machine>       log in (part of the name is enough)
   hearth ssh exec <machine> -- <cmd>     run a command with structured output & timeout
   hearth ssh job start <machine> -- <cmd>  run & monitor a detached background job
+  hearth ssh forward <machine> 8000:8000 forward TCP ports (direct or relay)
   hearth ssh -t <machine> -- <command>   run a command that needs a terminal (QR-code login)
   hearth ssh config          Host entries in ~/.ssh/config (VS Code / Cursor Remote-SSH, scp, rsync)
 
@@ -282,22 +244,29 @@ Flags:
 
 ## hearth ssh exec
 
-Executes a command on another Hearth machine over managed SSH (direct or relay automatically),
-with optional working directory, timeout, and environment variables.
+Executes a command on one or more Hearth machines over managed SSH (direct or relay automatically),
+with optional working directory, timeout, environment variables, and bounded concurrency.
 
   hearth exec gpu-a -- nvidia-smi
   hearth exec gpu-a --cwd /workspace/app --timeout 120 -- pytest -q
+  hearth exec --all -- uptime
+  hearth exec --machines gpu-a,gpu-b -- nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader
+  hearth exec --tag gpu --concurrency 4 -- df -h
   hearth ssh exec gpu-a --json -- uname -a
 
 ```text
-hearth ssh exec <machine> -- <command...> [flags]
+hearth ssh exec [machine] -- <command...> [flags]
 
 Flags:
-      --cwd string          working directory on the target machine
+      --all[=true|false]    run concurrently on all online machines in this account
+      --concurrency int     max parallel executions in batch mode (max 20) (default 5)
+      --cwd string          working directory on the target machine(s)
   -e, --env stringArray     environment variable KEY=VALUE (repeatable)
       --json[=true|false]   output structured JSON
-      --max-bytes int       max stdout/stderr bytes to capture (default 32768)
-      --timeout int         timeout in seconds (max 600) (default 60)
+      --machines strings    comma-separated list of target machines for concurrent batch execution
+      --max-bytes int       max stdout/stderr bytes to capture per machine (default 32768)
+      --tag string          run concurrently on all online machines carrying this tag
+      --timeout int         per-machine timeout in seconds (max 600) (default 60)
 ```
 
 ## hearth ssh job
@@ -361,6 +330,30 @@ hearth ssh job stop <machine> <job-id> [flags]
 
 Flags:
       --force[=true|false]   escalate to SIGKILL if still running
+```
+
+## hearth ssh forward
+
+Forwards one or more TCP ports between this machine and another Hearth machine over
+managed SSH (automatically falling back to the Hearth relay when direct SSH is blocked).
+
+Port specs:
+  8000                          localhost:8000 -> remote 127.0.0.1:8000
+  8080:8000                     localhost:8080 -> remote 127.0.0.1:8000
+  8080:10.0.0.5:8000            localhost:8080 -> remote 10.0.0.5:8000
+  0.0.0.0:8080:127.0.0.1:8000   bind all interfaces on local port 8080
+
+Examples:
+  hearth forward gpu-a 8000:8000
+  hearth forward gpu-a 6006 8888
+  hearth forward -R gpu-a 9000:3000   expose local :3000 on gpu-a :9000
+
+```text
+hearth ssh forward <machine> <port-spec...> [flags]
+
+Flags:
+      --bind string            local bind address (or remote bind address with -R) (default "127.0.0.1")
+  -R, --reverse[=true|false]   reverse forward (expose a local port on the remote machine)
 ```
 
 ## hearth ssh enable
@@ -430,22 +423,53 @@ hearth ssh config
 
 ## hearth exec
 
-Executes a command on another Hearth machine over managed SSH (direct or relay automatically),
-with optional working directory, timeout, and environment variables.
+Executes a command on one or more Hearth machines over managed SSH (direct or relay automatically),
+with optional working directory, timeout, environment variables, and bounded concurrency.
 
   hearth exec gpu-a -- nvidia-smi
   hearth exec gpu-a --cwd /workspace/app --timeout 120 -- pytest -q
+  hearth exec --all -- uptime
+  hearth exec --machines gpu-a,gpu-b -- nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader
+  hearth exec --tag gpu --concurrency 4 -- df -h
   hearth ssh exec gpu-a --json -- uname -a
 
 ```text
-hearth exec <machine> -- <command...> [flags]
+hearth exec [machine] -- <command...> [flags]
 
 Flags:
-      --cwd string          working directory on the target machine
+      --all[=true|false]    run concurrently on all online machines in this account
+      --concurrency int     max parallel executions in batch mode (max 20) (default 5)
+      --cwd string          working directory on the target machine(s)
   -e, --env stringArray     environment variable KEY=VALUE (repeatable)
       --json[=true|false]   output structured JSON
-      --max-bytes int       max stdout/stderr bytes to capture (default 32768)
-      --timeout int         timeout in seconds (max 600) (default 60)
+      --machines strings    comma-separated list of target machines for concurrent batch execution
+      --max-bytes int       max stdout/stderr bytes to capture per machine (default 32768)
+      --tag string          run concurrently on all online machines carrying this tag
+      --timeout int         per-machine timeout in seconds (max 600) (default 60)
+```
+
+## hearth forward
+
+Forwards one or more TCP ports between this machine and another Hearth machine over
+managed SSH (automatically falling back to the Hearth relay when direct SSH is blocked).
+
+Port specs:
+  8000                          localhost:8000 -> remote 127.0.0.1:8000
+  8080:8000                     localhost:8080 -> remote 127.0.0.1:8000
+  8080:10.0.0.5:8000            localhost:8080 -> remote 10.0.0.5:8000
+  0.0.0.0:8080:127.0.0.1:8000   bind all interfaces on local port 8080
+
+Examples:
+  hearth forward gpu-a 8000:8000
+  hearth forward gpu-a 6006 8888
+  hearth forward -R gpu-a 9000:3000   expose local :3000 on gpu-a :9000
+
+```text
+hearth forward <machine> <port-spec...> [flags]
+
+Flags:
+      --bind string            local bind address (or remote bind address with -R) (default "127.0.0.1")
+  -R, --reverse[=true|false]   reverse forward (expose a local port on the remote machine)
 ```
 
 ## hearth cp
@@ -475,6 +499,94 @@ Flags:
   -j, --streams int               parallel data connections (default: 16 nearby, up to 64 across regions)
 ```
 
+## hearth transfer
+
+Submits copy tasks to a transfer service that moves a directory from one storage system to another
+on its own side (e.g. between two clusters' shared file systems), tracks them, and cancels them.
+The data does not pass through this machine or the Hearth server, and it is not encrypted or versioned
+by Hearth: use `hearth cp` or the normal sync for personal state, small files and anything that must
+stay end-to-end encrypted. The server admin provides the service address, token and path rules
+(transfer.json in the server's data directory); [transfer] in config.toml overrides them
+(see docs/en/usage.md).
+
+  hearth transfer meta                      storages, allowed directions, limits
+  hearth transfer submit --from a@one:/data/ckpt --to b@two:/data/ckpt
+  hearth transfer list | status <id> | cancel <id>
+
+```text
+hearth transfer
+```
+
+## hearth transfer meta
+
+What the service can copy: storages, allowed directions, path hints, defaults and limits
+
+```text
+hearth transfer meta
+```
+
+## hearth transfer submit
+
+Copies the source directory to the destination on the service's side. STORAGE is a name from
+`hearth transfer meta`; PATH is the path on that storage. A path under a prefix listed in
+[transfer.paths."STORAGE"] of config.toml is translated first (so a path as seen on this machine
+works); a URL such as afs://... and any other absolute path are sent as given.
+
+The destination directory must be empty. The plan is printed and you confirm it; without a terminal
+pass --yes. --dry-run asks the service for a dry run. AFS needs a UGI: [transfer] afs_ugi_secret.
+
+```text
+hearth transfer submit --from STORAGE:PATH --to STORAGE:PATH [flags]
+
+Flags:
+      --checkers int           parallel checkers (default: the service's, at most its limit)
+      --dry-run[=true|false]   ask the service for a dry run
+      --from string            source, STORAGE:PATH
+      --name string            task name (default: hearth-<destination directory>-<date>)
+      --to string              destination, STORAGE:PATH (an empty directory)
+      --transfers int          parallel file transfers (default: the service's, at most its limit)
+  -y, --yes[=true|false]       do not ask; you confirm the destination directory is empty
+```
+
+## hearth transfer list
+
+The service does not tell users apart, so by default only the tasks this machine submitted are shown
+(their current state is fetched). --all lists the service's tasks, whoever created them.
+
+```text
+hearth transfer list [flags]
+
+Flags:
+      --all[=true|false]    every task on the service, not only this machine's
+      --json[=true|false]   JSON output
+      --keyword string      only tasks whose name or id contains this
+  -n, --limit int           at most this many tasks (default 20)
+      --status string       only this state (pending, serving, running, cleaning, succeeded, failed, canceling, canceled)
+```
+
+## hearth transfer status
+
+State, progress and error of one task
+
+```text
+hearth transfer status <task-id> [flags]
+
+Flags:
+      --json[=true|false]   JSON output
+```
+
+## hearth transfer cancel
+
+Asks the service to stop the task. The service does not tell users apart, so Hearth only cancels tasks
+this machine submitted; --force cancels any task id, which can stop somebody else's copy.
+
+```text
+hearth transfer cancel <task-id> [flags]
+
+Flags:
+      --force[=true|false]   cancel a task this machine did not submit
+```
+
 ## hearth machine
 
 Profiles live in the synced library (library/machines.toml) and match machines by os, arch, gpu,
@@ -488,7 +600,7 @@ hearth machine
 
 ## hearth machine list
 
-List your machines, architecture and agent readiness
+List your machines, tags, live resources and agent readiness
 
 ```text
 hearth machine list [flags]
@@ -496,6 +608,7 @@ hearth machine list [flags]
 Flags:
       --all[=true|false]    also revoked machines
       --json[=true|false]   machine-readable (the macOS menu bar app reads it)
+      --tag string          only show machines with this tag
 ```
 
 ## hearth machine inspect
@@ -526,6 +639,27 @@ Flags:
       --here[=true|false]      match machines like this one (by GPU model, else OS and architecture)
       --match stringToString   conditions, e.g. --match gpu=h800,h100 --match arch=x86_64 (keys: os, arch, gpu, hostname, label) (default [])
       --workspace string       working directory on these machines, e.g. /mnt/ssd/$USER/work
+```
+
+## hearth machine tag
+
+Assign arbitrary labels (e.g. gpu, train, prod, dev) to any machine in your account.
+Tags sync across machines with your library and can be used with `hearth exec --tag`,
+`hearth machine list --tag`, and MCP tools (`list_machines`, `run_on_machines`).
+
+  hearth machine tag gpu-a                show tags on gpu-a
+  hearth machine tag gpu-a gpu train      add tags
+  hearth machine tag --set gpu-a prod     replace tags
+  hearth machine tag --rm gpu-a train     remove tags
+  hearth machine tag --clear gpu-a        remove all configured tags
+
+```text
+hearth machine tag <machine> [tag...] [flags]
+
+Flags:
+      --clear[=true|false]   clear all configured tags on the machine
+      --rm[=true|false]      remove the given tags
+      --set[=true|false]     replace existing tags instead of adding
 ```
 
 ## hearth machine install-command
@@ -913,53 +1047,6 @@ Set up an agent on this machine: link skills/agents and register Hearth MCP
 hearth agents pull <agent>
 ```
 
-## hearth agents isolate
-
-On an account several people share, ~/.codex is the config every Codex
-session falls back to. If your codex-mixin gateway and client key are there,
-everyone whose shell does not set CODEX_HOME uses your login.
-
-isolate copies your config (skills, rules, plugins, MCP servers, model
-settings) and your conversations (the session scope decides which are yours)
-to <home>/agent-homes/codex (inside your Hearth home: per machine, and apart
-from the workspace's project .codex), has codex-mixin connect the new home with a client key
-of its own, makes this machine's Hearth sessions use it, then hands the shared
-default back to codex-mixin (uninstall-codex; else the gateway provider and
-key are removed). A backup of the shared default's config goes to
-<home>/backup. Other people's conversations stay where they are.
-
-```text
-hearth agents isolate <codex|claude> [flags]
-
-Flags:
-      --dir string         new home (default <hearth home>/agent-homes/<agent>)
-  -y, --yes[=true|false]   do not ask
-```
-
-## hearth agents where
-
-Print the config dir an agent uses for you here (e.g. CODEX_HOME=$(hearth agents where codex))
-
-```text
-hearth agents where <agent>
-```
-
-## hearth agents restart-app-server
-
-Codex Desktop starts a long-running codex app-server on a remote machine and
-it keeps the CODEX_HOME of the session that started it. After Hearth changes
-your agent home (hearth agents isolate, a new identity block), those servers
-still use the old home until they restart. This stops the ones of your
-sessions (HEARTH_USER) whose CODEX_HOME is the account-wide ~/.codex or a home
-Hearth set before; other people's processes are not touched.
-
-```text
-hearth agents restart-app-server [flags]
-
-Flags:
-  -y, --yes[=true|false]   do not ask
-```
-
 ## hearth agents disable
 
 Disable an agent
@@ -1232,221 +1319,6 @@ List the MCP servers of config.toml
 hearth mcp-config list
 ```
 
-## hearth learn
-
-Inspects the workspace, home and environment (SSH keys, agent logins, git/gh credentials, tokens, env vars,
-agent CLIs, codex-mixin, MCP servers, repos) and asks what a new machine should get back. Answers are kept
-permanently on the server: files become encrypted secrets, the rest steps of library/recipes/learned.toml.
-"never" stops asking about an item on every machine. Run it again whenever your setup changes.
-
-```text
-hearth learn [flags]
-
-Flags:
-      --accept strings            keep these finding IDs for all machines ("all": every new or changed one); no prompts
-      --all[=true|false]          also ask about items already learned and unchanged
-      --auto-credentials string   true / false: let the background sync record new credentials by itself (encrypted)
-      --here strings              keep these finding IDs only for machines like this one (its profile)
-      --here-step stringArray     add a step only for machines like this one (repeatable)
-      --json[=true|false]         with --list: print JSON (id, kind, title, detail, status, per_machine)
-      --later[=true|false]        do not remind me in hearth status for 30 days
-      --list[=true|false]         only list findings
-      --never strings             never ask about these finding IDs again
-      --no-push[=true|false]      do not push the library afterwards
-      --one-by-one[=true|false]   ask about each finding in turn instead of one checklist
-      --step stringArray          add a step for all machines: "$ command" runs a command, other text is a reminder (repeatable)
-      --yes-all[=true|false]      accept every finding without asking
-```
-
-## hearth recipe
-
-Restore recipes: files, env, commands, checks and manual steps (library/recipes)
-
-```text
-hearth recipe
-```
-
-## hearth recipe apply
-
-Run the recipes' commands yourself (setup only restores their files; agents go through hearth recipe plan)
-
-```text
-hearth recipe apply [flags]
-
-Flags:
-      --dry-run[=true|false]   only show what would change
-      --only strings           recipe names
-  -y, --yes[=true|false]       approve the commands shown as needs-approval
-```
-
-## hearth recipe plan
-
-Lists the steps of your recipes (and the server's site recipes) that install software or run commands on this
-machine, in order, with a check command for each. Hearth does not run them on setup: ask your agent "用 hearth 恢复这台
-机器的环境" and it goes through them with you (how to install each tool: hearth docs env). Mark a step done here with
-hearth recipe done <key>.
-
-```text
-hearth recipe plan [flags]
-
-Flags:
-      --all[=true|false]    also steps done or skipped on this machine
-      --json[=true|false]   JSON for agents
-```
-
-## hearth recipe run
-
-Run steps of this machine's plan now (the user has agreed to them) and mark the ones that worked done
-
-```text
-hearth recipe run <step-key> ...
-```
-
-## hearth recipe done
-
-Mark restore steps as done on this machine (keys from hearth recipe plan; none: pick)
-
-```text
-hearth recipe done [step-key ...] [flags]
-
-Flags:
-      --all[=true|false]   mark every step still to do
-```
-
-## hearth recipe proposals
-
-Setup steps proposed by agents (MCP propose_setup_step), waiting for review
-
-```text
-hearth recipe proposals
-```
-
-## hearth recipe proposals accept
-
-Merge proposals into their recipes
-
-```text
-hearth recipe proposals accept <id>...
-```
-
-## hearth recipe proposals reject
-
-Drop proposals
-
-```text
-hearth recipe proposals reject <id>...
-```
-
-## hearth recipe login
-
-Runs an interactive plan step (manual, tty = true, with run) in the foreground of this terminal, so the
-program draws its QR code itself; when the command succeeds the step's check runs and the step is marked
-done. With --on <machine> it goes over hearth ssh -t. Without a terminal (an agent runs it), or with
---print, it prints the command the user runs in their own terminal instead:
-
-  hearth ssh -t <machine> -- 'PATH="$HOME/.local/bin:$PATH"; exec hearth recipe login <key>'
-
-```text
-hearth recipe login <step-key> [flags]
-
-Flags:
-      --on string            the machine (default: this one)
-      --print[=true|false]   only print the command for the user's terminal
-```
-
-## hearth recipe list
-
-List recipes
-
-```text
-hearth recipe list
-```
-
-## hearth recipe show
-
-Print a recipe
-
-```text
-hearth recipe show <name>
-```
-
-## hearth recipe add
-
-Validate a recipe and copy it into the library
-
-```text
-hearth recipe add <file.toml>
-```
-
-## hearth recipe rm
-
-Remove a recipe
-
-```text
-hearth recipe rm <name>
-```
-
-## hearth doctor
-
-Run recipe checks and show pending manual steps (changes nothing)
-
-```text
-hearth doctor [flags]
-
-Flags:
-      --all[=true|false]   also run optional checks
-```
-
-## hearth tools
-
-Pin and install the agent CLIs themselves (codex, claude, custom)
-
-```text
-hearth tools
-```
-
-## hearth tools add
-
-Add a tool to the synced manifest (built in: claude, codex)
-
-```text
-hearth tools add <name> [flags]
-
-Flags:
-      --check string           custom tool: shell command printing its version
-      --current[=true|false]   pin the version installed on this machine
-      --install string         custom tool: shell command installing it ($VERSION is set)
-      --version string         pin this version (x.y.z)
-```
-
-## hearth tools install
-
-Install missing or mismatched tools from the manifest
-
-```text
-hearth tools install [flags]
-
-Flags:
-      --dry-run[=true|false]   only show what would be installed
-  -y, --yes[=true|false]       approve custom install commands shown in the output
-```
-
-## hearth tools list
-
-Manifest versus this machine
-
-```text
-hearth tools list
-```
-
-## hearth tools rm
-
-Remove a tool from the manifest
-
-```text
-hearth tools rm <name>
-```
-
 ## hearth secret
 
 End-to-end encrypted credentials (tokens, config files, keys)
@@ -1534,17 +1406,6 @@ Remove the credential files written on demand (hearth secret use, prepare_creden
 hearth secret clean
 ```
 
-## hearth up
-
-After a container restart: start the sync daemon and recipe services
-
-```text
-hearth up [flags]
-
-Flags:
-  -y, --yes[=true|false]   approve service start commands
-```
-
 ## hearth init
 
 On machines where several people share one Unix account, each person keeps their state, agent config dirs and credentials in their own workspace instead of the shared $HOME.
@@ -1613,9 +1474,8 @@ Flags:
 
 ## hearth login
 
-Logs in with the account this machine already knows: an existing login, else the local identity
-(company SSO token cache, Comate login, platform user name) for --email. Only the password is asked for;
-pass --switch to replace another account.
+Logs in with the account this machine already knows: an existing login, $HEARTH_IDENTITY, or
+global git user.email for --email. Only the password is asked for; pass --switch to replace another account.
 
 ```text
 hearth login [flags]
@@ -1715,16 +1575,12 @@ Flags:
       --expire-days int                      mark sessions expired after N days without access (default 30)
       --gc-interval duration                 how often to run expiry (default 1h0m0s)
       --grace-days int                       delete expired sessions after N more days (default 7)
-      --identity-broker string               platform identity broker for passwordless login, e.g. https://identity.example.com [$HEARTH_IDENTITY_BROKER_URL]
-      --identity-broker-key string           system key used to sign identity-broker requests [$HEARTH_IDENTITY_BROKER_KEY]
       --no-client-auto-update[=true|false]   client daemons do not install new builds by themselves (hearth self-update still works) [$HEARTH_NO_CLIENT_AUTO_UPDATE=1]
-      --no-version-check[=true|false]        do not look up the latest Codex CLI / Claude Code / codex-mixin releases (npm registry, GitHub; every 6 hours, through $HTTPS_PROXY; $HEARTH_NPM_REGISTRY for a mirror) for the machines' environment check [$HEARTH_NO_VERSION_CHECK=1]
+      --no-version-check[=true|false]        do not look up the latest Codex CLI / Claude Code releases (npm registry; every 6 hours, through $HTTPS_PROXY; $HEARTH_NPM_REGISTRY for a mirror) for the machines' environment check [$HEARTH_NO_VERSION_CHECK=1]
       --pin-install[=true|false]             self-signed certificate: put --pinnedpubkey in the install one-liner, so even the first download is verified (default: plain -k; the installer then pins the certificate) [$HEARTH_PIN_INSTALL=1]
       --public-url string                    URL clients use to reach this server; enables /install.sh [$HEARTH_PUBLIC_URL]
       --quota string                         default storage quota per user, e.g. 10GiB (per-user: hearth server admin quota) [$HEARTH_QUOTA] (default "unlimited")
       --registration string                  who may register: invite, open, approval (admin approves each account) or closed; an admin can change it in the Hearth app [$HEARTH_REGISTRATION] (default "invite")
-      --site string                          organisation defaults for every user: recipes/, files/, learn.json (default <data>/site) [$HEARTH_SITE]
-      --site-auth[=true|false]               serve the site defaults only to logged-in users (default: anyone who can reach the server, so the installer gets them before login) [$HEARTH_SITE_AUTH=1]
       --tls-cert string                      TLS certificate file
       --tls-key string                       TLS key file
 ```
@@ -1996,53 +1852,6 @@ Print a systemd unit for these server flags (when systemd runs; containers: use 
 hearth server install-service [server flags]
 ```
 
-## hearth site
-
-The server admin can publish defaults for every user in the server's site directory
-(hearth server --site, default <data>/site): recipes/*.toml, files/..., learn.json.
-Clients fetch them at setup and with the library sync; a recipe or file of the same
-name in your own library wins.
-
-```text
-hearth site
-```
-
-## hearth site disable
-
-Do not apply a site recipe for you (synced choice)
-
-```text
-hearth site disable <recipe>
-```
-
-## hearth site enable
-
-Apply a site recipe you disabled
-
-```text
-hearth site enable <recipe>
-```
-
-## hearth site pull
-
-Fetch the site defaults now (works before login with --server)
-
-```text
-hearth site pull [flags]
-
-Flags:
-      --quiet[=true|false]   print nothing unless it fails
-      --server string        server URL (default: the one you are logged in to)
-```
-
-## hearth site status
-
-List the site defaults on this machine
-
-```text
-hearth site status
-```
-
 ## hearth app
 
 The macOS menu bar app: your machines at a glance, and the console in a window
@@ -2137,7 +1946,7 @@ hearth docs [flags]
 
 ## hearth docs env
 
-How to install and check Node, Codex CLI, Claude Code and codex-mixin, plus your organisation's notes from the server
+How to install and check Node, Codex CLI and Claude Code
 
 ```text
 hearth docs env [flags]
@@ -2155,62 +1964,6 @@ hearth docs cli [flags]
 
 Flags:
   -h, --help[=true|false]   help for cli
-```
-
-## hearth env
-
-The shell activation installed by env steps
-
-```text
-hearth env
-```
-
-## hearth env status
-
-Show the generated script and rc hook
-
-```text
-hearth env status
-```
-
-## hearth env uninstall
-
-Remove the managed block from ~/.bashrc and ~/.zshrc
-
-```text
-hearth env uninstall
-```
-
-## hearth identity
-
-Passwordless login through the platform identity broker
-
-```text
-hearth identity
-```
-
-## hearth identity enable
-
-Upload the platform unlock now (normally automatic)
-
-```text
-hearth identity enable
-```
-
-## hearth identity disable
-
-Stop allowing passwordless login for this account
-
-```text
-hearth identity disable
-```
-
-## hearth identity status
-
-Show whether a platform credential is available on this machine
-
-```text
-hearth identity status
 ```
 
 ## hearth mcp
@@ -2268,146 +2021,4 @@ Flags:
       --insecure[=true|false]   allow plain HTTP to a non-loopback server
       --invite string           single-use invite code from the server admin
       --server string           server URL
-```
-
-## hearth save
-
-Run every capture step now (the daemon also runs them on schedule)
-
-```text
-hearth save [flags]
-
-Flags:
-  -y, --yes[=true|false]   approve capture commands
-```
-
-## hearth shell
-
-Your own lines of ~/.bashrc / ~/.zshrc / ~/.bash_aliases, kept encrypted for new machines ([shell] in config.toml)
-
-```text
-hearth shell
-```
-
-## hearth shell show
-
-Print what Hearth keeps of each rc file on this machine (your lines, without the distribution default and Hearth's blocks)
-
-```text
-hearth shell show
-```
-
-## hearth shell save
-
-Upload the changed rc files now (the background sync does it every 20 min)
-
-```text
-hearth shell save
-```
-
-## hearth shell restore
-
-Write the stored lines as snippets in <hearth home>/shell and source them from the rc files (setup does this; --dry-run shows them)
-
-```text
-hearth shell restore [flags]
-
-Flags:
-      --dry-run[=true|false]   print what would be written, change nothing
-```
-
-## hearth shell uninstall
-
-Take Hearth's lines out of this machine's rc files (the stored copy stays; stop syncing: [shell] sync = false)
-
-```text
-hearth shell uninstall
-```
-
-## hearth transfer
-
-Submits copy tasks to a transfer service that moves a directory from one storage system to another
-on its own side (e.g. between two clusters' shared file systems), tracks them, and cancels them.
-The data does not pass through this machine or the Hearth server, and it is not encrypted or versioned
-by Hearth: use `hearth cp` or the normal sync for personal state, small files and anything that must
-stay end-to-end encrypted. The server admin provides the service address, token and path rules
-(transfer.json in the server's data directory); [transfer] in config.toml overrides them
-(see docs/en/usage.md).
-
-  hearth transfer meta                      storages, allowed directions, limits
-  hearth transfer submit --from a@one:/data/ckpt --to b@two:/data/ckpt
-  hearth transfer list | status <id> | cancel <id>
-
-```text
-hearth transfer
-```
-
-## hearth transfer meta
-
-What the service can copy: storages, allowed directions, path hints, defaults and limits
-
-```text
-hearth transfer meta
-```
-
-## hearth transfer submit
-
-Copies the source directory to the destination on the service's side. STORAGE is a name from
-`hearth transfer meta`; PATH is the path on that storage. A path under a prefix listed in
-[transfer.paths."STORAGE"] of config.toml is translated first (so a path as seen on this machine
-works); a URL such as afs://... and any other absolute path are sent as given.
-
-The destination directory must be empty. The plan is printed and you confirm it; without a terminal
-pass --yes. --dry-run asks the service for a dry run. AFS needs a UGI: [transfer] afs_ugi_secret.
-
-```text
-hearth transfer submit --from STORAGE:PATH --to STORAGE:PATH [flags]
-
-Flags:
-      --checkers int           parallel checkers (default: the service's, at most its limit)
-      --dry-run[=true|false]   ask the service for a dry run
-      --from string            source, STORAGE:PATH
-      --name string            task name (default: hearth-<destination directory>-<date>)
-      --to string              destination, STORAGE:PATH (an empty directory)
-      --transfers int          parallel file transfers (default: the service's, at most its limit)
-  -y, --yes[=true|false]       do not ask; you confirm the destination directory is empty
-```
-
-## hearth transfer list
-
-The service does not tell users apart, so by default only the tasks this machine submitted are shown
-(their current state is fetched). --all lists the service's tasks, whoever created them.
-
-```text
-hearth transfer list [flags]
-
-Flags:
-      --all[=true|false]    every task on the service, not only this machine's
-      --json[=true|false]   JSON output
-      --keyword string      only tasks whose name or id contains this
-  -n, --limit int           at most this many tasks (default 20)
-      --status string       only this state (pending, serving, running, cleaning, succeeded, failed, canceling, canceled)
-```
-
-## hearth transfer status
-
-State, progress and error of one task
-
-```text
-hearth transfer status <task-id> [flags]
-
-Flags:
-      --json[=true|false]   JSON output
-```
-
-## hearth transfer cancel
-
-Asks the service to stop the task. The service does not tell users apart, so Hearth only cancels tasks
-this machine submitted; --force cancels any task id, which can stop somebody else's copy.
-
-```text
-hearth transfer cancel <task-id> [flags]
-
-Flags:
-      --force[=true|false]   cancel a task this machine did not submit
 ```

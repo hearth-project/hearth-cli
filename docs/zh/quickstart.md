@@ -63,8 +63,6 @@ curl -fsSk https://<server-host>:8787/healthz           # 输出 ok
 
 用浏览器打开 `https://<server-host>:8787/`，下载页上有本服务器的安装命令、各平台下载链接和 SHA-256。**把这个地址发给要使用的同事即可。**
 
-> 公司内部的配置（内网 git、代理、内部工具安装配方、SSO token 位置）放进 `$D/site/`，用户安装时自动拿到，见 [站点默认配置](server.md#站点默认配置组织内部的配方和文件)。
->
 > 开机自启：有 systemd 时执行 `hearth server install-service --data $D --addr 0.0.0.0:8787 --public-url https://<server-host>:8787 --registration open` 生成 unit；容器里把上面的 `hearth server start …` 写进入口脚本。邀请制（`--registration invite`）下，用 `hearth server invite --data $D` 给每个新用户生成邀请码。
 
 ---
@@ -85,15 +83,15 @@ curl -fsSL -k https://<server-host>:8787/install.sh | sh
 4. 把本机 Codex / Claude Code / AGY / Comate 里已有的 skills 和 agents 复制进你的个人库（看起来含凭证的不会复制，会列出来；`--no-import` 跳过），下一台机器直接就有；
 5. 启动 SSH（含自动中转）和后台同步：每 20 分钟同步 library（skills、agents、配置）与环境状态，每 5 分钟刷新 `~/.ssh/config`。
 
-安装脚本不装其他软件。之后的新机器上，软件环境由 agent 来装，推荐在另一台机器上发起（见第三步）：agent 按你记录的恢复流程（`hearth recipe plan`）和 [客户端软件环境安装指南](client-env.md) 装 Node、Codex CLI、Claude Code、codex-mixin 等。
+安装脚本不装其他软件。需要手动在新机器装 Node、Codex CLI、Claude Code 时，可参考 [客户端软件环境安装指南](client-env.md)（`hearth docs env`）。
 
 > 恢复密钥只显示一次，请保存到密码管理器。忘记主密码时可用它找回。不要把主密码或恢复密钥发给任何人或 agent。
 
 登录后 setup 会询问这台机器的工作目录（第一台机器推荐用户目录；之后的机器推荐你同类型机器用的目录）。多人共用同一个 Linux 账号时，在这里输入你自己的目录（也可以在安装前 `mkdir -p ~/work/<名字> && cd ~/work/<名字> && hearth init .`）。
 
-### 记录这台机器的环境
+### 自动同步的内容
 
-新加的 skills、环境变量、工具版本、MCP 配置和 shell 配置（`~/.bashrc` 里你自己加的部分）由后台同步自动记录；凭证（SSH key、git / gh 登录、skill 声明的凭证文件）也默认自动记录，端到端加密（`hearth learn --auto-credentials=false` 可改为逐项自己决定）。为避免账号风控风险，Hearth **不会**自动采集或跨机同步 Codex / Claude Code / AGY 的订阅 OAuth 登录文件，请在每台机器独立完成 agent 登录。也可以在终端执行 `hearth learn` 或在 agent 里说「用 hearth 记录这台机器的配置」。
+后台同步会自动收集本机新加的 skills、agents 和 skill 声明的外部凭证文件（端到端加密），并持续上报实时资源心跳（GPU 显存/利用率、CPU 负载、内存、磁盘）。为避免账号风控风险，Hearth **不会**自动采集或跨机同步 Codex / Claude Code / AGY 的订阅 OAuth 登录文件，请在每台机器独立完成 agent 登录。
 
 ### 看一下现在的状态
 
@@ -101,7 +99,7 @@ curl -fsSL -k https://<server-host>:8787/install.sh | sh
 hearth status
 hearth agents list            # 查看已启用的 agent（默认 codex、claude、agy）
 hearth lib list               # 已同步的 skills 与 agents
-hearth machine list           # 在线机器、GPU 与 SSH 别名
+hearth machine list           # 在线机器、实时 GPU/CPU/内存/磁盘、标签与 SSH 别名
 ```
 
 ---
@@ -118,16 +116,17 @@ curl -fsSL -k https://<server-host>:8787/install.sh | sh
 
 - 同步个人库和团队共享的 skills、agents、MCP 配置，并为 Codex / Claude Code / AGY 注册 `hearth mcp`；
 - 启用设备间公钥 SSH 与自动 WebSocket 中转；
-- 恢复受管凭证与 shell 片段（加 `--full` 立即全部写回，否则按需恢复）；
+- 恢复受管凭证（加 `--full` 立即全部写回，否则按需恢复）；
 - 启动后台同步守护进程。
 
-**3.2 在任意另一台已登录 Hearth 的机器上**控制这台新机器或恢复软件环境。无论你在 Codex、Claude Code 还是 AGY 对话里，都可以直接说：
+**3.2 在任意另一台已登录 Hearth 的机器上**控制这台新机器。无论你在 Codex、Claude Code 还是 AGY 对话里，都可以直接说：
 
-- 「看看我有哪些在线机器」（`list_machines`）
+- 「看看我有哪些在线且空闲的 GPU 机器」（`list_machines`）
 - 「在 `b-node-gpu-0126` 上跑一下 `nvidia-smi`」（`run_on_machine`）
+- 「在所有 `gpu` 标签的机器上并发检查磁盘空间」（`run_on_machines`）
 - 「在 `b-node-gpu-0126` 后台启动训练任务并帮我看日志」（`remote_job`）
+- 「帮我看下 `b-node-gpu-0126` 上 `train.yaml` 的内容」（`read_remote_file` / `list_remote_dir`）
 - 「把 `./ckpt` 传到 `b-node-gpu-0126:/data/`」（`copy_between_machines`）
-- 「恢复 `b-node-gpu-0126` 的 Codex 环境」
 
 ---
 
@@ -135,10 +134,12 @@ curl -fsSL -k https://<server-host>:8787/install.sh | sh
 
 | 想做的事 | 命令 |
 | --- | --- |
-| 查看同步状态 | `hearth status`、`hearth daemon status` |
-| 查看在线机器 | `hearth machine list`、`hearth ssh` |
-| 远程同步执行命令 | `hearth exec <机器> -- <命令>` |
+| 查看同步状态与本机资源 | `hearth status`、`hearth daemon status` |
+| 查看在线机器与实时负载 | `hearth machine list [--tag <标签>]`、`hearth ssh` |
+| 给机器打标签 | `hearth machine tag <机器> <标签...>` |
+| 单机 / 并发批量远程执行 | `hearth exec <机器> -- <命令>`、`hearth exec --tag <标签> -- <命令>` |
 | 远程后台长任务 | `hearth ssh job start\|status\|logs\|list\|stop <机器> ...` |
+| 端口转发（直连或中转） | `hearth forward <机器> <本地端口:远端端口>` |
 | 机器间传文件 | `hearth cp <源> <目标>` |
 | 管理多 Agent Skills 与 MCP | `hearth agents list`、`hearth lib list`、`hearth lib mcp-install` |
 | 保存一个认证文件 | `hearth secret set <名字> --file <文件>` |
@@ -148,7 +149,7 @@ curl -fsSL -k https://<server-host>:8787/install.sh | sh
 ## 下一步
 
 - [安装指南](installation.md)：手动 / 离线安装、选项、卸载
-- [客户端软件环境安装指南](client-env.md)：Node、Codex CLI、Claude Code、codex-mixin 怎么装、怎么检查、去哪下最新版
-- [使用指南](usage.md)：多机远程控制、Skills 库、凭证、learn、团队
+- [客户端软件环境安装指南](client-env.md)：Node、Codex CLI、Claude Code 怎么装、怎么检查
+- [使用指南](usage.md)：多机远程控制、Skills 库、凭证、团队
 - [服务器部署与管理](server.md)：Docker、systemd、PostgreSQL + S3、备份迁移
 - [故障排查](troubleshooting.md)

@@ -49,12 +49,8 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/auth/prelogin", s.limited(s.handlePrelogin))
 	m.HandleFunc("POST /v1/auth/register", s.limited(s.handleRegister))
 	m.HandleFunc("POST /v1/auth/login", s.limited(s.handleLogin))
-	m.HandleFunc("POST /v1/auth/identity/login", s.limited(s.handleIdentityLogin))
 	m.HandleFunc("POST /v1/auth/install/login", s.limited(s.handleInstallLogin))
 	m.HandleFunc("POST /v1/auth/install/reuse", s.limited(s.authed(s.handleInstallReuse)))
-	m.HandleFunc("POST /v1/auth/identity/enable", s.authed(s.handleIdentityEnable))
-	m.HandleFunc("GET /v1/auth/identity", s.authed(s.handleIdentityStatus))
-	m.HandleFunc("DELETE /v1/auth/identity", s.authed(s.handleIdentityDisable))
 	m.HandleFunc("POST /v1/auth/reset-code", s.limited(s.handleResetCode))
 	m.HandleFunc("POST /v1/auth/recovery-delegation/vault", s.authed(s.handleRecoveryDelegation))
 	m.HandleFunc("PUT /v1/auth/recovery-delegation", s.authed(s.handleRecoveryDelegation))
@@ -103,11 +99,6 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /v1/relay/agent", s.authed(s.handleRelayAgent))
 	m.HandleFunc("GET /v1/relay/connect", s.authed(s.handleRelayConnect))
 	m.HandleFunc("GET /v1/relay/accept", s.authed(s.handleRelayAccept))
-	if s.cfg.SiteAuth {
-		m.HandleFunc("GET /v1/site", s.authed(s.handleSite))
-	} else {
-		m.HandleFunc("GET /v1/site", s.handleSite) // needed before login (installer)
-	}
 	m.HandleFunc("PUT /v1/library", s.authed(s.handlePutLibrary))
 	s.mux = m
 }

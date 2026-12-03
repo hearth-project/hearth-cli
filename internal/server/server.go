@@ -49,27 +49,15 @@ type Config struct {
 	Logger       *log.Logger
 	Dist         *Distribution // optional: serve /install.sh and the client binary
 	AuthPerMin   int           // auth requests per client IP per minute (default 10)
-	// DefaultQuota bounds the bytes each account stores (sessions, library,
+	// DefaultQuota bounds the bytes each account stores (library,
 	// secrets); 0 = unlimited. Per-user quotas override it.
 	DefaultQuota int64
-	// SiteDir holds organisation defaults served to logged-in clients
-	// (GET /v1/site); "" = <DataDir>/site.
-	SiteDir string
-	// SiteAuth requires a login for GET /v1/site. Off by default: the
-	// installer fetches the defaults before the user has an account.
-	SiteAuth bool
 	// TransferFile is the admin's settings for `hearth transfer` (service
 	// address, shared token, path rules), served to logged-in users;
 	// "" = <DataDir>/transfer.json. Keep it mode 0600: it holds a token.
 	TransferFile string
-	// IdentityBrokerURL/Key configure passwordless login through a
-	// platform identity broker. The broker answers GET
-	// <url>/v3/user/userAuth?userName=<erp> with {"data":{"sk":...}} when
-	// the request is signed with Key. Empty = identity login disabled.
-	IdentityBrokerURL string
-	IdentityBrokerKey string
-	// VersionCheck looks up the latest Codex CLI, Claude Code and
-	// codex-mixin releases (npm registry, GitHub) every few hours, so the
+	// VersionCheck looks up the latest Codex CLI and Claude Code
+	// releases (npm registry) every few hours, so the
 	// console shows how far behind each machine is.
 	VersionCheck bool
 }
@@ -79,7 +67,6 @@ type Config struct {
 // S3 any number of instances can serve the same data behind a load balancer.
 type Server struct {
 	cfg     Config
-	site    siteCache
 	relay   *relayHub // machines that accept connections through the server (relay.go)
 	st      *store
 	mux     *http.ServeMux
@@ -106,9 +93,6 @@ type Server struct {
 
 // New opens (or creates) the data directory and returns a ready server.
 func New(cfg Config) (*Server, error) {
-	if cfg.SiteDir == "" {
-		cfg.SiteDir = filepath.Join(cfg.DataDir, "site")
-	}
 	if cfg.TransferFile == "" {
 		cfg.TransferFile = filepath.Join(cfg.DataDir, "transfer.json")
 	}
@@ -245,10 +229,6 @@ func (s *Server) writeStoreErr(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusConflict, api.Error{Error: "conflict", Generation: ce.Generation, Size: ce.Size})
 	case errors.Is(err, errNotFound):
 		writeErr(w, http.StatusNotFound, "not found")
-	case errors.Is(err, errGone):
-		writeErr(w, http.StatusGone, "session deleted")
-	case errors.Is(err, errLocked):
-		writeErr(w, http.StatusLocked, "session leased by another device")
 	case errors.Is(err, errAliasTaken), errors.Is(err, errDeviceOnline):
 		writeErr(w, http.StatusConflict, err.Error())
 	case errors.Is(err, errExists):

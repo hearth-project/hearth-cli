@@ -9,7 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/hearth-project/hearth-cli/internal/client"
-	"github.com/hearth-project/hearth-cli/internal/recipe"
+	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
 func mcpConfigCmd() *cobra.Command {
@@ -26,9 +26,9 @@ func mcpConfigCmd() *cobra.Command {
 			if path == "" {
 				switch a[0] {
 				case "comate":
-					path = recipe.ExpandHome("~/.comate/mcp.json")
+					path = paths.Expand("~/.comate/mcp.json")
 				case "claude":
-					path = recipe.ExpandHome("~/.claude.json")
+					path = paths.Expand("~/.claude.json")
 				default:
 					return fmt.Errorf("unknown agent %q (codex: register servers in config.toml [mcp.servers] by hand)", a[0])
 				}

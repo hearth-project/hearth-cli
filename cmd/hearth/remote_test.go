@@ -248,3 +248,149 @@ func TestBuildJobScriptLifecycle(t *testing.T) {
 		t.Fatalf("expected stopped output, got:\n%s", got)
 	}
 }
+
+func TestRunOnMachinesLocalBatch(t *testing.T) {
+	tmp := t.TempDir()
+	e := &client.Engine{Home: tmp, Cfg: &client.Config{DeviceID: "dev-local", DeviceName: "local-box"}}
+
+	res, err := runOnMachines(context.Background(), e, mcpserver.BatchExecRequest{
+		Machines:    []string{"local", "local-box"},
+		Command:     "echo batch-ok",
+		Cwd:         tmp,
+		Concurrency: 2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Total != 2 || res.Succeeded != 2 || res.Failed != 0 {
+		t.Fatalf("unexpected batch result: %+v", res)
+	}
+	for _, item := range res.Results {
+		if item.Error != "" || item.Result.ExitCode != 0 || !strings.Contains(item.Result.Stdout, "batch-ok") {
+			t.Fatalf("unexpected item: %+v", item)
+		}
+	}
+	formatted := formatBatchCLI(res)
+	if !strings.Contains(formatted, "batch: 2/2 succeeded, 0 failed") || !strings.Contains(formatted, "batch-ok") {
+		t.Fatalf("unexpected formatted batch output:\n%s", formatted)
+	}
+}
+
+func TestReadRemoteFileAndListRemoteDirLocal(t *testing.T) {
+	tmp := t.TempDir()
+	e := &client.Engine{Home: tmp, Cfg: &client.Config{DeviceID: "dev-local", DeviceName: "local-box"}}
+
+	txtPath := filepath.Join(tmp, "sample.txt")
+	if err := os.WriteFile(txtPath, []byte("alpha\nbeta\ngamma\ndelta\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binPath := filepath.Join(tmp, "blob.bin")
+	if err := os.WriteFile(binPath, []byte{0x7f, 'E', 'L', 'F', 0x00, 0x01}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	subDir := filepath.Join(tmp, "subdir")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Read slice of lines 2..3.
+	out, err := readRemoteFile(context.Background(), e, mcpserver.ReadRemoteFileRequest{
+		Machine:   "local",
+		Path:      txtPath,
+		StartLine: 2,
+		Limit:     2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "total_lines: 4") || !strings.Contains(out, "2: beta") || !strings.Contains(out, "3: gamma") || strings.Contains(out, "1: alpha") || strings.Contains(out, "4: delta") {
+		t.Fatalf("unexpected read_remote_file output:\n%s", out)
+	}
+
+	// Binary file detection.
+	binOut, err := readRemoteFile(context.Background(), e, mcpserver.ReadRemoteFileRequest{
+		Machine: "local",
+		Path:    binPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(binOut, "binary: true") {
+		t.Fatalf("expected binary detection, got:\n%s", binOut)
+	}
+
+	// Directory returns helpful error.
+	if _, err := readRemoteFile(context.Background(), e, mcpserver.ReadRemoteFileRequest{Machine: "local", Path: subDir}); err == nil {
+		t.Fatal("expected error reading directory as file")
+	}
+
+	// List directory.
+	dirOut, err := listRemoteDir(context.Background(), e, mcpserver.ListRemoteDirRequest{
+		Machine: "local",
+		Path:    tmp,
+		Limit:   10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"sample.txt", "blob.bin", "subdir", "total_entries: 3 (shown: 3)"} {
+		if !strings.Contains(dirOut, want) {
+			t.Errorf("list_remote_dir missing %q:\n%s", want, dirOut)
+		}
+	}
+
+	// List directory with tight limit.
+	limOut, err := listRemoteDir(context.Background(), e, mcpserver.ListRemoteDirRequest{
+		Machine: "local",
+		Path:    tmp,
+		Limit:   1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(limOut, "total_entries: 3 (shown: 1)") {
+		t.Fatalf("expected shown: 1, got:\n%s", limOut)
+	}
+}
+
+func TestParseForwardSpec(t *testing.T) {
+	cases := []struct {
+		spec    string
+		bind    string
+		reverse bool
+		wantArg string
+		wantErr bool
+	}{
+		{"8000", "127.0.0.1", false, "127.0.0.1:8000:127.0.0.1:8000", false},
+		{"8080:8000", "127.0.0.1", false, "127.0.0.1:8080:127.0.0.1:8000", false},
+		{"8080:10.0.0.5:8000", "127.0.0.1", false, "127.0.0.1:8080:10.0.0.5:8000", false},
+		{"0.0.0.0:8080:127.0.0.1:8000", "127.0.0.1", false, "0.0.0.0:8080:127.0.0.1:8000", false},
+		{"9000:3000", "127.0.0.1", true, "127.0.0.1:9000:127.0.0.1:3000", false},
+		{"0", "127.0.0.1", false, "", true},
+		{"70000:80", "127.0.0.1", false, "", true},
+		{"a:b:c:d:e", "127.0.0.1", false, "", true},
+		{"", "127.0.0.1", false, "", true},
+	}
+	for _, tc := range cases {
+		arg, disp, err := parseForwardSpec(tc.spec, tc.bind, tc.reverse)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("parseForwardSpec(%q) succeeded (%q), want error", tc.spec, arg)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("parseForwardSpec(%q) unexpected error: %v", tc.spec, err)
+			continue
+		}
+		if arg != tc.wantArg {
+			t.Errorf("parseForwardSpec(%q) = %q, want %q", tc.spec, arg, tc.wantArg)
+		}
+		if tc.reverse && !strings.HasPrefix(disp, "remote ") {
+			t.Errorf("reverse display = %q", disp)
+		}
+		if !tc.reverse && !strings.HasPrefix(disp, "local ") {
+			t.Errorf("local display = %q", disp)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package client
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -134,4 +135,29 @@ func EnsureProfileWorkspace(home string) (string, error) {
 	os.Setenv("HEARTH_WORKSPACE", ws)
 	os.Setenv("HEARTH_WORKSPACE_FROM_PROFILE", "1")
 	return ws, os.MkdirAll(ws, 0o755)
+}
+
+// EnsureHereProfile returns the profile of this machine, creating one from
+// its facts (named by GPU model, else platform) when none matches. A new
+// profile records the current workspace, if any.
+func EnsureHereProfile(home string) (name string, created bool, err error) {
+	m, err := Machine(home)
+	if err != nil {
+		return "", false, err
+	}
+	if len(m.Profiles) > 0 {
+		return m.Profiles[0].Name, false, nil
+	}
+	p := mach.Suggest(m.Facts)
+	if _, taken := m.File.Get(p.Name); taken {
+		p.Name += "-" + strings.ToLower(m.Facts.Arch)
+	}
+	if ws := paths.Workspace(); ws != "" && os.Getenv("HEARTH_WORKSPACE_FROM_PROFILE") == "" {
+		p.Workspace = paths.Contract(ws)
+		if strings.HasPrefix(p.Workspace, "${WORKSPACE}") {
+			p.Workspace = ws
+		}
+	}
+	m.File.Set(p)
+	return p.Name, true, m.File.Save(MachinesPath(home))
 }

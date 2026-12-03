@@ -29,7 +29,6 @@ struct Device: Decodable, Identifiable, Hashable {
     var version: String?
     var ip: String?
     var online: Bool?
-    var sessions: Int?
     var last_active: Int64?
 }
 
@@ -87,10 +86,8 @@ struct NameCount: Decodable, Hashable { var name: String; var count: Int }
 struct DaySeries: Decodable, Hashable { var day: String; var bytes: Int64 }
 
 struct Account: Decodable {
-    var sessions: Int?
     var devices: Int?
     var quota_bytes: Int64?
-    var session_bytes: Int64?
     var library_bytes: Int64?
     var secret_bytes: Int64?
 }

@@ -7,11 +7,8 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/client"
 )
 
-// autoRecord keeps what a new machine needs up to date without the user
-// running `hearth learn`: skills and agents added to the agents, new
-// findings (credentials only with [learn] auto_credentials), and the
-// user's shell lines. say prints one line per change (log.Printf in the
-// daemon, fmt in setup).
+// autoRecord imports skills and agents added directly inside coding-agent
+// directories and pushes the library when anything changed.
 func autoRecord(e *client.Engine, say func(string, ...any)) {
 	r, err := e.AutoImport()
 	if err != nil {
@@ -28,33 +25,6 @@ func autoRecord(e *client.Engine, say func(string, ...any)) {
 		if _, err := e.LibPush(false); err != nil {
 			say("library push: %v", err)
 		}
-	}
-	res, err := e.AutoLearn()
-	var ok []string
-	for _, r := range res {
-		if r.Failed {
-			say("record %s: %s", r.ID, r.Detail)
-		} else {
-			ok = append(ok, r.Summary())
-		}
-	}
-	if len(ok) > 0 {
-		say("recorded for new machines: %s", joinMax(ok, 6))
-	}
-	if err != nil {
-		say("record: %v", err)
-	}
-	if n, err := e.RefreshShell(); err != nil {
-		say("shell: %v", err)
-	} else if n > 0 {
-		say("shell: %d restored rc snippet(s) adjusted to this machine (lines for tools or paths it lacks are guarded)", n)
-	}
-	saved, err := e.SaveShell()
-	for _, s := range saved {
-		say("shell: %s saved (%d paragraph(s), encrypted)", s.File.Path, s.Paragraphs)
-	}
-	if err != nil {
-		say("shell: %v", err)
 	}
 }
 

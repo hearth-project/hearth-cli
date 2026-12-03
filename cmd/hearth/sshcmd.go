@@ -18,7 +18,7 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/client"
-	"github.com/hearth-project/hearth-cli/internal/recipe"
+	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
 func sshCmd() *cobra.Command {
@@ -35,6 +35,7 @@ func sshCmd() *cobra.Command {
 			"  hearth ssh <machine>       log in (part of the name is enough)\n" +
 			"  hearth ssh exec <machine> -- <cmd>     run a command with structured output & timeout\n" +
 			"  hearth ssh job start <machine> -- <cmd>  run & monitor a detached background job\n" +
+			"  hearth ssh forward <machine> 8000:8000 forward TCP ports (direct or relay)\n" +
 			"  hearth ssh -t <machine> -- <command>   run a command that needs a terminal (QR-code login)\n" +
 			"  hearth ssh config          Host entries in ~/.ssh/config (VS Code / Cursor Remote-SSH, scp, rsync)",
 		Args:               cobra.ArbitraryArgs,
@@ -140,7 +141,7 @@ func sshCmd() *cobra.Command {
 				return err
 			}
 			line := a[0]
-			if b, err := os.ReadFile(recipe.ExpandHome(a[0])); err == nil {
+			if b, err := os.ReadFile(paths.Expand(a[0])); err == nil {
 				line = string(b)
 			}
 			k, err := e.AuthorizeKey(line, keyName)
@@ -151,7 +152,7 @@ func sshCmd() *cobra.Command {
 			return nil
 		}}
 	authorize.Flags().StringVar(&keyName, "name", "", "a name for the key (default: its comment)")
-	c.AddCommand(sshExecCmd("exec"), sshJobCmd(), enable, disable, authorize,
+	c.AddCommand(sshExecCmd("exec"), sshJobCmd(), sshForwardCmd(), enable, disable, authorize,
 		&cobra.Command{Use: "status", Short: "This machine's sshd: running, address, accepted keys", RunE: func(*cobra.Command, []string) error {
 			printSSHStatus(client.SSHServerStatus(client.Home()))
 			return nil

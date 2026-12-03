@@ -96,7 +96,6 @@ struct MachineRow: View {
                 if let d = info {
                     if let ip = d.ip, !ip.isEmpty { Fact(label: "IP", value: ip, selectable: true) }
                     if let v = d.version, !v.isEmpty { Fact(label: "版本", value: v) }
-                    if let s = d.sessions { Fact(label: "会话", value: "\(s) 个" + (d.last_active.map { $0 > 0 ? " · 最近活动 " + Fmt.ago($0) : "" } ?? "")) }
                     if let c = d.created_at, c > 0 { Fact(label: "加入于", value: Date(timeIntervalSince1970: TimeInterval(c)).formatted(date: .abbreviated, time: .omitted)) }
                 }
             }

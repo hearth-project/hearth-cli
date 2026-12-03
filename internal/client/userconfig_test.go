@@ -29,7 +29,7 @@ func TestMigrateUserConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"enabled = ['codex']", "s1", "1.2.3", "ignore = ['x']", "[mcp.servers.fs]"} {
+	for _, want := range []string{"enabled = ['codex']", "s1", "[mcp.servers.fs]"} {
 		if !strings.Contains(string(b), want) {
 			t.Fatalf("config.toml missing %q:\n%s", want, b)
 		}
@@ -42,10 +42,6 @@ func TestMigrateUserConfig(t *testing.T) {
 	// Readers use the unified file.
 	if a := EnabledAgents(home); len(a) != 1 || a[0] != "codex" {
 		t.Fatalf("agents %v", a)
-	}
-	m, err := LoadTools(home)
-	if err != nil || len(m.Tools) != 1 || m.Tools[0].Version != "1.2.3" {
-		t.Fatalf("tools %+v %v", m, err)
 	}
 	if cfg, present, err := LoadMCPConfig(home); err != nil || !present || cfg.Servers["fs"].Command != "npx" {
 		t.Fatalf("mcp %+v %v", cfg, err)

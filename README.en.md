@@ -36,18 +36,19 @@ AI coding agents are spread across GPU boxes, ephemeral containers, and laptops.
 Hearth focuses on two core jobs:
 
 - **Centralized multi-agent skills library.** Keep one canonical copy of your skills, sync it across all your machines, and symlink resident skills into Codex, Claude Code, AGY (Antigravity), and Comate. Load non-resident personal and team skills on demand via `hearth mcp` search without bloating agent context.
-- **Multi-machine remote control from any agent chat.** Built on direct SSH + WebSocket relay + parallel encrypted `hearth cp`, exposed both as `hearth mcp` tools (`list_machines`, `run_on_machine`, `remote_job`, `copy_between_machines`) and non-interactive CLI commands (`hearth exec`, `hearth ssh job`, `hearth cp`).
+- **Multi-machine remote control from any agent chat.** Built on direct SSH + WebSocket relay + live GPU/CPU/RAM/disk heartbeats + machine tags + parallel encrypted `hearth cp`, exposed both as `hearth mcp` tools (`list_machines`, `run_on_machine`, `run_on_machines`, `remote_job`, `read_remote_file`, `list_remote_dir`, `copy_between_machines`) and CLI commands (`hearth exec`, `hearth ssh job`, `hearth forward`, `hearth cp`).
 - **End-to-end encryption & account safety.** Secrets (SSH keys, git/gh credentials, skill-declared token files) are encrypted on the client; the server stores ciphertext only. Hearth intentionally **does not auto-collect or sync coding-agent subscription OAuth login files** (`~/.codex/auth.json`, `~/.claude/.credentials.json`) across machines so each machine authenticates its own agent directly and avoids account-ban risk.
-- **One command per machine.** Install the client to sync skills, register `hearth mcp`, bring up SSH / relay connectivity, and follow recorded software setup recipes.
+- **One command per machine.** Install the client to sync skills, register `hearth mcp`, bring up SSH / relay connectivity, and stream live machine resource heartbeats.
 
 ```text
-  Machine A (Codex / Claude / AGY)                   ┌── Machine B (GPU / container)
-  hearth mcp ──▶ list_machines / run_on_machine      │   direct SSH or WebSocket relay
-                 remote_job / copy_between_machines ─┼── run commands / bg jobs / copy files
-                 search_skills / get_skill           │
-                      │         ┌──────────┐         └── Machine C (Mac / dev box)
-                      └────────▶│  Hearth  │◀──────────── sync skills, recipes & secrets
-                                │  server  │
+  Machine A (Codex / Claude / AGY)                    ┌── Machine B (GPU / container)
+  hearth mcp ──▶ list_machines / run_on_machine       │   direct SSH or WebSocket relay
+                 run_on_machines / remote_job        ─┼── single & batch exec / bg jobs
+                 read_remote_file / list_remote_dir   │   read-only inspect / port forward / cp
+                 copy_between_machines / search_skills│
+                      │         ┌──────────┐          └── Machine C (Mac / dev box)
+                      └────────▶│  Hearth  │◀──────────── sync skills, tags & encrypted secrets
+                                │  server  │              live GPU/CPU/RAM/disk heartbeats
                                 └──────────┘
 ```
 
@@ -101,7 +102,7 @@ curl -fsSL -k https://<server>:8787/install.sh | sh -s -- --invite <code>    # f
 
 `-k` is only for the first download from a self-signed server; after that the client trusts exactly that server's certificate. On a Mac the same command also installs the menu bar app (`--no-app` or `HEARTH_NO_APP=1` skips it).
 
-The installer puts `hearth` in `~/.local/bin`, adds the `hearth` skill to Codex / Claude Code / AGY / Comate, asks for your master password and working directory, and starts SSH (with automatic WebSocket relay) and background sync; pass `--full` to also restore credentials, shell lines, and render all enabled agents immediately.
+The installer puts `hearth` in `~/.local/bin`, adds the `hearth` skill to Codex / Claude Code / AGY / Comate, asks for your master password and working directory, and starts SSH (with automatic WebSocket relay) and background sync; pass `--full` to also restore credentials and render all enabled agents immediately.
 
 A new account prints a **recovery key** once. Keep it offline; it lets you recover if you forget the password. Never paste the password or the key into a chat.
 
@@ -111,22 +112,26 @@ From any Codex, Claude Code, or AGY conversation with `hearth mcp` connected:
 
 | Say | What happens |
 | --- | --- |
-| *"list my online GPU machines"* | calls MCP `list_machines` to inspect aliases, online status, direct/relay routes, GPUs, and workspaces |
+| *"list my online idle GPU machines"* | calls MCP `list_machines` to inspect aliases, tags, direct/relay routes, live GPU VRAM/util, CPU/RAM/disk, and workspaces |
 | *"run `nvidia-smi` and tests on `h800-01`"* | calls MCP `run_on_machine` and returns structured `exit_code`, `stdout`, `stderr`, and `duration_ms` |
+| *"check disk space and git status across all `gpu` machines"* | calls MCP `run_on_machines` concurrently across matching machines and aggregates results |
 | *"start a background training job on `h800-01` and check its logs later"* | calls MCP `remote_job` (`start` / `status` / `logs` / `list` / `stop`) for detached jobs |
+| *"read lines 1–80 of `train.yaml` on `h800-01`"* | calls MCP `read_remote_file` / `list_remote_dir` for safe read-only remote inspection |
 | *"copy `./ckpt` to `h800-01:/data/`"* | calls MCP `copy_between_machines` (backed by parallel encrypted `hearth cp`) |
-| *"restore the software environment on `<machine>`"* | runs the machine's `hearth recipe plan` remotely and verifies each step |
 
 Or use the CLI directly:
 
 ```bash
-hearth status                                      # login, sync, agents, library, next steps
-hearth machine list                                # machines, online state, GPU, SSH aliases
-hearth exec h800-01 -- nvidia-smi                  # synchronous remote command (--cwd/--timeout/--env/--json)
+hearth status                                      # login, sync, local resources, agents, library, next steps
+hearth machine list [--tag gpu]                    # machines, live GPU/CPU/RAM/disk, tags, SSH aliases
+hearth machine tag h800-01 gpu train               # tag a machine (synced across devices)
+hearth exec h800-01 -- nvidia-smi                  # synchronous command on one machine (--cwd/--timeout/--env/--json)
+hearth exec --tag gpu -- nvidia-smi                # concurrent batch execution by tag (--all / --machines too)
 hearth ssh job start h800-01 -- python train.py    # start a detached remote background job
 hearth ssh job status h800-01 <job-id>             # check running/exited state and exit code
 hearth ssh job logs h800-01 <job-id> --tail 100    # read tail or incremental --offset logs
 hearth ssh job stop h800-01 <job-id>               # stop a running background job
+hearth forward h800-01 6006:6006                   # port forwarding over direct SSH or relay (--reverse supported)
 hearth cp ./ckpt h800-01:/data/                    # parallel encrypted file transfer
 hearth lib mcp-install                             # register hearth MCP in Codex, Claude Code, and AGY
 hearth config --edit                               # every setting in one synced file
@@ -141,11 +146,11 @@ Every step in detail: [Quick start guide](docs/en/quickstart.md).
 | | |
 | --- | --- |
 | **Centralized skills and agents** | One library rendered into Codex, Claude Code, AGY (Antigravity), and Comate (single copy, symlinked). Resident skills load directly; all other personal and team skills are discovered on demand through `hearth mcp` (`search_skills`, `list_skills`, `get_skill`), keeping context small. Team packages are versioned and can follow updates or stay `--pin`ned. |
-| **Multi-machine remote control (MCP + CLI)** | Control every machine in your account from any coding-agent chat via `hearth mcp` (`list_machines`, `run_on_machine`, `remote_job`, `copy_between_machines`) or from any terminal (`hearth exec`, `hearth ssh job`, `hearth cp`). Uses direct SSH when reachable and falls back to the Hearth WebSocket relay automatically, with zero extra daemon protocol required on the remote host. |
-| **SSH and WebSocket relay** | Logged-in Linux machines accept public-key-only SSH from your own active devices (port 8022, verified against end-to-end encrypted host keys). Works via `hearth ssh`, `hearth ssh config` (VS Code / Cursor Remote-SSH), and through outbound WebSocket relay for private containers behind firewalls (server relays SSH ciphertext only). |
+| **Multi-machine remote control (MCP + CLI)** | Control every machine in your account from any coding-agent chat via `hearth mcp` (`list_machines`, `run_on_machine`, `run_on_machines`, `remote_job`, `read_remote_file`, `list_remote_dir`, `copy_between_machines`) or from any terminal (`hearth exec`, `hearth ssh job`, `hearth forward`, `hearth cp`). Uses direct SSH when reachable and falls back to the Hearth WebSocket relay automatically. |
+| **Live resource heartbeats & machine tags** | The background daemon streams live GPU VRAM/utilization, CPU load, RAM, and disk free space on every heartbeat. Combine with synced tags (`hearth machine tag`, `[ssh.tags]`) to filter machines in `hearth machine list`, `list_machines`, and `hearth exec --tag`. |
+| **SSH, WebSocket relay & port forwarding** | Logged-in Linux machines accept public-key-only SSH from your own active devices (port 8022, verified against end-to-end encrypted host keys). Works via `hearth ssh`, `hearth forward`, `hearth ssh config` (VS Code / Cursor Remote-SSH), and through outbound WebSocket relay for private containers behind firewalls (server relays SSH ciphertext only). |
 | **Files and big data** | `hearth cp` copies between your machines directly: parallel TCP, AES-256-GCM, resumable, never through the server. `hearth transfer` hands large datasets to an organisation's DataTool-compatible transfer service. |
-| **Credentials and shell** | SSH keys, git / gh logins, and skill-declared token files sync as end-to-end encrypted secrets and materialize on demand with mode 0600 (`prepare_credentials` / `hearth secret use`). Agent subscription OAuth login files are intentionally excluded from auto-sync to avoid account-ban risks. Your own `~/.bashrc` / `~/.zshrc` lines merge across machines without overwriting host defaults. |
-| **Learns your setup & recipes** | Background sync records new skills, CLI versions, environment variables, and MCP servers. `hearth recipe plan` lists machine-specific software setup steps with checks, guided by the [client setup guide](docs/en/client-env.md). |
+| **End-to-end encrypted credentials** | SSH keys, git / gh logins, and skill-declared token files sync as end-to-end encrypted secrets and materialize on demand with mode 0600 (`prepare_credentials` / `hearth secret use`). Agent subscription OAuth login files are intentionally excluded from auto-sync to avoid account-ban risks. |
 | **Teams** | Invite codes, roles, team-to-team sharing, and bidirectional git repository sync. Top personal skills/agents can auto-share to teams, and top team packages can auto-link across your agents. |
 | **Server** | SQLite + a local directory by default; PostgreSQL + S3 for multi-instance deployments. Includes supervisor, log rotation, quotas, online backups, migrations, and a macOS menu bar app. |
 
@@ -172,8 +177,8 @@ Every step in detail: [Quick start guide](docs/en/quickstart.md).
 | --- | --- | --- |
 | Server and clients in 10 minutes | [Quick start](docs/en/quickstart.md) | [快速上手](docs/zh/quickstart.md) |
 | Install, upgrade, uninstall the client | [Installation](docs/en/installation.md) | [安装指南](docs/zh/installation.md) |
-| Node / Codex CLI / Claude Code / codex-mixin on a new machine | [Client software setup](docs/en/client-env.md) | [客户端软件环境](docs/zh/client-env.md) |
-| Remote control, skills library, credentials, learning, teams | [Usage](docs/en/usage.md) | [使用指南](docs/zh/usage.md) |
+| Node / Codex CLI / Claude Code on a new machine | [Client software setup](docs/en/client-env.md) | [客户端软件环境](docs/zh/client-env.md) |
+| Remote control, skills library, credentials, teams | [Usage](docs/en/usage.md) | [使用指南](docs/zh/usage.md) |
 | Running and administering the server | [Server](docs/en/server.md) | [服务器](docs/zh/server.md) |
 | FAQ and troubleshooting | [Troubleshooting](docs/en/troubleshooting.md) | [故障排查](docs/zh/troubleshooting.md) |
 | Adding an agent | [Agent integration](docs/en/agent-integration.md) | [Agent 接入](docs/zh/agent-integration.md) |

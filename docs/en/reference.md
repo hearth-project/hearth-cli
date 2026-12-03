@@ -38,7 +38,7 @@ agent: (registers hearth MCP, installs the skill, shows recipe commands for appr
 
 - The master password and the recovery key never pass through the agent: the one command that needs them runs in the user's own terminal.
 - `hearth setup` installs the skill for Codex, Claude Code, AGY and Comate; `hearth onboard install-skill` does it explicitly. On a machine without Hearth, point the agent at `https://<server>/onboard/SKILL.md` (served by the server, with its install command filled in).
-- Built for agents, usable by hand: `hearth onboard status [--json]` (what is set up, ordered next steps, which need the user's terminal), `install.sh --install-only`, and non-interactive learning: `hearth learn --list --json`, then `hearth learn --accept <ids|all> --here <ids> --never <ids> --step '$ cmd' --here-step 'text'`.
+- Built for agents, usable by hand: `hearth onboard status [--json]` (what is set up, ordered next steps, which need the user's terminal) and `install.sh --install-only`.
 
 ## Deploying the server
 
@@ -102,9 +102,8 @@ Design goal: the server must stay fast on the hot paths (daemon polling, team se
 
 - Account and device login with client-side key derivation (Argon2id → HKDF). The server only stores an auth hash and the vault key wrapped by the password-derived KEK and by a one-time recovery key.
 - One-time install commands (the macOS app, `hearth machine install-command`): the client, which holds the vault key, picks a 32-byte secret and stores `XChaCha20-Poly1305(HKDF(secret, "hearth-install-key"), vault key)` and `sha256(HKDF(secret, "hearth-install-auth"))` (`POST /v1/me/install-tokens`, at most 10 unused per user). The command carries `<id>.<secret>`; `POST /v1/auth/install/login` checks the proof, deletes the row and logs the device in. Rows expire after 30 minutes (removed by GC).
-- `hearth login` takes the account from what the machine already knows: a valid existing login first, else `$HEARTH_IDENTITY`, the organisation's SSO token caches (`site/learn.json` `token_files`, JWT `username` claim) and Comate's `login-user` files. `$COMATE_USERNAME` / `$SYS_USER_NAME` are only hints: on a container that several people share they can name whoever started it, so they are used only when they match the workspace. The workspace directory name breaks ties, ambiguous setups are never guessed, `--email` still overrides and `hearth whoami` shows what was found. This only selects the account — the master password is still what unlocks the vault.
-- With a platform identity broker configured on the server (`--identity-broker`, `--identity-broker-key`), being logged in is enough: `hearth login`, `hearth setup` and the daemon start check once and automatically upload the vault key wrapped by a key derived from the account's platform credential. `hearth login` on a new machine then proves possession to the server, which resolves the same credential through the broker, so no password is asked. The platform secret is never sent; the system key stays on the server. Without a matching credential it falls back to the password, and `hearth identity disable` opts out (the automatic check honours it).
-- `daemon` syncs the library every 20 min (`--lib-interval`), refreshes SSH/relay connectivity, updates machine health, and checks for client updates; `daemon start` runs it in the background with a single-instance lock.
+- `hearth login` takes the account from what the machine already knows: a valid existing login first, else `$HEARTH_IDENTITY` or global git `user.email`. `--email` overrides and `hearth whoami` shows what was found. This only selects the account — the master password is still what unlocks the vault.
+- `daemon` syncs the library every 20 min (`--lib-interval`), refreshes SSH/relay connectivity, streams live resource heartbeats (GPU VRAM/utilization, CPU load, RAM, disk free space), and checks for client updates; `daemon start` runs it in the background with a single-instance lock.
 - One-line install on a new machine: the server hands out `/install.sh` and client builds for Linux and macOS on amd64 and arm64 (`--public-url`, builds from `scripts/build-dist.sh` in `<data>/dist` or `--dist-dir`; the Docker image includes them), with a self-signed certificate made by `server gencert` and pinned by the one-liner. The installer picks the build for `uname`, verifies its SHA-256 and runs `setup`. `hearth self-update` later replaces the binary with the server's build (checksum verified) and restarts the daemon.
 - macOS: env steps hook into `~/.zshrc` (zsh `precmd`) when the login shell is zsh, `~/.bashrc` (`PROMPT_COMMAND`) otherwise.
 
@@ -126,30 +125,25 @@ hearth lib pull             # on another machine; `setup` and the daemon do this
 ```
 
 - Rendered paths are tracked in `~/.hearth/render.json`: later syncs update or remove only those, and a generated file edited by hand is left alone and reported.
-- The daemon pushes local library edits and pulls/renders remote ones every 20 minutes (`hearth daemon --lib-interval`). If both sides changed, it merges them file by file against the last synced version: a file changed on one side takes that side (deletions too); a file changed on both keeps this machine's copy, and the server's goes to `<home>/backup/<time>/merge-other-copies`; without a common base (the first merge after an upgrade) the server's copy wins there and this machine's is backed up. `lib pull --force` takes the server copy instead and backs up the local one. Each pass also renders the library again, so agent homes that moved (`hearth agents isolate`) and new residents are picked up.
-- The library is stored on the server in plaintext (owner-only), as the design intends for shareable content. Credential files inside skills (by content: private keys, common token formats, `key = "<literal>"`, `ak`/`sk` lines; by name: `credentials`, `*.pem`, `*.key`, …; or a file only its owner may read) are not in that bundle: they sync as end-to-end encrypted secrets (`lib-<skill>-…`, `hearth secret list`) and are written back into the skill (mode 0600) on the user's other machines, so a skill that ships its own CLI credentials still works everywhere while its shared copy carries none. Elsewhere in the library (config, recipes, agents) a likely secret still blocks the upload; mark documented examples with `hearth:allow-secret`.
+- The daemon pushes local library edits and pulls/renders remote ones every 20 minutes (`hearth daemon --lib-interval`). If both sides changed, it merges them file by file against the last synced version: a file changed on one side takes that side (deletions too); a file changed on both keeps this machine's copy, and the server's goes to `<home>/backup/<time>/merge-other-copies`; without a common base (the first merge after an upgrade) the server's copy wins there and this machine's is backed up. `lib pull --force` takes the server copy instead and backs up the local one. Each pass also renders the library again, so new residents are picked up.
+- The library is stored on the server in plaintext (owner-only), as the design intends for shareable content. Credential files inside skills (by content: private keys, common token formats, `key = "<literal>"`, `ak`/`sk` lines; by name: `credentials`, `*.pem`, `*.key`, …; or a file only its owner may read) are not in that bundle: they sync as end-to-end encrypted secrets (`lib-<skill>-…`, `hearth secret list`) and are written back into the skill (mode 0600) on the user's other machines, so a skill that ships its own CLI credentials still works everywhere while its shared copy carries none. Elsewhere in the library (config, agents) a likely secret still blocks the upload; mark documented examples with `hearth:allow-secret`.
 - Skills an agent sees in its own skill list are the resident ones (`[skills] resident`, plus every skill `hearth lib import` or automatic import added since); the others are found on demand through the `hearth` MCP server's skill search.
 - Coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`) are intentionally never auto-collected or synced across machines.
 
-## Secrets, tools and account recovery
+## Secrets and account recovery
 
 ```bash
 echo -n "$TOKEN" | hearth secret set GIT_TOKEN       # env-style (UPPER_CASE)
 hearth secret set gh-hosts --file ~/.config/gh/hosts.yml   # file secret, restored to the same path (0600)
 hearth secret list | get NAME | rm NAME
 hearth secret exec -- git push                          # env-style secrets injected for one command
-hearth secret restore [--force]                         # setup does this automatically
-
-hearth tools add codex --current        # pin the installed version; or --version x.y.z; claude is built in too
-hearth tools add dumate --check 'dumate --version' --install 'curl ... | sh'
-hearth tools install [--yes]            # install the pinned CLIs yourself (setup does not; they are in hearth recipe plan)
+hearth secret restore [--force]                         # setup --full does this automatically
 
 hearth passwd                           # needs the current password; other devices keep working
 hearth recover --server URL --email me@example.com   # forgot it: recovery key + new password, signs out all devices
 ```
 
 - Secret names and values are encrypted with the vault key; the server stores only an HMAC id and ciphertext. Private keys get a warning: prefer SSH agent forwarding.
-- The tool manifest is ``config.toml` `[[tools.pin]]``, synced like the rest of the library. Built-in tools are installed with `npm install -g <package>@<validated version>`. Custom install commands run only after you approve them on that machine, and a changed command needs approval again, so a tampered manifest cannot run code by itself.
 - A recovery key that was shown to someone (pasted into a chat, a ticket, a screenshot) is replaced with `hearth recovery-key rotate` (asks for the master password; the old key stops working, devices and data are unaffected).
 - Registration also stores an HMAC of a key derived from the recovery key, so the server can verify recovery without learning the key.
 
@@ -193,82 +187,41 @@ hearth lib stats                # skills most loaded through get_skill (local on
 
 - **Skill tools** (read-only): `search_skills(query, limit)`, `get_skill(name)` (SKILL.md, directory and file list), `list_skills()`. Sources, most local first: the current project's `.agents/skills`, `.codex/skills`, `.claude/skills`, `.gemini/antigravity/skills`, any `--skills-dir`, then the library. The index is rebuilt when a SKILL.md changes. Ranking is BM25 over name, description and the start of the body, with CJK bigrams and light English stemming.
 - **Multi-machine remote control tools**:
-  - `list_machines(include_offline)` — discover your machines (name, alias, online status, OS/arch/GPU, SSH direct/relay reachability, workspace).
-  - `run_on_machine(machine, command, cwd, timeout_sec, env, max_output_bytes)` — run a command over Hearth SSH / relay and return structured JSON (`exit_code`, `stdout`, `stderr`, `duration_ms`, `truncated`).
-  - `remote_job(machine, action, job_id, command, cwd, env, tail_lines, offset_bytes, max_bytes, signal)` — start/list/status/logs/stop detached background jobs on remote machines (persisted under `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/` with `nohup` + metadata/log/exitcode files).
-  - `copy_between_machines(src, dst, parallel, resume)` — copy files or directories between local and remote machines using `machine:/path` syntax over parallel AES-256-GCM TCP streams (or SSH/relay fallback).
-- **Setup recipe tools**: `list_setup_recipes()`, `propose_setup_step(...)`.
+  - `list_machines(online_only, tag)` — discover your machines (name, alias, tags, online status, OS/arch/GPU, live GPU/CPU/RAM/disk resource snapshot, SSH direct/relay reachability, workspace).
+  - `run_on_machine(machine, command, cwd, timeout_sec, env, max_output_bytes)` — run a command over Hearth SSH / relay and return structured JSON (`exit_code`, `stdout`, `stderr`, `duration_ms`, `truncated`, `route`).
+  - `run_on_machines(machines, tag, all, command, cwd, timeout_sec, concurrency, env, max_output_bytes)` — run the same command concurrently across multiple machines selected by name, tag, or all online machines.
+  - `remote_job(machine, action, job_id, command, cwd, env, tail_lines, offset_bytes, max_bytes, force)` — start/list/status/logs/stop detached background jobs on remote machines (persisted under `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/` with `nohup` + metadata/log/exitcode files).
+  - `read_remote_file(machine, path, start_line, limit, max_bytes)` — read-only line-numbered text slice from a remote machine with binary detection.
+  - `list_remote_dir(machine, path, all, limit)` — read-only directory listing on a remote machine.
+  - `copy_between_machines(source, target, no_clobber, force)` — copy files or directories between local and remote machines using `machine:/path` syntax over parallel AES-256-GCM TCP streams (or SSH/relay fallback).
 
-Equivalent CLI commands for shells and scripts: `hearth exec <machine> -- <cmd>`, `hearth ssh job start|list|status|logs|stop <machine> ...`, `hearth cp <src> <dst>`, `hearth machine list`.
-
-## Restore recipes
-
-Recipes (`library/recipes/*.toml`, synced) replace hand-written `save.sh` / `restore.sh` scripts. Step types: `tool` (download with per-arch sha256, optional proxy and mirrors, or npm with a pinned Node and a wrapper), `file` (secret or library file to one or more paths, mode, policy `if-absent` / `warn` / `overwrite`), `env` (variables and aliases, optionally only inside given directories), `run`, `service`, `check`, `capture` (save side, e.g. `codex-mixin config export` into a secret) and `manual` (QR-code logins, registering public keys). See `examples/recipes/` for the two cases this was designed from.
-
-```bash
-hearth recipe add examples/recipes/ssh-identities.toml
-hearth recipe plan [--json]        # this machine's restore flow: software and commands with a check each (the hearth skill goes through it)
-hearth recipe run <key> ...        # run chosen steps now and mark the ones that worked done
-hearth recipe done <key> ...       # a step done by hand on this machine
-hearth recipe apply --dry-run      # everything at once instead (setup only restores files and env)
-hearth recipe apply                # in a terminal: lists the unapproved commands and asks once
-hearth recipe apply --yes          # approve without asking; approvals are shared by your machines (vault secret hearth.recipe-approvals)
-hearth doctor                      # checks + pending manual steps, changes nothing
-hearth save                        # run capture steps now (the daemon runs due ones)
-hearth up                          # after a container restart: daemon + services
-hearth env status | uninstall      # the ~/.bashrc hook written by env steps
-```
-
-- Steps are idempotent and ordered by phase (tool, file, env, run, service, check, manual) and `depends_on`; a failed step skips its dependants.
-- Commands from synced recipes never run on a machine before you approve them there; a changed command needs approval again. Downloads must carry a sha256.
-- Shared files (`~/.ssh/config`, `~/.gitconfig`, `~/.npmrc`, shell rc files, `/etc/`) cannot be written by `file` steps unless `shared_ok = true`; use `env` redirects (`GIT_SSH_COMMAND`, `GIT_CONFIG_GLOBAL`, ...). The only rc change is one marked block in `~/.bashrc` that sources `~/.hearth/env/activate.sh`.
+Equivalent CLI commands for shells and scripts: `hearth exec <machine> -- <cmd>`, `hearth exec --tag|--all|--machines ... -- <cmd>`, `hearth ssh job start|list|status|logs|stop <machine> ...`, `hearth forward <machine> <port>`, `hearth cp <src> <dst>`, `hearth machine list [--tag <tag>]`, `hearth machine tag <machine> <tags...>`.
 
 ## Per-user workspaces
 
-Several people often share one Unix account on GPU machines. `hearth init <dir>` makes `<dir>` that person's workspace: state lives in `<dir>/.hearth`, every hearth command run inside `<dir>` (or with `--workspace`) uses it, and recipes can refer to `${WORKSPACE}` so the same recipe works wherever the workspace is on the next machine.
+Several people often share one Unix account on GPU machines. `hearth init <dir>` makes `<dir>` that person's workspace: state lives in `<dir>/.hearth`, every hearth command run inside `<dir>` (or with `--workspace`) uses it, and secrets can refer to `${WORKSPACE}`.
 
 ```bash
 hearth init /root/workspace/alice
 hearth agents home codex '${WORKSPACE}/.codex'   # keep this user's Codex config in the workspace
 ```
 
-The `~/.bashrc` hook is one block per workspace and only activates inside that workspace.
+## Different kinds of machines & tags
 
-## Different kinds of machines
-
-The same user restores differently on an H800 box, a GB200 (aarch64) node, an A30 dev machine or a Mac, and keeps work in different places, but most habits (git identity, SSH keys, agent config, aliases) are the same everywhere. hearth keeps one synced library and scopes only what differs:
+The same user often works across H800 nodes, GB200 (aarch64) nodes, A30 dev machines, and laptops. Hearth detects hardware facts (`os`, `arch`, GPU via `nvidia-smi`, hostname, `$HEARTH_LABELS`), streams live resource snapshots (`SampleResources`: GPU VRAM/util, CPU load, RAM, disk free) on every heartbeat, and supports synced machine tags under `[ssh.tags]`:
 
 ```bash
-hearth machine                      # detected facts (os, arch, GPU via nvidia-smi, hostname, labels) and active profiles
+hearth machine                                  # detected facts and active profiles
+hearth machine list [--tag gpu]                 # online machines with live resources and tags
+hearth machine tag <machine> gpu prod           # add synced tags (--set / --rm / --clear)
 hearth machine add h800 --match gpu=h800 --workspace '/mnt/ssd/$USER/work'
-hearth machine add gb --match gpu='gb*,b*' --match arch=arm64 --workspace /data/$USER
 hearth machine add mac --match os=darwin --workspace '~/work'
-hearth machine add pdc --match label=pdc   # labels come from $HEARTH_LABELS
-hearth machine use special                 # apply a profile here even if it does not match
+hearth machine use special                      # apply a profile here even if it does not match
 ```
 
 - Profiles live in `library/machines.toml` (synced); the facts and `machine use` choices are local. Match values are comma-separated alternatives with globs and `!` negation; `gpu=none` means no GPU; `arch` accepts `amd64`/`arm64`, `os` accepts `mac`.
-- Recipe steps without `when` run on every machine. `when = { profile = "h800" }` (or `gpu`, `arch`, `os`, `hostname`, `label`) on a step or a whole recipe limits it; skipped steps say why (`for profile h800 (this machine: mac)`).
-- A profile's `workspace` becomes `${WORKSPACE}` on matching machines and is created by `setup`, unless `hearth init` or `--workspace` set one explicitly. Recipes written with `${WORKSPACE}` therefore land in the right place on each kind of machine.
-- `learn` asks per item: `[a]ll machines` or `[m] only machines like this`. Items that look machine-specific (CUDA/NCCL/HF paths, proxies, absolute paths outside home and workspace) default to the latter. The first `m` creates a profile for this machine (named after the GPU model, else `mac` / `linux-aarch64`) holding the current workspace. Machine-only steps are named `<step>@<profile>` and machine-only files get their own secret, so an H800 and a Mac can each keep their own version. Free-form steps prefixed with `here:` are machine-only too.
-- Agents see the profiles in `list_setup_recipes` and are asked to add `when` to steps only some machines need.
-- `HEARTH_MACHINE='{"gpu":"h800","arch":"arm64"}'` overrides detected facts, to try recipes for other machines.
-
-## Learning each user's setup
-
-Every user restores a different environment, so the client learns it instead of assuming one:
-
-```bash
-hearth learn --list      # what was found: new / known / changed
-hearth learn             # one checklist with proposals (a / m / n / v per item), then free-form steps; --one-by-one asks per item
-hearth recipe show learned
-```
-
-- Discovery looks at the workspace, home and environment: the workspace's private SSH identity (its `ssh/config`, every private key that config references, and the `GIT_SSH_COMMAND` / `sshx` / `scpx` wiring — one item, because a key ssh never points at is not an identity), Codex `config.toml`, Claude Code `settings.json`, gh, git credentials, netrc, workspace gitconfig, Comate login tokens and the token files listed in `library/learn.json` (`{"token_files": ["~/.config/sso/token_*"]}`), env conventions (`GIT_CONFIG_GLOBAL`, `GIT_SSH_COMMAND`, proxies, npm registry), agent CLI versions, codex-mixin (capture its config so new machines skip the QR login), MCP servers not yet in `[mcp]`. Coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`) are intentionally excluded.
-- Files become encrypted secrets; everything else becomes steps of the synced recipe `learned`. The answers live on the server, so `hearth setup` on any new machine replays them.
-- "never" is remembered (`[learn] ignore` in config.toml, synced). Later runs only ask about new items and credentials whose content changed (`--all` to review everything).
-- Free-form answers: `$ command` becomes a `run` step (approved per machine like any other), plain text a `manual` reminder.
-- Agents learn too: the MCP server offers `list_setup_recipes` and `propose_setup_step`. When an agent helps you install or log in to something, it can propose the step; nothing runs until you accept it with `hearth recipe proposals [accept|reject <id>]`. `doctor` and `setup` mention pending proposals.
+- A profile's `workspace` becomes `${WORKSPACE}` on matching machines and is created by `setup`, unless `hearth init` or `--workspace` set one explicitly.
+- `HEARTH_MACHINE='{"gpu":"h800","arch":"arm64"}'` overrides detected facts for testing.
 
 ## MCP servers for every agent
 

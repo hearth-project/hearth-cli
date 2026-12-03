@@ -18,23 +18,30 @@ hearth onboard status         # full checklist and next steps (--json for agents
 
 With `hearth mcp` connected, **any coding-agent conversation (Codex, Claude Code, AGY)** can inspect and control your other machines directly without switching terminals:
 
-- **`list_machines`** (`online_only?`): list all machines in the account with alias, online/offline state, direct/relay SSH route, OS/arch/GPU, and default workspace.
+- **`list_machines`** (`online_only?`, `tag?`): list all machines in the account with alias, online/offline state, direct/relay SSH route, OS/arch/GPU, live resource snapshot (GPU VRAM/utilization, CPU load, RAM, disk free space), tags, and default workspace.
 - **`run_on_machine`** (`machine`, `command`, `cwd?`, `env?`, `timeout_sec?`, `max_output_bytes?`): run a synchronous command on a target machine (or `"local"`), defaulting `cwd` to the target's workspace, automatically choosing direct SSH or WebSocket relay, and returning structured `exit_code`, `timed_out`, `duration_ms`, `route`, `stdout`, and `stderr`.
+- **`run_on_machines`** (`machines?`, `tag?`, `all?`, `command`, `cwd?`, `env?`, `timeout_sec?`, `concurrency?`, `max_output_bytes?`): run the same command concurrently across an explicit list of machines, a tag group, or all online SSH-reachable machines, returning summary counts and per-machine structured results.
 - **`remote_job`** (`machine`, `action`: `start|status|logs|list|stop`, `command?`, `job_id?`, `cwd?`, `env?`, `tail_lines?`, `offset_bytes?`, `force?`): launch and monitor detached background jobs (training runs, builds, benchmarks) that survive disconnects, with tail or byte-offset incremental log reading. Uses POSIX `sh` under `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/` with no extra remote protocol required.
+- **`read_remote_file`** (`machine`, `path`, `start_line?`, `limit?`, `max_bytes?`): read-only slice of a remote text file with line numbers, `~/` / relative path handling, and binary detection.
+- **`list_remote_dir`** (`machine`, `path?`, `all?`, `limit?`): read-only directory listing on a remote machine (defaults to its workspace).
 - **`copy_between_machines`** (`source`, `target`, `no_clobber?`, `force?`): invoke `hearth cp` for parallel encrypted direct file transfer between local and remote machines or between two remote machines.
 
 Equivalent CLI commands are available in any shell:
 
 ```bash
-hearth machine list                                         # machines, GPUs and online state
-hearth exec <machine> -- nvidia-smi                         # synchronous remote command (also: hearth ssh exec)
+hearth machine list [--tag gpu]                             # machines, live GPU/CPU/RAM/disk, tags, online state
+hearth machine tag <machine> gpu train                      # add synced tags (--set / --rm / --clear)
+hearth exec <machine> -- nvidia-smi                         # synchronous command on one machine (also: hearth ssh exec)
 hearth exec <machine> --cwd /workspace --timeout 60 -- make test
 hearth exec <machine> --env FOO=bar --json -- 'echo $FOO'   # structured JSON output
+hearth exec --tag gpu --concurrency 8 -- nvidia-smi         # concurrent batch execution by tag (--all / --machines too)
 hearth ssh job start <machine> -- python train.py           # start a detached background job
 hearth ssh job list <machine>                               # list jobs on that machine
 hearth ssh job status <machine> <job-id>                    # check state and exit code
 hearth ssh job logs <machine> <job-id> --tail 100           # read tail or incremental --offset logs
 hearth ssh job stop <machine> <job-id> [--force]            # stop a running job
+hearth forward <machine> 6006:6006                          # port forwarding over direct SSH or WebSocket relay
+hearth forward <machine> --reverse 9000:3000                # reverse port forwarding (remote -> local)
 hearth ssh -t <machine> -- <interactive-command>            # interactive PTY when needed
 ```
 
@@ -53,16 +60,16 @@ Every section is optional:
 |---|---|
 | `[skills]` | `dir` — where the one copy of the skills lives; `resident` — skills rendered into every agent (the rest are found on demand) |
 | `[agents]` | `enabled` agents (default: `codex`, `claude`, `agy`); `[agents.homes]` per-agent config dirs |
-| `[learn]` | `ignore` — findings never to ask about again |
-| `[tools]` | `[[tools.pin]]` agent CLI versions; `[[tools.custom]]` check/install commands |
+| `[ssh]` | SSH and relay toggles, `forward_agent`, and synced machine tags under `[ssh.tags]` |
 | `[mcp]` | `[mcp.servers.<name>]` MCP servers shared by the agents |
+| `[teams]` | `share_top`, `use_top`, `follow_updates` team sharing controls |
 | `[usage]` | `share_with` teams that get this machine's skill usage counts (opt-in) |
 
-The files older versions split this across (`agents.json`, `tools.json`, `resident.txt`, `learn-ignore.json`, `workspaces.json`, `mcp.toml`) are folded into `config.toml` and removed on first run. Machine-local state — the login (`config.json`), the auto-update switch and which agents this machine configured — is deliberately not in it.
+Machine-local state — the login (`config.json`), the auto-update switch and which agents this machine configured — is deliberately not in it.
 
 ## 4. Credentials and auth files
 
-Credentials are end-to-end encrypted secrets; `setup` writes them back to their place on new machines (mode 0600).
+Credentials are end-to-end encrypted secrets; `setup --full` or on-demand use writes them back to their place on new machines (mode 0600). To avoid account-ban risks, Hearth intentionally does **not** auto-collect or sync coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`); authenticate each machine's agent CLI directly.
 
 ```bash
 hearth secret list                                     # names only
@@ -72,7 +79,7 @@ hearth secret restore                                  # write every file secret
 hearth secret exec -- <command>                        # UPPER_CASE secrets as environment variables
 ```
 
-When a skill or script needs a token, do not put the value in the skill: keep it in a local auth file (e.g. `${WORKSPACE}/.config/<tool>/…`), back that file up with `secret set --file`, and have the skill read the file. On a machine that restores on demand (every new one), credentials come when they are needed: your agent calls the `hearth` MCP tool `prepare_credentials` for the skill it is about to run, or you run `hearth secret use <skill|name>` (files written 0600, removed after `--ttl`, default 12 hours, or now with `hearth secret clean`; never uploaded from that machine), and `hearth secret exec [--for <skill>] -- <command>` puts env secrets (and, with `--for`, files) in place for one command only. The values never pass through the agent. A credential file a skill ships with (a cloud CLI's `credentials`, a key, a file only you may read) is kept out of the plaintext library: it syncs end-to-end encrypted and comes back into the skill on your other machines. Likely secrets elsewhere in the library (config, recipes, agents) still block the upload; mark documented examples with a `hearth:allow-secret` comment.
+When a skill or script needs a token, do not put the value in the skill: keep it in a local auth file (e.g. `${WORKSPACE}/.config/<tool>/…`), back that file up with `secret set --file`, and have the skill read the file. On a machine that restores on demand (every new one), credentials come when they are needed: your agent calls the `hearth` MCP tool `prepare_credentials` for the skill it is about to run, or you run `hearth secret use <skill|name>` (files written 0600, removed after `--ttl`, default 12 hours, or now with `hearth secret clean`; never uploaded from that machine), and `hearth secret exec [--for <skill>] -- <command>` puts env secrets (and, with `--for`, files) in place for one command only. The values never pass through the agent. A credential file a skill ships with (a cloud CLI's `credentials`, a key, a file only you may read) is kept out of the plaintext library: it syncs end-to-end encrypted and comes back into the skill on your other machines. Likely secrets elsewhere in the library (config, agents) still block the upload; mark documented examples with a `hearth:allow-secret` comment.
 
 A skill that keeps a credential outside its directory (an auth file under `~/.config`, a token cache) declares it in its `SKILL.md` front matter, and Hearth backs it up with the skill:
 
@@ -84,67 +91,9 @@ metadata:
       - ~/.config/uuap/.eac_ugate_token_${HEARTH_USER}
 ```
 
-Paths start with `~/`, `${HOME}/`, `${WORKSPACE}/` or `/`; `${HEARTH_USER}` is the user name of your Hearth account (before the `@`) and globs work. The background sync records every declared file it finds as an encrypted secret of the skill (`skill.<skill>.<file>`, restored to the same path), and `prepare_credentials` / `hearth secret use <skill>` write them back where the skill reads them. When none was recorded yet, the answer names the files and says to run `hearth learn` on a machine where the skill works.
+Paths start with `~/`, `${HOME}/`, `${WORKSPACE}/` or `/`; `${HEARTH_USER}` is the user name of your Hearth account (before the `@`) and globs work. The background sync records every declared file it finds as an encrypted secret of the skill (`skill.<skill>.<file>`, restored to the same path), and `prepare_credentials` / `hearth secret use <skill>` write them back where the skill reads them.
 
-## 5. Recording this machine's setup (learn)
-
-Most of it happens by itself: the background sync (every 20 minutes, and `hearth setup` at its end) records new findings with the proposal `hearth learn` would make (items that look machine-specific only for machines like this one):
-
-- skills / agents added to the agents go into the library (not the ones that look like they hold a credential);
-- settings: environment variables, CLI versions, MCP servers, personal files of the workspace;
-- credentials (SSH keys, git / gh logins, token files, the files skills declare): recorded automatically too, end-to-end encrypted; `hearth learn --auto-credentials=false` leaves them to `hearth learn` instead. To avoid account-ban risks, Hearth intentionally does not auto-collect or sync coding-agent subscription OAuth login files;
-- shell: your own part of `~/.bashrc` / `~/.zshrc` (without the distribution's default, blocks managed by tools such as conda, and Hearth's own blocks) and the whole `~/.bash_aliases`, encrypted. A new machine gets them under `<hearth home>/shell/`, sourced from a managed block in its rc file; its own rc is not replaced, paragraphs it already has are not repeated, and lines sourcing files it does not have are skipped. Changes from several machines are merged; a paragraph deleted on one machine is deleted from the stored copy. `hearth shell show` prints what is kept, `hearth shell save` / `restore` run it now.
-
-Two kinds of items need you: recorded items whose copy here differs from the stored one (the other machine's may be right), and credentials while automatic recording of them is off. `hearth status` counts them; `hearth learn` handles them. Off: `[learn] auto = false`; shell off: `[shell] sync = false` in config.toml.
-
-```bash
-hearth learn                      # interactive: one checklist with a proposal per item (all machines / machines like this), Enter saves; --one-by-one asks per item
-hearth learn --list --json        # found credentials, configs, tools, environment variables
-hearth learn --accept id1,id2 --here id3 --never id4 \
-  --step '$ pip install -U uv' --here-step '$ export NCCL_IB_HCA=mlx5' --step 'log in to the VPN'
-```
-
-- `accept`: restore on every machine (SSH keys, git identity, agent logins, CLIs).
-- `here`: only on machines like this one (a machine profile such as `h800` or `mac` is created from GPU / OS).
-- `never`: do not ask again.
-- `--step`: a command (run on new machines after approval) or a reminder.
-
-On a new machine `hearth setup` restores only their files (credentials, configs) and environment variables; installing software, running commands and QR-code logins make up this machine's **restore flow** (`hearth recipe plan`), which an agent goes through with the hearth skill: preferably from another machine with Hearth ("restore the Codex environment of <machine>", over `hearth ssh`; `hearth machine list` shows each machine's environment check), or on the machine itself ("use hearth to restore this machine's environment"): it runs each step's check, installs following the [client software setup guide](client-env.md) (`hearth docs env`), checks again and marks it with `hearth recipe done <key>`. When this machine needed another way, the agent records it back into the flow (`--here-step` for machines like this one). In a terminal: `hearth recipe run <key>`, or all at once `hearth recipe apply` (lists the commands, asks once). A command approved on any of your machines runs on the others without asking; the approvals are end-to-end encrypted, so the server cannot forge them, and a changed command is asked about again. `[recipes] share_approvals = false` in config.toml approves per machine instead. Machine profiles: `hearth machine` (show), `hearth machine add <name> --here`, `hearth machine use <name>`.
-
-### QR-code logins
-
-A login that shows a QR code in the terminal (for example `codex-mixin setup` through DUCX) is a `manual` step with `tty = true`. Give it the command in `run` and `hearth recipe login <key>` runs it in the foreground of your terminal, so the program draws the code itself; when the command succeeds the step's check runs and the step is marked done. Environment comes from `set`, where `${secret:NAME}` is one of your Hearth secrets, filled in on the machine that runs the step (never on a command line).
-
-```toml
-[[step]]
-type = "manual"
-name = "codex-mixin-login"
-text = "log in to codex-mixin (QR code)"
-tty = true
-run = 'PATH="$HOME/.local/bin:$PATH"; codex-mixin setup --no-tui --preset baidu-oneapi --key "$ONEAPI_KEY" --quota-username me --codex-mode custom'
-set = { ONEAPI_KEY = "${secret:ONEAPI_KEY}", https_proxy = "http://proxy.example.com:8080" }
-done_when = 'PATH="$HOME/.local/bin:$PATH"; codex-mixin doctor --no-tui | grep -q "doctor: ok"'
-```
-
-When an agent restores another machine and reaches such a step, it does not show a code in the chat: it runs `hearth recipe login <key> --on <machine>`, which checks that the machine can run the step and prints one command, and gives it to you:
-
-```bash
-hearth ssh -t gpu-a -- 'PATH="$HOME/.local/bin:$PATH"; exec hearth recipe login learned/5dc36cca78'
-```
-
-Run it in your own terminal, scan the code drawn there, and tell the agent; it checks the result. `hearth recipe login <key> --print` prints the command even in a terminal; without `--on` the step runs on this machine. Only plan steps of this kind can run (the target needs a Hearth that has `recipe login`: `hearth self-update`).
-
-### Organisation defaults
-
-Admins can publish recipes for everyone on the server (internal tool installs, proxies, where the SSO token lives); `setup` fetches them and runs them with your own:
-
-```bash
-hearth site status                   # site defaults on this machine
-hearth site pull                     # refresh now
-hearth site disable <recipe>         # do not apply a site recipe for me (synced)
-```
-
-## 6. Skills, agents and teams
+## 5. Skills, agents and teams
 
 ```bash
 hearth lib import codex               # copy an agent's (codex / claude / comate) skills and agents into the library
@@ -219,7 +168,7 @@ hearth status                         # "updated in the last 7 days: bench v1 �
 - **Publishing.** A maintainer publishes a new version with `hearth lib publish skill <name> --team <team>`; your five most used skills and agents are republished automatically when they change (`share_top`). Others are published by hand.
 - **New edits, stale copies and updates.** Automatic sharing publishes when this machine's copy changed since it last published or adopted it; the newest edit becomes the newest version (last writer wins). An unchanged copy is not republished over a newer version: the team's newest version replaces it automatically. A package removed from the team is not recreated automatically. Each heartbeat also returns a team package revision, so when another machine publishes, connected daemons sync their library and agent renders immediately instead of waiting for the 20-minute poll.
 
-## 7. Agents
+## 6. Agents
 
 ```bash
 hearth agents list                                   # supported and enabled agents (default: codex, claude, agy)
@@ -229,7 +178,7 @@ hearth lib mcp-install                               # register hearth MCP in Co
 hearth onboard install-skill                         # install / update the hearth skill for this machine's agents
 ```
 
-## 8. Account and devices
+## 7. Account and devices
 
 ```bash
 hearth device list | revoke <id>       # a lost device

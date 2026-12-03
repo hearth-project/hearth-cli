@@ -58,9 +58,23 @@ func (e *Engine) RenderMCP(adopt bool) ([]mcpcfg.Action, error) {
 	if targets == nil {
 		targets = EnabledMCPTargets(e.Home)
 	}
-	h := &recipeHost{e: e}
+	var secrets map[string][]byte
+	lookup := func(name string) ([]byte, bool, error) {
+		if secrets == nil {
+			all, err := e.Secrets()
+			if err != nil {
+				return nil, false, err
+			}
+			secrets = map[string][]byte{}
+			for _, s := range all {
+				secrets[s.Name] = s.Value
+			}
+		}
+		v, ok := secrets[name]
+		return v, ok, nil
+	}
 	st := mcpcfg.LoadState(mcpStatePath(e.Home))
-	acts, err := mcpcfg.Render(cfg, targets, h.Secret, st, adopt)
+	acts, err := mcpcfg.Render(cfg, targets, lookup, st, adopt)
 	if serr := st.Save(mcpStatePath(e.Home)); err == nil {
 		err = serr
 	}
