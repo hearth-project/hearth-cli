@@ -28,28 +28,23 @@ Builds exist for linux / darwin x amd64 / arm64; on Windows use WSL. Other platf
 
 **Someone saw the recovery key.** `hearth recovery-key rotate`; the old key stops working at once.
 
-## Conversations
+## Multi-machine remote control & MCP
 
-**Not visible in Codex Desktop after a restore.**
-With Desktop running, `hearth session restore` makes the thread appear through its backend; if Desktop was not running, it lists the thread on its next start. Still missing: search for the title in Desktop, or run `hearth codex-threads`.
+**The agent chat does not see `list_machines` / `run_on_machine` / `remote_job` / `search_skills`.**
+Run `hearth lib mcp-install` to register `hearth mcp` in Codex, Claude Code, and AGY (`${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json`), then open a fresh agent session. `hearth onboard status` shows whether each agent's MCP entry is registered.
 
-**`session is leased by another device`.** Another machine is writing that session. If it is gone, `hearth session take <id>`.
+**`run_on_machine` / `hearth exec` timed out or truncated output.**
+Raise `timeout_sec` (`--timeout`) or `max_output_bytes` for short commands. For tasks longer than 1–2 minutes (training, builds, benchmarks), start a detached job with `remote_job` (`action: "start"`) or `hearth ssh job start <machine> -- <cmd>` and inspect it with `status` and `logs` (`tail_lines` / `offset_bytes`).
 
-**`local file differs from server copy`.** Both sides changed. If the server copy is the one to keep: `hearth restore --force <id>`.
-
-**Some sessions are not uploaded.**
-- `hearth backup status`: maybe the category is turned off (e.g. `!@claude.sessions`);
-- on shared accounts sessions that ran outside your workspace are not uploaded: `hearth session scope`, then `hearth session scope add <dir>` for directories that are yours;
-- the background sync log (`hearth daemon status` prints its path) has a `skip` line with the reason.
-
-**A deleted session came back / delete it for good.** Deleting it in Codex expires the server copy (removed after the grace period); `hearth session rm <id>` deletes it now.
+**`remote_job` cannot find an older job.**
+Job metadata and logs live under `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/` on the remote host and are cleared if the machine or container restarts. Run `hearth ssh job list <machine>` to see existing jobs.
 
 ## Library and credentials
 
 **`library: refusing to upload: N likely secret(s) in the library`.**
-The library (skills, agents, settings) is stored in plaintext. Credential files inside skills sync encrypted by themselves; a likely secret elsewhere (config, recipes, agent files) refuses the upload, and library sync (including `config.toml` `[backup]`) stops until it is fixed. Move the real values into local auth files, back them up with `hearth secret set <name> --file <file> --restore-to <path>`, and have the skill read the file; mark lines that really are documented examples with a `hearth:allow-secret` comment.
+The library (skills, agents, settings) is stored in plaintext. Credential files inside skills sync encrypted by themselves; a likely secret elsewhere (config, recipes, agent files) refuses the upload, and library sync stops until it is fixed. Move the real values into local auth files, back them up with `hearth secret set <name> --file <file> --restore-to <path>`, and have the skill read the file; mark lines that really are documented examples with a `hearth:allow-secret` comment.
 
-**An auth file is missing on the new machine.** `hearth secret list` shows whether it was stored, `hearth secret restore` writes it back; if it never was, run `hearth learn` or `hearth secret set --file` on the original machine.
+**An auth file is missing on the new machine.** `hearth secret list` shows whether it was stored, `hearth secret restore` writes it back; if it never was, run `hearth learn` or `hearth secret set --file` on the original machine. Note: coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`) are intentionally not synced across machines — sign in directly on each machine.
 
 ## SSH between machines
 
@@ -63,7 +58,7 @@ The library (skills, agents, settings) is stored in plaintext. Credential files 
 
 ## Server
 
-**`507` / `storage quota exceeded`.** The account is over its quota and uploads pause. The admin raises it (`hearth server admin quota <email> <size>`), or delete sessions you do not need.
+**`507` / `storage quota exceeded`.** The account is over its quota and uploads pause. The admin raises it (`hearth server admin quota <email> <size>`), or remove unneeded large library files / secrets.
 
 **The server died and did not come back.** Run it with `hearth server start` (supervised) or systemd (`hearth server install-service`). After a container restart the entrypoint must run `hearth server start` again.
 

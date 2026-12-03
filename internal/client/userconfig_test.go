@@ -16,7 +16,7 @@ func TestMigrateUserConfig(t *testing.T) {
 	os.WriteFile(filepath.Join(lib, "skills/s1/SKILL.md"), []byte("---\nname: s1\ndescription: d\n---\nx\n"), 0o644)
 	os.WriteFile(filepath.Join(lib, "agents.json"), []byte(`{"enabled":["codex"],"homes":{"codex":"${WORKSPACE}/.codex"}}`), 0o644)
 	os.WriteFile(filepath.Join(lib, "resident.txt"), []byte("s1\n"), 0o644)
-	os.WriteFile(filepath.Join(lib, "backup.conf"), []byte("@codex\n@codex.sessions\n!@claude.sessions\n!**/*.tmp\n"), 0o644)
+	os.WriteFile(filepath.Join(lib, "backup.conf"), []byte("@codex\n"), 0o644)
 	os.WriteFile(filepath.Join(lib, "tools.json"), []byte(`{"tools":[{"name":"codex","version":"1.2.3"}]}`), 0o644)
 	os.WriteFile(filepath.Join(lib, "learn-ignore.json"), []byte(`{"ignore":["x"]}`), 0o644)
 	os.WriteFile(filepath.Join(lib, "workspaces.json"), []byte(`{"roots":["~/work"],"max_depth":2}`), 0o644)
@@ -29,7 +29,7 @@ func TestMigrateUserConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"enabled = ['codex']", "s1", "'claude.sessions' = false", "**/*.tmp", "1.2.3", "ignore = ['x']", "[mcp.servers.fs]"} {
+	for _, want := range []string{"enabled = ['codex']", "s1", "1.2.3", "ignore = ['x']", "[mcp.servers.fs]"} {
 		if !strings.Contains(string(b), want) {
 			t.Fatalf("config.toml missing %q:\n%s", want, b)
 		}
@@ -42,9 +42,6 @@ func TestMigrateUserConfig(t *testing.T) {
 	// Readers use the unified file.
 	if a := EnabledAgents(home); len(a) != 1 || a[0] != "codex" {
 		t.Fatalf("agents %v", a)
-	}
-	if !BackupSelection(home).Denied["claude.sessions"] {
-		t.Fatal("backup exclude not read")
 	}
 	m, err := LoadTools(home)
 	if err != nil || len(m.Tools) != 1 || m.Tools[0].Version != "1.2.3" {
@@ -62,24 +59,14 @@ func TestWritersUseConfigToml(t *testing.T) {
 	if err := SetAgentEnabled(home, "claude", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := SetBackupCategory(home, "claude", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := AddBackupRule(home, "~/.ssh/id_rsa", true); err != nil {
-		t.Fatal(err)
-	}
 	b, err := os.ReadFile(filepath.Join(LibraryDir(home), "config.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"enabled = ['codex', 'claude']", "claude = false", "exclude = ['~/.ssh/id_rsa']"} {
-		if !strings.Contains(string(b), want) {
-			t.Fatalf("config.toml missing %q:\n%s", want, b)
-		}
+	if !strings.Contains(string(b), "'claude'") {
+		t.Fatalf("config.toml missing claude:\n%s", b)
 	}
-	for _, old := range []string{"agents.json", "backup.conf"} {
-		if _, err := os.Stat(filepath.Join(LibraryDir(home), old)); err == nil {
-			t.Fatalf("%s written next to config.toml", old)
-		}
+	if _, err := os.Stat(filepath.Join(LibraryDir(home), "agents.json")); err == nil {
+		t.Fatal("agents.json written next to config.toml")
 	}
 }

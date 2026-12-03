@@ -210,3 +210,22 @@ func WorkspacePeople(ws string) []string {
 	}
 	return out
 }
+
+// FoundHome reports whether home is one HomeFor finds by itself: ~/.hearth
+// or a workspace's.
+func FoundHome(home string) bool {
+	return filepath.Clean(home) == filepath.Clean(DefaultHome()) || WorkspaceOf(home) != ""
+}
+
+// HomeFor is the hearth home that answers for an agent session run in
+// cwd: the workspace containing cwd, else ~/.hearth. Agent config dirs are often
+// shared by several people (one Unix account), so an MCP server registered
+// there resolves the right person's workspace from the working directory.
+func HomeFor(cwd string) string {
+	if cwd != "" {
+		if ws := FindWorkspace(cwd); ws != "" {
+			return WorkspaceHomeHere(ws)
+		}
+	}
+	return DefaultHome()
+}

@@ -2,7 +2,7 @@
 
 [中文](../zh/server.md) · [Back to README](../../README.en.md)
 
-Server and client are the same `hearth` binary. The server stores ciphertext (sessions, credentials) and each user's own library; it cannot decrypt anything.
+Server and client are the same `hearth` binary. The server stores end-to-end encrypted ciphertext (credentials and machine connection endpoints) and each user's library (skills, agents, settings and team packages); it cannot decrypt credentials.
 
 ## Storage
 
@@ -118,7 +118,7 @@ The default quota comes from `hearth server --quota 10GiB` (unlimited by default
 
 ## Administration
 
-The server has no web console (the page at `/` only shows the install command and the downloads). Everyone uses the macOS menu bar app (`hearth app install`, see [usage](usage.md#9-mac-menu-bar-app)); it shows a user's machines, library, teams and settings, and gives admins the administration pages: a dashboard (accounts, active users, uploads per day, sign-ups, top skills, client versions in use), users (each one's clients online now: machine, IP, version; disable / enable, quota, admin, log out devices, delete), sign-up approvals, invite codes, teams (create with an owner, add / remove members, change roles, shared items, team-to-team sharing, delete), runtime settings (registration mode, default quota, client auto-update; no restart, every instance within 10 s), maintenance (expiry, orphaned blobs) and an audit log. Conversations and credentials are end-to-end encrypted and not readable there.
+The server has no web console (the page at `/` only shows the install command and the downloads). Everyone uses the macOS menu bar app (`hearth app install`, see [usage](usage.md#9-mac-menu-bar-app)); it shows a user's machines, library, teams and settings, and gives admins the administration pages: a dashboard (accounts, active users, sign-ups, top skills, client versions in use), users (each one's clients online now: machine, IP, version; disable / enable, quota, admin, log out devices, delete), sign-up approvals, invite codes, teams (create with an owner, add / remove members, change roles, shared items, team-to-team sharing, delete), runtime settings (registration mode, default quota, client auto-update; no restart, every instance within 10 s), maintenance (device expiry, orphaned blobs) and an audit log. Credentials are end-to-end encrypted and not readable there.
 
 ```bash
 hearth server admin grant <email> --data $D    # on the server: make an account an admin (ungrant, admins)
@@ -131,12 +131,9 @@ The app and `hearth app call` / `admin-call` sign in with the machine's own logi
 
 **Sign-up approval**: with registration `approval` (the app's server settings, or `hearth server --registration approval`) anyone may sign up, but the account cannot log in until an admin approves it in the app (or `hearth server admin approve <email>`); the client says it is waiting.
 
-## Session expiry
+## Offline device expiry
 
-- Sessions not accessed for `--expire-days` (default 30) are marked expired and deleted `--grace-days` (default 7) later; pinned sessions and long-term memory never expire.
-- Machines not seen for `--device-days` (default 7, `$HEARTH_DEVICE_DAYS`; 0 = keep) are forgotten: their entry, environment report and login. A machine that comes back after that runs `hearth setup` again; its conversations stay.
-- Sessions deleted by the user in Codex are marked expired by the client and deleted after the same grace period.
-- Restoring by id during the grace period revives a session.
+- Machines not seen for `--device-days` (default 7, `$HEARTH_DEVICE_DAYS`; 0 = keep) are forgotten: their entry, environment report and login. A machine that comes back after that runs `hearth setup` again; your skills library, teams and credentials remain intact.
 
 ## Backups and migration
 
@@ -175,14 +172,14 @@ Machines that nobody can connect to (a container on a private network, behind a 
 
 ## Performance
 
-Search and restore speed come first: sessions are indexed by last activity and paged, listing reads only the index, blobs are stored as per-session append chunks with sequential reads and writes. With several instances the per-instance caches are bounded: a revoked token stops working everywhere within 30 s, team publications are searchable within 2 s, GC runs on one instance at a time. Benchmarks: [technical reference](reference.md#server-performance).
+Search, library polling and relay latency come first: library sync uses 304 validation, and team skill search runs against an in-memory inverted BM25 index. With several instances the per-instance caches are bounded: a revoked token stops working everywhere within 30 s, team publications are searchable within 2 s, GC runs on one instance at a time. Benchmarks: [technical reference](reference.md#server-performance).
 
 ## Security
 
 - Invite-only by default; only the SHA-256 of an invite code is stored.
-- Every session and device endpoint needs a token; auth endpoints are rate limited per IP; tokens expire after 30 days without use.
+- Every device, library, secret and relay endpoint needs a token; auth endpoints are rate limited per IP; tokens expire after 30 days without use.
 - A new device that logs in with the master password can decrypt every credential (no approval by an existing device). Use a strong master password. MFA and email verification are not implemented yet.
-- Admins see account emails, usage and metadata sizes, not session content, titles or credentials. The library is stored in plaintext (visible to its owner; team publications to the team); clients scan it and block likely secrets before upload.
+- Admins see account emails, usage and metadata sizes, not credential values. The library is stored in plaintext (visible to its owner; team publications to the team); clients scan it and block likely secrets before upload.
 
 ## Administrator-assisted password reset
 

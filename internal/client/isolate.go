@@ -11,8 +11,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-
-	"github.com/hearth-project/hearth-cli/internal/adapter"
 )
 
 // Own agent homes on shared accounts. When several people share one Unix
@@ -196,40 +194,7 @@ func (e *Engine) IsolateAgentHome(agent, dir string, logf func(string, ...any)) 
 	}
 	logf("copied %d entries of %s to %s", len(r.Copied), src, dst)
 
-	// 2. This person's conversations (the session scope decides whose).
-	var from adapter.Adapter
-	if agent == "codex" {
-		from = adapter.CodexAt(src)
-	} else {
-		from = adapter.ClaudeAt(src)
-	}
-	files, _ := from.Sessions()
-	roots := ownedRoots(e.Home)
-	want := map[string]adapter.ThreadInfo{}
-	var ids []string
-	for _, f := range files {
-		f.Agent = agent
-		if !e.owns(f, roots) {
-			continue
-		}
-		n, err := copyHome(f.AbsPath, filepath.Join(dst, filepath.FromSlash(f.RelPath)), "", "")
-		if err != nil {
-			return r, fmt.Errorf("copy %s: %w", f.RelPath, err)
-		}
-		if n == 0 {
-			continue
-		}
-		r.Sessions++
-		if id := adapter.CodexThreadID(f.RelPath); agent == "codex" && id != "" {
-			ids = append(ids, id)
-			if f.Thread != nil {
-				want[id] = *f.Thread
-			}
-		}
-	}
-	logf("copied %d of your conversations", r.Sessions)
-
-	// 3. This machine uses the new home from now on.
+	// 2. This machine uses the new home from now on.
 	if err := setLocalAgentHome(e.Home, agent, dst); err != nil {
 		return r, err
 	}
@@ -237,13 +202,8 @@ func (e *Engine) IsolateAgentHome(agent, dir string, logf func(string, ...any)) 
 	if _, err := EnsureIdentityRC(e.Home, e.Cfg.Email); err != nil {
 		r.Notes = append(r.Notes, "shell block: "+err.Error())
 	}
-	if MemoryHooksOn(e.Home) {
-		if _, err := SyncMemoryHooks(e.Home, true); err != nil {
-			r.Notes = append(r.Notes, "memory hooks: "+err.Error())
-		}
-	}
 
-	// 4. codex-mixin: a client key of the new home's own.
+	// 3. codex-mixin: a client key of the new home's own.
 	mixin, _ := LookTool("codex-mixin")
 	if viaMixin {
 		if mixin == "" {
@@ -261,15 +221,8 @@ func (e *Engine) IsolateAgentHome(agent, dir string, logf func(string, ...any)) 
 		}
 		logf("codex-mixin: %s", r.Gateway)
 	}
-	if agent == "codex" && len(ids) > 0 {
-		if st, err := ApplyCodexThreads(dst, want, ids...); err != nil {
-			r.Notes = append(r.Notes, "Codex thread list: "+truncHealth(err.Error(), 160)+" (Codex lists them once it reads the sessions)")
-		} else {
-			r.Indexed = st.Indexed
-		}
-	}
 
-	// 5. The shared default no longer carries this person's account.
+	// 4. The shared default no longer carries this person's account.
 	if filepath.Clean(src) == filepath.Clean(defaultAgentHome(agent)) {
 		r.Cleaned, r.Backup = e.cleanSharedDefault(agent, src, viaMixin, mixin)
 		logf("%s: %s", src, r.Cleaned)
@@ -277,7 +230,7 @@ func (e *Engine) IsolateAgentHome(agent, dir string, logf func(string, ...any)) 
 	return r, nil
 }
 
-// cleanSharedDefault removes this person's gateway login and Hearth hooks
+// cleanSharedDefault removes this person's gateway login
 // from the account-wide default dir, after a backup into their own home.
 func (e *Engine) cleanSharedDefault(agent, src string, viaMixin bool, mixin string) (string, string) {
 	var done []string
@@ -287,12 +240,6 @@ func (e *Engine) cleanSharedDefault(agent, src string, viaMixin bool, mixin stri
 	}
 	for _, n := range []string{"config.toml", "auth.json", "hooks.json", "settings.json"} {
 		_, _ = copyHome(filepath.Join(src, n), filepath.Join(backup, n), "", "")
-	}
-	switch hooks := map[string]string{"codex": "hooks.json", "claude": "settings.json"}[agent]; {
-	case hooks != "":
-		if op, err := editHooks(filepath.Join(src, hooks), "", false, false); err == nil && op != "unchanged" && op != "" {
-			done = append(done, "Hearth hooks removed")
-		}
 	}
 	if agent == "codex" && viaMixin {
 		cleaned := false
@@ -443,9 +390,7 @@ func copyFile(p, out string, info fs.FileInfo, from, to string) error {
 }
 
 // PreferOwnCodexHome gives a new workspace login its own Codex home
-// (OwnAgentHome) unless the shared default already holds
-// conversations of this person, which `hearth agents isolate codex` moves.
-// Returns the dir chosen ("" = unchanged).
+// (OwnAgentHome). Returns the dir chosen ("" = unchanged).
 func PreferOwnCodexHome(home string) string {
 	ws := WorkspaceOf(home)
 	if ws == "" || !agentEnabled(home, "codex") {
@@ -453,16 +398,6 @@ func PreferOwnCodexHome(home string) string {
 	}
 	if _, ok := AgentHomes(home)["codex"]; ok {
 		return ""
-	}
-	roots := []string{filepath.Clean(ws)}
-	if real, err := filepath.EvalSymlinks(ws); err == nil && real != ws {
-		roots = append(roots, real)
-	}
-	files, _ := adapter.CodexAt(defaultAgentHome("codex")).Sessions()
-	for _, f := range files {
-		if cwd := sessionCwd(f); cwd != "" && under(cwd, roots) {
-			return "" // theirs already: moving them is the user's call
-		}
 	}
 	dst := OwnAgentHome(home, "codex")
 	if err := os.MkdirAll(dst, 0o700); err != nil {

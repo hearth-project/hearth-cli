@@ -12,6 +12,18 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/crypto"
 )
 
+type conflictError struct{ Generation, Size int64 }
+
+func (e *conflictError) Error() string {
+	return fmt.Sprintf("conflict: generation=%d size=%d", e.Generation, e.Size)
+}
+func (e *conflictError) Unwrap() error { return errConflict }
+
+func parseInt(s string) (int64, bool) {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil && n >= 0
+}
+
 type libraryRow struct {
 	Version int64
 	SHA256  string

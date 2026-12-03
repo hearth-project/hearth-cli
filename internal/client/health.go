@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/mcpcfg"
 	"github.com/hearth-project/hearth-cli/internal/proxyenv"
 )
@@ -141,17 +142,19 @@ func (e *Engine) MachineHealth() HealthReport {
 	}
 	enabled := EnabledAgents(e.Home)
 	used := enabled
-	if all, err := e.List(); err == nil {
-		if habit := HabitAgents(all); habit != nil {
-			used = nil
-			for a := range habit {
-				used = append(used, a)
-			}
-		}
-	}
 	for _, name := range SupportedAgents {
 		a := AgentHealth{Enabled: contains(enabled, name), Used: contains(used, name)}
-		if bin, err := lookTool(name); err == nil {
+		if name == "agy" {
+			agyRoot := library.AGYRoot()
+			if _, err := os.Stat(agyRoot); err == nil {
+				a.Installed = true
+			}
+			if b, err := os.ReadFile(filepath.Join(agyRoot, "mcp_config.json")); err == nil && strings.Contains(string(b), `"hearth"`) {
+				a.Installed = true
+				a.MCP = true
+				a.Ready = true
+			}
+		} else if bin, err := lookTool(name); err == nil {
 			a.Installed = true
 			a.Version = commandVersion(bin)
 			a.MCP = name == "comate" || commandOK(bin, "mcp", "get", "hearth")

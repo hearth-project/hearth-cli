@@ -8,8 +8,8 @@ import (
 )
 
 // A shared account whose ~/.codex holds this person's codex-mixin login:
-// isolate moves their config and conversations into the workspace, has
-// codex-mixin connect the new home, and hands ~/.codex back.
+// isolate moves their config into the workspace, has codex-mixin connect
+// the new home, and hands ~/.codex back.
 func TestIsolateCodexHome(t *testing.T) {
 	en := newEnv(t)
 	h := t.TempDir()
@@ -45,14 +45,6 @@ func TestIsolateCodexHome(t *testing.T) {
 	w(filepath.Join(shared, "model-catalogs/m.json"), "{}")
 	w(filepath.Join(shared, "state_5.sqlite"), "db")
 	w(filepath.Join(shared, "rules/default.rules"), "allow")
-	if _, err := editHooks(filepath.Join(shared, "hooks.json"), "hearth recall --hook", true, false); err != nil {
-		t.Fatal(err)
-	}
-	day := "sessions/2026/10/23/"
-	mine := day + "rollout-2026-10-23T10-00-00-01a16500-0000-7000-8000-000000000001.jsonl"
-	theirs := day + "rollout-2026-10-23T10-00-00-01a16500-0000-7000-8000-000000000002.jsonl"
-	w(filepath.Join(shared, mine), `{"type":"session_meta","payload":{"id":"x","cwd":"`+ws+`/repo"}}`+"\n")
-	w(filepath.Join(shared, theirs), `{"type":"session_meta","payload":{"id":"y","cwd":"/root/jobs/someone"}}`+"\n")
 	// codex-mixin: connect writes a new client key; uninstall-codex
 	// removes what it wrote where nothing was before.
 	bin := t.TempDir()
@@ -61,8 +53,6 @@ func TestIsolateCodexHome(t *testing.T) {
 		"case \"$1\" in connect) sed -i 's/oldkey/newkey/' \"$CODEX_HOME/config.toml\";; uninstall-codex) rm \"$CODEX_HOME/config.toml\" \"$CODEX_HOME/auth.json\";; esac\n")
 	os.Chmod(filepath.Join(bin, "codex-mixin"), 0o755)
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
-	CodexBinary = filepath.Join(bin, "no-codex")
-	t.Cleanup(func() { CodexBinary = "codex" })
 
 	if !SharedDefaultHome(home, "codex") {
 		t.Fatal("~/.codex in a workspace is the shared default")
@@ -72,11 +62,8 @@ func TestIsolateCodexHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	dst := filepath.Join(home, "agent-homes", "codex")
-	if r.To != dst || r.Sessions != 1 {
+	if r.To != dst {
 		t.Fatalf("%+v", r)
-	}
-	if !fileExists(filepath.Join(dst, mine)) || fileExists(filepath.Join(dst, theirs)) {
-		t.Fatal("only this person's conversations move")
 	}
 	if fileExists(filepath.Join(dst, "state_5.sqlite")) || fileExists(filepath.Join(dst, "auth.json")) || !fileExists(filepath.Join(dst, "rules/default.rules")) {
 		t.Fatal("state and codex-mixin's placeholder login stay, rules move")
@@ -102,12 +89,6 @@ func TestIsolateCodexHome(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(r.Backup, "config.toml")); !strings.Contains(string(b), "oldkey") {
 		t.Fatal("no backup of the shared config")
-	}
-	if b, _ := os.ReadFile(filepath.Join(shared, "hooks.json")); strings.Contains(string(b), "hearth") {
-		t.Fatalf("hearth hooks left in the shared default: %s", b)
-	}
-	if !fileExists(filepath.Join(shared, theirs)) || !fileExists(filepath.Join(shared, mine)) {
-		t.Fatal("conversations in the shared default are left in place")
 	}
 	if AgentHomeOf(home, "codex") != dst || SharedDefaultHome(home, "codex") || os.Getenv("CODEX_HOME") != dst {
 		t.Fatalf("home now %s", AgentHomeOf(home, "codex"))
@@ -138,8 +119,7 @@ func TestStripMixinConfig(t *testing.T) {
 	}
 }
 
-// A new workspace login on a shared account gets its own Codex home,
-// unless ~/.codex already holds conversations of this person.
+// A new workspace login on a shared account gets its own Codex home.
 func TestPreferOwnCodexHome(t *testing.T) {
 	h := t.TempDir()
 	t.Setenv("HOME", h)
@@ -148,20 +128,10 @@ func TestPreferOwnCodexHome(t *testing.T) {
 	ws := filepath.Join(h, "ws")
 	os.MkdirAll(ws, 0o755)
 	home, _ := InitWorkspace(ws)
-	day := filepath.Join(h, ".codex/sessions/2026/10/23")
-	os.MkdirAll(day, 0o700)
-	os.WriteFile(filepath.Join(day, "rollout-a.jsonl"), []byte(`{"type":"session_meta","payload":{"id":"y","cwd":"/root/jobs/someone"}}`+"\n"), 0o600)
 	if got := PreferOwnCodexHome(home); got != filepath.Join(home, "agent-homes", "codex") || os.Getenv("CODEX_HOME") != got {
 		t.Fatalf("fresh: %q", got)
 	}
 	if PreferOwnCodexHome(home) != "" {
 		t.Fatal("chosen once")
-	}
-	home2 := filepath.Join(t.TempDir(), "ws2")
-	os.MkdirAll(home2, 0o755)
-	h2, _ := InitWorkspace(home2)
-	os.WriteFile(filepath.Join(day, "rollout-b.jsonl"), []byte(`{"type":"session_meta","payload":{"id":"z","cwd":"`+home2+`/repo"}}`+"\n"), 0o600)
-	if got := PreferOwnCodexHome(h2); got != "" {
-		t.Fatalf("their conversations in ~/.codex: isolate is their call, got %q", got)
 	}
 }

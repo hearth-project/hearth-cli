@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -15,12 +14,7 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/library"
 )
 
-// Skill usage comes from two places (design doc 9.6): get_skill calls of
-// the MCP server (usage.jsonl) and skill loads recorded in local session
-// logs (Codex reading skills/<name>/SKILL.md through a tool call, Claude
-// Code's Skill tool).
-
-var skillPathRE = regexp.MustCompile(`skills/([a-z0-9][a-z0-9._-]{0,63})/SKILL\.md`)
+// Skill usage comes from get_skill calls recorded by the MCP server in usage.jsonl.
 
 // UsageByDay maps day (YYYY-MM-DD, UTC) -> skill -> count.
 type UsageByDay map[string]map[string]int64
@@ -39,8 +33,7 @@ func (e *Engine) LocalUsage(since time.Time) (UsageByDay, error) {
 	return u, err
 }
 
-// LocalUsageAll collects skill and agent usage (subagents started by type:
-// Codex spawn_agent agent_type, Claude Code Task subagent_type).
+// LocalUsageAll collects skill and agent usage recorded in usage.jsonl.
 func (e *Engine) LocalUsageAll(since time.Time) (UsageByDay, UsageByDay, error) {
 	u, ag := UsageByDay{}, UsageByDay{}
 	if f, err := os.Open(filepath.Join(e.Home, "usage.jsonl")); err == nil {
@@ -49,95 +42,20 @@ func (e *Engine) LocalUsageAll(since time.Time) (UsageByDay, UsageByDay, error) 
 			var ev struct {
 				Time  int64  `json:"time"`
 				Skill string `json:"skill"`
+				Agent string `json:"agent"`
 			}
-			if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Skill != "" && ev.Time >= since.Unix() {
-				u.add(time.Unix(ev.Time, 0), ev.Skill)
+			if json.Unmarshal(sc.Bytes(), &ev) == nil && ev.Time >= since.Unix() {
+				if ev.Skill != "" {
+					u.add(time.Unix(ev.Time, 0), ev.Skill)
+				}
+				if ev.Agent != "" {
+					ag.add(time.Unix(ev.Time, 0), ev.Agent)
+				}
 			}
 		}
 		f.Close()
 	}
-	for _, a := range e.Adapters {
-		if a.Name() != "codex" && a.Name() != "claude" {
-			continue
-		}
-		files, err := a.Sessions()
-		if err != nil {
-			continue
-		}
-		for _, sf := range files {
-			if fi, err := os.Stat(sf.AbsPath); err != nil || fi.ModTime().Before(since) {
-				continue
-			}
-			scanSessionUsage(a.Name(), sf.AbsPath, since, u, ag)
-		}
-	}
 	return u, ag, nil
-}
-
-func scanSessionUsage(agent, path string, since time.Time, u, ag UsageByDay) {
-	f, err := os.Open(path)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 64<<20)
-	for sc.Scan() {
-		var line struct {
-			Timestamp string          `json:"timestamp"`
-			Payload   json.RawMessage `json:"payload"`
-			Message   json.RawMessage `json:"message"`
-		}
-		if json.Unmarshal(sc.Bytes(), &line) != nil {
-			continue
-		}
-		ts, err := time.Parse(time.RFC3339Nano, line.Timestamp)
-		if err != nil || ts.Before(since) {
-			continue
-		}
-		switch agent {
-		case "codex": // only tool calls count, not the skill list in the system prompt
-			var p struct {
-				Type      string `json:"type"`
-				Name      string `json:"name"`
-				Arguments string `json:"arguments"`
-			}
-			if json.Unmarshal(line.Payload, &p) == nil && p.Type == "function_call" {
-				for _, m := range skillPathRE.FindAllStringSubmatch(p.Arguments, -1) {
-					u.add(ts, m[1])
-				}
-				if strings.HasSuffix(p.Name, "spawn_agent") {
-					var a struct {
-						AgentType string `json:"agent_type"`
-					}
-					if json.Unmarshal([]byte(p.Arguments), &a) == nil && a.AgentType != "" {
-						ag.add(ts, a.AgentType)
-					}
-				}
-			}
-		case "claude":
-			var m struct {
-				Content []struct {
-					Type  string `json:"type"`
-					Name  string `json:"name"`
-					Input struct {
-						Skill        string `json:"skill"`
-						SubagentType string `json:"subagent_type"`
-					} `json:"input"`
-				} `json:"content"`
-			}
-			if json.Unmarshal(line.Message, &m) == nil {
-				for _, c := range m.Content {
-					if c.Type == "tool_use" && c.Name == "Skill" && c.Input.Skill != "" {
-						u.add(ts, c.Input.Skill)
-					}
-					if c.Type == "tool_use" && (c.Name == "Task" || c.Name == "Agent") && c.Input.SubagentType != "" {
-						ag.add(ts, c.Input.SubagentType)
-					}
-				}
-			}
-		}
-	}
 }
 
 func (a *API) PutUsage(team string, counts []api.UsageCount) (int, error) {

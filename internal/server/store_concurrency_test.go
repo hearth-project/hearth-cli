@@ -66,38 +66,6 @@ func TestConcurrentWriters(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Racing appends at the same offset: one commit, the rest are replays.
-	if err := st.upsertSession(uid, "s1", []byte("m"), "d1", 1); err != nil {
-		t.Fatal(err)
-	}
-	errs = run(func(int) error {
-		_, err := st.appendChunk(uid, "s1", "d1", 1, 0, 10, []byte("0123456789"), 3)
-		return err
-	})
-	count(errs, errConflict)
-	if r, _ := st.getSession(uid, "s1"); r.Size != 10 {
-		t.Fatalf("size after racing appends = %d", r.Size)
-	}
-	// Appends from many goroutines (distinct lengths, so none is mistaken
-	// for a replay): each commits exactly once, in some order.
-	errs = run(func(i int) error {
-		for {
-			r, _ := st.getSession(uid, "s1")
-			_, err := st.appendChunk(uid, "s1", "d1", 1, r.Size, int64(i+1), make([]byte, i+1), 3)
-			if errors.Is(err, errConflict) {
-				continue
-			}
-			return err
-		}
-	})
-	count(errs, nil)
-	if r, _ := st.getSession(uid, "s1"); r.Size != 10+n*(n+1)/2 {
-		t.Fatalf("size = %d, want %d", r.Size, 10+n*(n+1)/2)
-	}
-	if cs, _ := st.listChunks(uid, "s1", 1); len(cs) != n+1 {
-		t.Fatalf("%d chunks", len(cs))
-	}
-
 	// First library upload: one wins, the others see a conflict.
 	errs = run(func(i int) error {
 		_, err := st.putLibrary(uid, "d1", 0, []byte(fmt.Sprint(i)), fmt.Sprint(i), 4)

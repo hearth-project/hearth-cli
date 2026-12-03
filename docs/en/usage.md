@@ -12,40 +12,31 @@ hearth status --json          # the same for scripts and agents
 hearth onboard status         # full checklist and next steps (--json for agents)
 ```
 
-`hearth setup` starts background sync; `hearth daemon start | stop` by hand. Intervals: sessions 60 s, library (skills, agents, settings) 20 min. After a container restart run `hearth up`; before a graceful stop run `hearth flush` (a good k8s preStop hook).
+`hearth setup` starts background sync; `hearth daemon start | stop` by hand. Intervals: library (skills, agents, settings) every 20 min, `~/.ssh/config` refresh every 5 min. After a container restart run `hearth up`.
 
-## 2. Conversations: find and restore
+## 2. Multi-machine remote control (MCP & CLI)
 
-Content and index are stored separately. The index holds title, rounds (user requests), last update, last writing machine, size and status; listing and searching read only the index and download no content.
+With `hearth mcp` connected, **any coding-agent conversation (Codex, Claude Code, AGY)** can inspect and control your other machines directly without switching terminals:
 
-```bash
-hearth session list                         # newest 20 and the total, newest activity first; -n 0 = all
-hearth session list --agent codex --host gpu-01 --status active
-hearth session list --files                 # also backed-up files and memory notes
-hearth session find benchmark               # title / path / working directory / machine
-hearth session show <id>                    # one entry in full
-hearth session list --json                  # for scripts
-```
+- **`list_machines`** (`online_only?`): list all machines in the account with alias, online/offline state, direct/relay SSH route, OS/arch/GPU, and default workspace.
+- **`run_on_machine`** (`machine`, `command`, `cwd?`, `env?`, `timeout_sec?`, `max_output_bytes?`): run a synchronous command on a target machine (or `"local"`), defaulting `cwd` to the target's workspace, automatically choosing direct SSH or WebSocket relay, and returning structured `exit_code`, `timed_out`, `duration_ms`, `route`, `stdout`, and `stderr`.
+- **`remote_job`** (`machine`, `action`: `start|status|logs|list|stop`, `command?`, `job_id?`, `cwd?`, `env?`, `tail_lines?`, `offset_bytes?`, `force?`): launch and monitor detached background jobs (training runs, builds, benchmarks) that survive disconnects, with tail or byte-offset incremental log reading. Uses POSIX `sh` under `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/` with no extra remote protocol required.
+- **`copy_between_machines`** (`source`, `target`, `no_clobber?`, `force?`): invoke `hearth cp` for parallel encrypted direct file transfer between local and remote machines or between two remote machines.
 
-Restore:
+Equivalent CLI commands are available in any shell:
 
 ```bash
-hearth session restore <id> [<id> …]        # one or several; any unique id prefix
-hearth restore                              # in a terminal: numbered list, pick 1 3 5-7, Enter = newest 10
-hearth restore -y                           # no question: the newest 10 (the default when not in a terminal)
-hearth restore --include-online             # also conversations of machines that are still online
-hearth restore --last 30                    # the newest 30
-hearth restore --all                        # everything (use with care)
+hearth machine list                                         # machines, GPUs and online state
+hearth exec <machine> -- nvidia-smi                         # synchronous remote command (also: hearth ssh exec)
+hearth exec <machine> --cwd /workspace --timeout 60 -- make test
+hearth exec <machine> --env FOO=bar --json -- 'echo $FOO'   # structured JSON output
+hearth ssh job start <machine> -- python train.py           # start a detached background job
+hearth ssh job list <machine>                               # list jobs on that machine
+hearth ssh job status <machine> <job-id>                    # check state and exit code
+hearth ssh job logs <machine> <job-id> --tail 100           # read tail or incremental --offset logs
+hearth ssh job stop <machine> <job-id> [--force]            # stop a running job
+hearth ssh -t <machine> -- <interactive-command>            # interactive PTY when needed
 ```
-
-- The default restore takes the 10 most recently active conversations of machines that are **offline**: conversations last written on a machine that is still online (its background sync heartbeats every minute; about 15 minutes of silence, or a graceful stop, makes it offline) stay there, since that machine is working on them; lists mark such machines with `●`. Naming the id, picking it by number in the list, or `--include-online` restores them anyway. `hearth setup` in a terminal lists them and asks once whether to bring them too (Enter = yes).
-- A Codex conversation can span several files (continuations, subagents); they are restored together, and a forked thread brings its parent along. The parent is archived in Codex (the fork still reads its history), so only the thread you restored is listed; restore the parent by id to list it as well.
-- When home or workspace differ between machines, absolute paths inside the session are rewritten for this machine.
-- With Codex Desktop running, restored threads appear in the open window at once (as a copy; the original is archived so a restart does not show it twice). Without Desktop running, Codex lists them on its next start. If you cannot find one, search for its title in Desktop.
-- `expired`: deleted in the agent, or not accessed for 30 days (server setting). Bulk restore skips these; restoring by id revives them.
-- Restored sessions keep syncing from this machine. `session is leased by another device` means another machine is writing it; if that machine is gone, `hearth session take <id>`.
-
-More: `session pin | unpin` (never expire), `session touch` (refresh access time), `session rm` (delete the server copy), `session handoff <id>` (an agent-neutral Markdown hand-off to continue in any agent).
 
 ## 3. Settings: one file
 
@@ -61,50 +52,13 @@ Every section is optional:
 | Section | Purpose |
 |---|---|
 | `[skills]` | `dir` — where the one copy of the skills lives; `resident` — skills rendered into every agent (the rest are found on demand) |
-| `[agents]` | `enabled` agents; `[agents.homes]` per-agent config dirs |
-| `[backup]` | `include` / `exclude` — what is uploaded |
+| `[agents]` | `enabled` agents (default: `codex`, `claude`, `agy`); `[agents.homes]` per-agent config dirs |
 | `[learn]` | `ignore` — findings never to ask about again |
 | `[tools]` | `[[tools.pin]]` agent CLI versions; `[[tools.custom]]` check/install commands |
 | `[mcp]` | `[mcp.servers.<name>]` MCP servers shared by the agents |
 | `[usage]` | `share_with` teams that get this machine's skill usage counts (opt-in) |
 
-The files older versions split this across (`agents.json`, `backup.conf`, `tools.json`, `resident.txt`, `learn-ignore.json`, `workspaces.json`, `mcp.toml`) are folded into `config.toml` and removed on first run. Machine-local state — the login (`config.json`), the auto-update switch and which agents this machine restored — is deliberately not in it.
-
-### What is uploaded
-
-The file lists **everything Hearth can upload**, each switchable on its own:
-
-```toml
-[backup.categories]
-"codex" = true             # Codex sessions and memory
-"codex.sessions" = true
-"codex.memory" = true
-"claude" = true
-"claude.sessions" = false  # no Claude Code conversations
-"claude.memory" = true
-"comate" = true
-"comate.sessions" = true
-"comate.memory" = true
-"workspace" = true         # personal files inside the workspace
-"credentials" = true       # SSH keys, git / cloud logins
-
-[backup]
-include = ["${WORKSPACE}/notes/", "~/.gitconfig"]   # extra files/dirs
-exclude = ["**/*.tmp", "~/.ssh/id_rsa"]             # path exclusions win
-```
-
-- Extra paths go in `include`; concrete files to skip go in `exclude`.
-- Paths accept `~/`, `${WORKSPACE}/`, `*`, `**`, `?`; a trailing `/` means a directory.
-- Removing a line means the default (uploaded); agents added in future versions are uploaded by default.
-- Individual credential files (one SSH key, one token) are listed by `hearth secret list` and managed with `hearth secret add/rm`; they follow the `credentials` switch.
-
-```bash
-hearth backup status                         # files and size uploaded from this machine, per category
-hearth backup disable claude.sessions        # adds @claude.sessions to exclude
-hearth backup enable codex
-hearth backup add '${WORKSPACE}/notes/'
-hearth backup exclude '**/*.tmp'
-```
+The files older versions split this across (`agents.json`, `tools.json`, `resident.txt`, `learn-ignore.json`, `workspaces.json`, `mcp.toml`) are folded into `config.toml` and removed on first run. Machine-local state — the login (`config.json`), the auto-update switch and which agents this machine configured — is deliberately not in it.
 
 ## 4. Credentials and auth files
 
@@ -138,7 +92,7 @@ Most of it happens by itself: the background sync (every 20 minutes, and `hearth
 
 - skills / agents added to the agents go into the library (not the ones that look like they hold a credential);
 - settings: environment variables, CLI versions, MCP servers, personal files of the workspace;
-- credentials (SSH keys, agent / git logins, token files, the files skills declare): recorded automatically too, end-to-end encrypted; `hearth learn --auto-credentials=false` leaves them to `hearth learn` instead;
+- credentials (SSH keys, git / gh logins, token files, the files skills declare): recorded automatically too, end-to-end encrypted; `hearth learn --auto-credentials=false` leaves them to `hearth learn` instead. To avoid account-ban risks, Hearth intentionally does not auto-collect or sync coding-agent subscription OAuth login files;
 - shell: your own part of `~/.bashrc` / `~/.zshrc` (without the distribution's default, blocks managed by tools such as conda, and Hearth's own blocks) and the whole `~/.bash_aliases`, encrypted. A new machine gets them under `<hearth home>/shell/`, sourced from a managed block in its rc file; its own rc is not replaced, paragraphs it already has are not repeated, and lines sourcing files it does not have are skipped. Changes from several machines are merged; a paragraph deleted on one machine is deleted from the stored copy. `hearth shell show` prints what is kept, `hearth shell save` / `restore` run it now.
 
 Two kinds of items need you: recorded items whose copy here differs from the stored one (the other machine's may be right), and credentials while automatic recording of them is off. `hearth status` counts them; `hearth learn` handles them. Off: `[learn] auto = false`; shell off: `[shell] sync = false` in config.toml.
@@ -268,11 +222,10 @@ hearth status                         # "updated in the last 7 days: bench v1 �
 ## 7. Agents
 
 ```bash
-hearth agent list                                    # capabilities per agent
-hearth agents enable claude | disable comate         # which agents this account integrates
-hearth agents pull claude                           # a new machine restores only recently used agents; pull others when needed
-hearth agent import codex --from claude [file|id]   # Claude Code sessions into Codex (Codex's own importer)
-hearth codex-threads                                 # re-apply Codex thread names and sections
+hearth agents list                                   # supported and enabled agents (default: codex, claude, agy)
+hearth agents enable agy | disable comate            # which agents this account integrates
+hearth agents pull agy                               # link skills and register hearth MCP for an agent here
+hearth lib mcp-install                               # register hearth MCP in Codex, Claude Code, and AGY
 hearth onboard install-skill                         # install / update the hearth skill for this machine's agents
 ```
 
@@ -289,7 +242,7 @@ Any device that logs in with the master password can decrypt every credential (n
 
 ### A name stands for a machine
 
-A machine whose disk was reset (its container image restarted) logs in again as a new device. When it keeps its host name, `hearth setup` continues the old, offline entry without asking. A new machine continues an old one when it is given that machine's name: at setup's name prompt, with `--alias`, or later with `hearth device rename` (also the Mac app). Continuing means: the new machine has the old one's name (its SSH host name); the conversations the old one uploaded count as the new one's (`hearth restore --last 10` brings them back); when the old workspace is on this machine (cluster storage that survived), setup proposes it again and keeps the old Hearth home there (agent homes, library, state), only the new login moves in; the old entry is logged out and leaves the list. A machine that is online keeps its name.
+A machine whose disk was reset (its container image restarted) logs in again as a new device. When it keeps its host name, `hearth setup` continues the old, offline entry without asking. A new machine continues an old one when it is given that machine's name: at setup's name prompt, with `--alias`, or later with `hearth device rename` (also the Mac app). Continuing means: the new machine has the old one's name (its SSH host name); when the old workspace is on this machine (cluster storage that survived), setup proposes it again and keeps the old Hearth home there (agent homes, library, state), only the new login moves in; the old entry is logged out and leaves the list. A machine that is online keeps its name.
 
 ### Copying files between machines
 
@@ -366,8 +319,8 @@ hearth app uninstall    # quit and remove it
 
 On a Mac, `hearth setup` (and so the install one-liner) installs the app as well, when the server has one to hand out, so one command gives both the command line and the app (`--no-app` or `HEARTH_NO_APP=1` skips it). The app checks the server in the background, and when a newer build is available the *About* row in its menu says *Update available*; choose *Update to <version>…* in the submenu beside it. After confirmation it downloads the archive, verifies its SHA-256, stages the replacement and reopens the new version. The old app stays in place when staging fails. You can also run `hearth app update --check` or `hearth app update --yes`; `hearth app install` remains the force-reinstall command.
 
-The app puts a flame in the menu bar (filled when a machine's environment has an error). Its menu lists your machines (machines offline for more than 12 hours are left out; the window still shows them): online or offline, when they were last seen, their GPU and SSH state, and whether their environment is fine. To copy a machine's name, hover over it and click the copy button, or right-click it. Click a machine for its problems and buttons: *Restore environment* and *Check* open Codex with a prompt for that machine (the prompt is also copied), *SSH* opens a terminal on it; an online machine can be renamed there (empty goes back to its host name, like `hearth device rename`). Below the list: *Open console* opens a native window with your overview (machines, daily uploads, most used skills and agents, team activity, and a note when changes wait for your machines), machines (IP, version, sessions; rename or remove a machine), library (skills and agents: open one to see its content and files, make it resident or on demand, share it to teams you can publish to), teams (invite members by adding a registered user or with an invite code; members, the bound git repository and its last sync; leave a team; package versions and keep/unlink) and *My settings* (resident skills, auto-share top N, links, and queued changes you can cancel); it reads them with `hearth app data --json`, changes them through `hearth app call` on the `/v1/me` API and needs no password. For an admin account the sidebar has an *Admin* group as well (overview, users with approve/approve all, their machines, quota and admin, invitations, teams with adding members and roles, server settings, maintenance, audit log): the pages read with `hearth app admin-data --json` and act through `hearth app admin-call` (the `/v1/admin` API; only admin accounts can use it). *Add machine* copies a one-time install command (`hearth machine install-command`, valid once for 30 minutes) without showing it; then *Refresh*, *About* and *Quit*. *About* opens a submenu beside the menu, like other macOS submenus, with *Check for updates*, *About Hearth* and *GitHub open source*; *Check for updates* asks to update when a newer build exists, and otherwise says the app is up to date, that the server has no app, or why the check failed. When the login on this Mac has expired (device logins last 30 days) the menu lists nothing and offers *Log in again*, which opens Terminal on `hearth login`; the master password is typed there. In the window, an expired login shows *Log in again* as well and the pages load by themselves once it works.
+The app puts a flame in the menu bar (filled when a machine's environment has an error). Its menu lists your machines (machines offline for more than 12 hours are left out; the window still shows them): online or offline, when they were last seen, their GPU and SSH state, and whether their environment is fine. To copy a machine's name, hover over it and click the copy button, or right-click it. Click a machine for its problems and buttons: *Restore environment* and *Check* open Codex with a prompt for that machine (the prompt is also copied), *SSH* opens a terminal on it; an online machine can be renamed there (empty goes back to its host name, like `hearth device rename`). Below the list: *Open console* opens a native window with your overview (machines, most used skills and agents, team activity, and a note when changes wait for your machines), machines (IP, version; rename or remove a machine), library (skills and agents: open one to see its content and files, make it resident or on demand, share it to teams you can publish to), teams (invite members by adding a registered user or with an invite code; members, the bound git repository and its last sync; leave a team; package versions and keep/unlink) and *My settings* (resident skills, auto-share top N, links, and queued changes you can cancel); it reads them with `hearth app data --json`, changes them through `hearth app call` on the `/v1/me` API and needs no password. For an admin account the sidebar has an *Admin* group as well (overview, users with approve/approve all, their machines, quota and admin, invitations, teams with adding members and roles, server settings, maintenance, audit log): the pages read with `hearth app admin-data --json` and act through `hearth app admin-call` (the `/v1/admin` API; only admin accounts can use it). *Add machine* copies a one-time install command (`hearth machine install-command`, valid once for 30 minutes) without showing it; then *Refresh*, *About* and *Quit*. *About* opens a submenu beside the menu, like other macOS submenus, with *Check for updates*, *About Hearth* and *GitHub open source*; *Check for updates* asks to update when a newer build exists, and otherwise says the app is up to date, that the server has no app, or why the check failed. When the login on this Mac has expired (device logins last 30 days) the menu lists nothing and offers *Log in again*, which opens Terminal on `hearth login`; the master password is typed there. In the window, an expired login shows *Log in again* as well and the pages load by themselves once it works.
 
-Removing a machine: on the window's *Machines* page, right-click a machine and choose *Remove this machine…*, or expand it and click *Remove…* (this Mac itself cannot be removed there). The server logs the machine out, and its Hearth then gets "device removed" (HTTP 410, distinct from the 401 of an expired login). When the machine is online, its daemon cleans up and exits within about 30 seconds: it stops syncing, stops the sshd Hearth started, takes out the memory hooks, shell block, identity script, the Hearth section of `~/.ssh/config` and the keys Hearth manages in `authorized_keys`, removes the skills, agents and MCP entries it rendered into agent directories (files changed since are kept and listed), and deletes the login, keys, memory, library cache and state files in the Hearth directory. Only what Hearth wrote and still matches its record is removed; other tools' files are left alone, and `backup/` in the Hearth directory (the user's files from before Hearth took them over) is kept. A machine that is offline does the same the next time it comes online. To use it again, run `hearth setup` on it.
+Removing a machine: on the window's *Machines* page, right-click a machine and choose *Remove this machine…*, or expand it and click *Remove…* (this Mac itself cannot be removed there). The server logs the machine out, and its Hearth then gets "device removed" (HTTP 410, distinct from the 401 of an expired login). When the machine is online, its daemon cleans up and exits within about 30 seconds: it stops syncing, stops the sshd Hearth started, takes out the shell block, identity script, the Hearth section of `~/.ssh/config` and the keys Hearth manages in `authorized_keys`, removes the skills, agents and MCP entries it rendered into agent directories (files changed since are kept and listed), and deletes the login, keys, library cache and state files in the Hearth directory. Only what Hearth wrote and still matches its record is removed; other tools' files are left alone, and `backup/` in the Hearth directory (the user's files from before Hearth took them over) is kept. A machine that is offline does the same the next time it comes online. To use it again, run `hearth setup` on it.
 
 The app does everything through the `hearth` command (`hearth machine list --json`, `hearth machine install-command --json`, `hearth app data --json`, `hearth app admin-data --json`, `hearth app call`, `hearth app admin-call`, `hearth device rename`), so this Mac must be logged in; if the app says the command is too old, run `hearth self-update`. It is only on servers whose admin publishes it ([server guide](server.md#releasing-a-new-client-version)).

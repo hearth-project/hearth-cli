@@ -80,10 +80,10 @@ curl -fsSL -k https://<server-host>:8787/install.sh | sh
 安装脚本会：
 
 1. 下载本机对应的安装包、校验 SHA-256，装到 `~/.local/bin/hearth` 并写入 PATH；
-2. 给本机的 Codex / Claude Code / Comate 装上 `hearth` skill；
+2. 给本机的 Codex / Claude Code / AGY / Comate 装上 `hearth` skill；
 3. 让你设置**主密码**（不回显），创建账号，打印一次**恢复密钥**；
-4. 把本机 Codex / Claude Code / Comate 里已有的 skills 和 agents 复制进你的个人库（看起来含凭证的不会复制，会列出来；`--no-import` 跳过），下一台机器直接就有；
-5. 启动后台同步：会话 60 秒、skills/配置 20 分钟上传一次。最后一行 `done:` 汇总恢复了多少会话、skills、agents 和凭证文件，并列出下一步。
+4. 把本机 Codex / Claude Code / AGY / Comate 里已有的 skills 和 agents 复制进你的个人库（看起来含凭证的不会复制，会列出来；`--no-import` 跳过），下一台机器直接就有；
+5. 启动 SSH（含自动中转）和后台同步：每 20 分钟同步 library（skills、agents、配置）与环境状态，每 5 分钟刷新 `~/.ssh/config`。
 
 安装脚本不装其他软件。之后的新机器上，软件环境由 agent 来装，推荐在另一台机器上发起（见第三步）：agent 按你记录的恢复流程（`hearth recipe plan`）和 [客户端软件环境安装指南](client-env.md) 装 Node、Codex CLI、Claude Code、codex-mixin 等。
 
@@ -93,19 +93,20 @@ curl -fsSL -k https://<server-host>:8787/install.sh | sh
 
 ### 记录这台机器的环境
 
-新加的 skills、环境变量、工具版本、MCP 配置和 shell 配置（`~/.bashrc` 里你自己加的部分）由后台同步自动记录；凭证（SSH key、登录信息、skill 声明的凭证文件）也默认自动记录，端到端加密（`hearth learn --auto-credentials=false` 可改为逐项自己决定）。剩下需要你决定的（例如本机副本和备份不一致的），`hearth status` 会提示。也可以在 Codex 或 Claude Code 里说：**「用 hearth 记录这台机器的配置」**。agent 会列出发现的 SSH key、git / gh 登录、agent 登录、常用工具和环境变量，由你选择哪些要在新机器上恢复。也可以在终端执行 `hearth learn`。
+新加的 skills、环境变量、工具版本、MCP 配置和 shell 配置（`~/.bashrc` 里你自己加的部分）由后台同步自动记录；凭证（SSH key、git / gh 登录、skill 声明的凭证文件）也默认自动记录，端到端加密（`hearth learn --auto-credentials=false` 可改为逐项自己决定）。为避免账号风控风险，Hearth **不会**自动采集或跨机同步 Codex / Claude Code / AGY 的订阅 OAuth 登录文件，请在每台机器独立完成 agent 登录。也可以在终端执行 `hearth learn` 或在 agent 里说「用 hearth 记录这台机器的配置」。
 
 ### 看一下现在的状态
 
 ```bash
 hearth status
-hearth backup status          # 本机上传哪些内容（默认全部：各 agent 会话与记忆、工作区文件、凭证）
-hearth session list           # 已同步的会话
+hearth agents list            # 查看已启用的 agent（默认 codex、claude、agy）
+hearth lib list               # 已同步的 skills 与 agents
+hearth machine list           # 在线机器、GPU 与 SSH 别名
 ```
 
 ---
 
-## 第三步：第二台机器（先安装，再从另一台机器恢复软件环境）
+## 第三步：第二台机器（安装、同步 Skills，并远程控制）
 
 **3.1 在新机器上**执行同一条安装命令：
 
@@ -113,28 +114,20 @@ hearth session list           # 已同步的会话
 curl -fsSL -k https://<server-host>:8787/install.sh | sh
 ```
 
-输入主密码后，setup 会推荐工作目录：你同类型机器用的目录（先看同 GPU 型号，再看同 GPU 系列如 B 卡、GB 卡，再看同系统同架构），没有同类机器就推荐用户目录。这台机器上没有的盘（目录和它的上级目录都不存在）不会被推荐，setup 会说明是哪个目录。回车采用或输入其他路径，一定由你确认。然后自动恢复：
+输入主密码后，setup 会推荐工作目录（按同 GPU 型号 / 同 GPU 系列 / 同系统架构匹配），并自动完成：
 
-- 最近活动的 10 条会话（`hearth restore --last 30` 恢复更多，`hearth session restore <id>` 恢复指定的）；
-- skills、agents、MCP 配置；
-- SSH 身份（私用 ssh config + 它引用的私钥，以及 `GIT_SSH_COMMAND` / `sshx` / `scpx` 接线）、git 登录等凭证和认证文件；
-- 之前记录的安装步骤（执行命令前会先给你看、征求确认）；
-- 后台同步。
+- 同步个人库和团队共享的 skills、agents、MCP 配置，并为 Codex / Claude Code / AGY 注册 `hearth mcp`；
+- 启用设备间公钥 SSH 与自动 WebSocket 中转；
+- 恢复受管凭证与 shell 片段（加 `--full` 立即全部写回，否则按需恢复）；
+- 启动后台同步守护进程。
 
-**3.2 在任意另一台已登录 Hearth 的机器上**恢复软件环境。setup 最后会打印要说的那句话，例如：
+**3.2 在任意另一台已登录 Hearth 的机器上**控制这台新机器或恢复软件环境。无论你在 Codex、Claude Code 还是 AGY 对话里，都可以直接说：
 
-```text
-On any other machine with Hearth, tell its agent:
-      "恢复 b-node-gpu-0126 的 Codex 环境"
-```
-
-那台机器的 agent 会找到新机器（`hearth machine list`：环境检查、SSH 主机名），按这类机器的恢复流程，通过 `hearth ssh` 在新机器上逐步安装并检查 Node、Codex CLI、codex-mixin 等；需要你本人操作的步骤（扫码登录）用 `hearth ssh -t <机器> -- <命令>` 交给你。完成后新机器的环境检查在 `hearth machine list` 和 Hearth 小程序里变绿。手边没有别的机器时，在新机器的 agent 里说「用 hearth 恢复这台机器的环境」。
-
-之后在 agent 里可以直接说：
-
-- 「恢复上一台机器的会话」「找一下压测相关的对话」
-- 「不要上传 Claude 的会话」「不要上传凭证」
-- 「把 Claude 的会话导入 Codex」
+- 「看看我有哪些在线机器」（`list_machines`）
+- 「在 `b-node-gpu-0126` 上跑一下 `nvidia-smi`」（`run_on_machine`）
+- 「在 `b-node-gpu-0126` 后台启动训练任务并帮我看日志」（`remote_job`）
+- 「把 `./ckpt` 传到 `b-node-gpu-0126:/data/`」（`copy_between_machines`）
+- 「恢复 `b-node-gpu-0126` 的 Codex 环境」
 
 ---
 
@@ -143,9 +136,11 @@ On any other machine with Hearth, tell its agent:
 | 想做的事 | 命令 |
 | --- | --- |
 | 查看同步状态 | `hearth status`、`hearth daemon status` |
-| 列出 / 检索会话 | `hearth session list`、`hearth session find <关键词>` |
-| 恢复指定会话 | `hearth session restore <id> [<id> …]` |
-| 选择上传内容 | `hearth backup status`、`hearth backup disable claude.sessions` |
+| 查看在线机器 | `hearth machine list`、`hearth ssh` |
+| 远程同步执行命令 | `hearth exec <机器> -- <命令>` |
+| 远程后台长任务 | `hearth ssh job start\|status\|logs\|list\|stop <机器> ...` |
+| 机器间传文件 | `hearth cp <源> <目标>` |
+| 管理多 Agent Skills 与 MCP | `hearth agents list`、`hearth lib list`、`hearth lib mcp-install` |
 | 保存一个认证文件 | `hearth secret set <名字> --file <文件>` |
 | 升级客户端 | 后台进程自动更新；立即更新：`hearth self-update` |
 | 管理用户 / 配额（服务器上） | `hearth server admin users --data $D`、`hearth server admin quota <邮箱> 20GiB --data $D` |
@@ -154,6 +149,6 @@ On any other machine with Hearth, tell its agent:
 
 - [安装指南](installation.md)：手动 / 离线安装、选项、卸载
 - [客户端软件环境安装指南](client-env.md)：Node、Codex CLI、Claude Code、codex-mixin 怎么装、怎么检查、去哪下最新版
-- [使用指南](usage.md)：会话、备份选择、凭证、learn、团队
+- [使用指南](usage.md)：多机远程控制、Skills 库、凭证、learn、团队
 - [服务器部署与管理](server.md)：Docker、systemd、PostgreSQL + S3、备份迁移
 - [故障排查](troubleshooting.md)

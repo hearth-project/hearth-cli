@@ -172,9 +172,10 @@ func TestLibraryCredentialsTravelEncrypted(t *testing.T) {
 // must decide where the library is rendered, not the defaults.
 func TestNewMachineRendersOnlySyncedAgents(t *testing.T) {
 	en := newEnv(t)
-	codex, claude := t.TempDir(), t.TempDir()
+	codex, claude, agy := t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("CODEX_HOME", codex)
 	t.Setenv("CLAUDE_CONFIG_DIR", claude)
+	t.Setenv("AGY_HOME", agy)
 	t.Setenv("HEARTH_AGENTS", "")
 	a := en.machine("a")
 	libWrite(t, a, "skills/s1/SKILL.md", "---\nname: s1\ndescription: d\n---\nx\n")
@@ -183,8 +184,8 @@ func TestNewMachineRendersOnlySyncedAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := en.machine("b")
-	if len(b.LibTargets) != 2 {
-		t.Fatalf("new machine should start with default targets, got %d", len(b.LibTargets))
+	if len(b.LibTargets) != len(DefaultAgents) {
+		t.Fatalf("new machine should start with %d default targets, got %d", len(DefaultAgents), len(b.LibTargets))
 	}
 	if _, err := b.LibPull(false); err != nil {
 		t.Fatal(err)
@@ -197,6 +198,9 @@ func TestNewMachineRendersOnlySyncedAgents(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(claude, "skills/s1")); err == nil {
 		t.Fatal("claude got the skill although only codex is enabled")
+	}
+	if _, err := os.Stat(filepath.Join(agy, "skills/s1")); err == nil {
+		t.Fatal("agy got the skill although only codex is enabled")
 	}
 }
 

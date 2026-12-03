@@ -6,18 +6,17 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/hearth-project/hearth-cli/internal/adapter"
 	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/mcpcfg"
 	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
-// SupportedAgents are the agents hearth can integrate with. Codex and
-// Claude Code are enabled by default; others are opt-in.
-var SupportedAgents = []string{"codex", "claude", "comate"}
+// SupportedAgents are the agents hearth can integrate with. Codex, Claude Code
+// and Antigravity (agy) are enabled by default; others are opt-in.
+var SupportedAgents = []string{"codex", "claude", "agy", "comate"}
 
 // DefaultAgents are enabled when nothing is configured.
-var DefaultAgents = []string{"codex", "claude"}
+var DefaultAgents = []string{"codex", "claude", "agy"}
 
 type agentsFile struct {
 	Enabled []string          `json:"enabled,omitempty"`
@@ -25,7 +24,7 @@ type agentsFile struct {
 }
 
 // agentHomeEnv is the variable each agent reads its config dir from.
-var agentHomeEnv = map[string]string{"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "comate": "HEARTH_COMATE_HOME"}
+var agentHomeEnv = map[string]string{"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "agy": "AGY_HOME", "comate": "HEARTH_COMATE_HOME"}
 
 // AgentHomes returns per-user agent config dirs from config.toml, falling
 // back to the old library/agents.json.
@@ -220,18 +219,6 @@ func enabledSet(home string) map[string]bool {
 		m[strings.TrimSpace(a)] = true
 	}
 	return m
-}
-
-// EnabledAdapters filters session adapters by the enabled agents.
-func EnabledAdapters(home string) []adapter.Adapter {
-	on := enabledSet(home)
-	var out []adapter.Adapter
-	for _, a := range adapter.All() {
-		if on[a.Name()] {
-			out = append(out, a)
-		}
-	}
-	return append(out, workspaceAdapter(home), selectedAdapter(home))
 }
 
 // EnabledLibTargets filters library render targets by the enabled agents.

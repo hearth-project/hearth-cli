@@ -156,7 +156,7 @@ func TestWorkspaceHomesPerPerson(t *testing.T) {
 			t.Fatalf("%s not in the workspace state", h)
 		}
 	}
-	if InWorkspaceState(ws, filepath.Join(ws, ".hearthx")) || otherWorkspace(ws, bHome) {
-		t.Fatal("InWorkspaceState / otherWorkspace")
+	if InWorkspaceState(ws, filepath.Join(ws, ".hearthx")) {
+		t.Fatal("InWorkspaceState")
 	}
 }

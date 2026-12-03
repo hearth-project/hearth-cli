@@ -33,6 +33,8 @@ func sshCmd() *cobra.Command {
 			"there is used as it is). Revoking a device removes its keys everywhere within a minute.\n\n" +
 			"  hearth ssh                 machines you can reach\n" +
 			"  hearth ssh <machine>       log in (part of the name is enough)\n" +
+			"  hearth ssh exec <machine> -- <cmd>     run a command with structured output & timeout\n" +
+			"  hearth ssh job start <machine> -- <cmd>  run & monitor a detached background job\n" +
 			"  hearth ssh -t <machine> -- <command>   run a command that needs a terminal (QR-code login)\n" +
 			"  hearth ssh config          Host entries in ~/.ssh/config (VS Code / Cursor Remote-SSH, scp, rsync)",
 		Args:               cobra.ArbitraryArgs,
@@ -149,7 +151,7 @@ func sshCmd() *cobra.Command {
 			return nil
 		}}
 	authorize.Flags().StringVar(&keyName, "name", "", "a name for the key (default: its comment)")
-	c.AddCommand(enable, disable, authorize,
+	c.AddCommand(sshExecCmd("exec"), sshJobCmd(), enable, disable, authorize,
 		&cobra.Command{Use: "status", Short: "This machine's sshd: running, address, accepted keys", RunE: func(*cobra.Command, []string) error {
 			printSSHStatus(client.SSHServerStatus(client.Home()))
 			return nil

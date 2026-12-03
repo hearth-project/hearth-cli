@@ -31,22 +31,13 @@ func TestShareTop(t *testing.T) {
 			usage = append(usage, string(b))
 		}
 	}
-	if err := os.WriteFile(filepath.Join(alice.Home, "usage.jsonl"), []byte(strings.Join(usage, "\n")+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	libWrite(t, alice, "agents/rev.md", "---\nname: rev\ndescription: reviews\n---\nReview.\n")
-	// A Codex session that started the rev agent twice and a built-in role.
-	ts := time.Now().UTC().Format(time.RFC3339Nano)
-	var lines []string
+	// Agent usage events: two for rev and one for a built-in role.
 	for _, a := range []string{"rev", "rev", "explorer"} {
-		args, _ := json.Marshal(map[string]string{"task_name": "x", "message": "go", "agent_type": a})
-		b, _ := json.Marshal(map[string]any{"timestamp": ts, "type": "response_item",
-			"payload": map[string]any{"type": "function_call", "name": "spawn_agent", "arguments": string(args)}})
-		lines = append(lines, string(b))
+		b, _ := json.Marshal(map[string]any{"time": now, "event": "agent", "agent": a})
+		usage = append(usage, string(b))
 	}
-	p := filepath.Join(alice.codex, "sessions/2026/10/27/rollout-2026-10-27T10-00-00-0199dddd-0000-7000-8000-000000000001.jsonl")
-	os.MkdirAll(filepath.Dir(p), 0o700)
-	if err := os.WriteFile(p, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(alice.Home, "usage.jsonl"), []byte(strings.Join(usage, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

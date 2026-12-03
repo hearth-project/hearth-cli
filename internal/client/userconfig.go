@@ -59,18 +59,6 @@ func agentsSet(c *library.Config) bool {
 func skillsSet(c *library.Config) bool {
 	return c.Skills != nil && (strings.TrimSpace(c.Skills.Dir) != "" || len(c.Skills.Resident) > 0)
 }
-func backupSet(c *library.Config) bool {
-	return c.Backup != nil && (len(c.Backup.Categories) > 0 || len(c.Backup.Include) > 0 || len(c.Backup.Exclude) > 0)
-}
-
-// defaultCategories is the full catalog of uploadable kinds on this machine.
-func defaultCategories() map[string]bool {
-	m := map[string]bool{}
-	for _, c := range BackupCategories() {
-		m[c] = true
-	}
-	return m
-}
 func learnSet(c *library.Config) bool {
 	return c.Learn != nil && len(c.Learn.Ignore) > 0
 }
@@ -141,33 +129,7 @@ func migrateLegacy(home string, c *library.Config) (bool, error) {
 		}
 	}
 
-	if !backupSet(c) {
-		if b, err := os.ReadFile(filepath.Join(libDir, "backup.conf")); err == nil {
-			inc, exc, cats := backupRules(string(b))
-			if len(inc)+len(exc)+len(cats) > 0 {
-				c.Backup = &library.BackupConfig{Include: inc, Exclude: exc, Categories: cats}
-				changed = true
-			}
-			del("backup.conf")
-		}
-	}
-	// Show the full catalog in the file, keeping old exclusions off.
-	if c.Backup != nil {
-		if len(c.Backup.Categories) == 0 {
-			c.Backup.Categories = defaultCategories()
-			changed = true
-		}
-		var paths []string
-		for _, x := range c.Backup.Exclude {
-			if strings.HasPrefix(x, "@") {
-				c.Backup.Categories[strings.TrimPrefix(x, "@")] = false
-				changed = true
-				continue
-			}
-			paths = append(paths, x)
-		}
-		c.Backup.Exclude = paths
-	}
+	del("backup.conf")
 
 	if !learnSet(c) {
 		var f learnIgnore

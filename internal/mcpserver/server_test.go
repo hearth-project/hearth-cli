@@ -163,3 +163,96 @@ func TestMCPTeamSkills(t *testing.T) {
 		t.Fatalf("get_skill team:\n%s", out)
 	}
 }
+
+func TestMCPMultiMachineTools(t *testing.T) {
+	var gotExec RemoteExecRequest
+	var gotJob RemoteJobRequest
+	var gotCopy CopyRequest
+	svc := &Service{
+		Sources: []Source{{"library", t.TempDir()}},
+		ListMachines: func(_ context.Context, onlineOnly bool) (string, error) {
+			if onlineOnly {
+				return "gpu-a  online  ssh:direct\n", nil
+			}
+			return "gpu-a  online  ssh:direct\nlaptop  offline\n", nil
+		},
+		RunOnMachine: func(_ context.Context, req RemoteExecRequest) (RemoteExecResult, error) {
+			gotExec = req
+			return RemoteExecResult{
+				Machine:    req.Machine,
+				Route:      "relay",
+				Cwd:        "/work",
+				ExitCode:   0,
+				DurationMs: 42,
+				Stdout:     "NVIDIA H100\n",
+			}, nil
+		},
+		RemoteJob: func(_ context.Context, req RemoteJobRequest) (string, error) {
+			gotJob = req
+			return "job_id: train-1\nstatus: running\n", nil
+		},
+		CopyBetweenMachines: func(_ context.Context, req CopyRequest) (string, error) {
+			gotCopy = req
+			return "copied ./a -> gpu-a:/tmp/a\n", nil
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st, ct := mcp.NewInMemoryTransports()
+	ss, err := svc.New("test").Connect(ctx, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ss.Close()
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+
+	tools, err := cs.ListTools(ctx, nil)
+	if err != nil || len(tools.Tools) != 7 {
+		t.Fatalf("tools: %d %v", len(tools.Tools), err)
+	}
+	call := func(name string, args map[string]any) string {
+		t.Helper()
+		r, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil || r.IsError {
+			t.Fatalf("%s: %v %+v", name, err, r)
+		}
+		return r.Content[0].(*mcp.TextContent).Text
+	}
+
+	out := call("list_machines", map[string]any{"online_only": true})
+	if !strings.Contains(out, "gpu-a") || strings.Contains(out, "laptop") {
+		t.Fatalf("list_machines: %s", out)
+	}
+	out = call("run_on_machine", map[string]any{
+		"machine":     "gpu-a",
+		"command":     "nvidia-smi -L",
+		"cwd":         "/work",
+		"timeout_sec": 30,
+		"env":         map[string]any{"CUDA_VISIBLE_DEVICES": "0"},
+	})
+	if gotExec.Machine != "gpu-a" || gotExec.Env["CUDA_VISIBLE_DEVICES"] != "0" || !strings.Contains(out, "NVIDIA H100") || !strings.Contains(out, "route: relay") {
+		t.Fatalf("run_on_machine: %+v\n%s", gotExec, out)
+	}
+	out = call("remote_job", map[string]any{
+		"machine": "gpu-a",
+		"action":  "start",
+		"job_id":  "train-1",
+		"command": "python train.py",
+	})
+	if gotJob.Action != "start" || gotJob.JobID != "train-1" || !strings.Contains(out, "train-1") {
+		t.Fatalf("remote_job: %+v\n%s", gotJob, out)
+	}
+	out = call("copy_between_machines", map[string]any{
+		"source": "./a",
+		"target": "gpu-a:/tmp/a",
+		"force":  true,
+	})
+	if gotCopy.Source != "./a" || gotCopy.Target != "gpu-a:/tmp/a" || !gotCopy.Force || !strings.Contains(out, "copied") {
+		t.Fatalf("copy_between_machines: %+v\n%s", gotCopy, out)
+	}
+}

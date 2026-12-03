@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/hearth-project/hearth-cli/internal/client"
 )
 
 func TestDisplayWidth(t *testing.T) {
@@ -55,54 +53,5 @@ func TestParsePick(t *testing.T) {
 		if _, _, err := parsePick(bad, 8); err == nil {
 			t.Errorf("parsePick(%q) accepted", bad)
 		}
-	}
-}
-
-func TestListConversationsMergesParts(t *testing.T) {
-	part := func(id, rel string, size int64, turns int) client.RemoteSession {
-		var rs client.RemoteSession
-		rs.ID, rs.Size, rs.Status = id, size, "active"
-		rs.Meta.Agent, rs.Meta.RelPath, rs.Meta.Turns = "codex", rel, turns
-		return rs
-	}
-	all := []client.RemoteSession{
-		part("aaaaaaaaaaaa01", "sessions/2026/10/24/rollout-2026-10-24T10-00-00-0199aaaa-0000-7000-8000-000000000001.jsonl", 10, 3),
-		part("bbbbbbbbbbbb02", "sessions/2026/10/24/rollout-2026-10-24T09-00-00-0199aaaa-0000-7000-8000-000000000002.jsonl", 5, 1),
-	}
-	rows := listConversations(all, listOpts{})
-	if len(rows) != 2 {
-		t.Fatalf("distinct threads merged: %d rows", len(rows))
-	}
-	if rows[0].ID != "aaaaaaaaaaaa01" || rows[0].Bytes != 10 {
-		t.Fatalf("row 0 = %+v", rows[0])
-	}
-	if got := listConversations(all, listOpts{query: "T09"}); len(got) != 1 || got[0].ID != "bbbbbbbbbbbb02" {
-		t.Fatalf("search = %+v", got)
-	}
-}
-
-func TestFoldChildren(t *testing.T) {
-	row := func(id, thread, parent, kind string, turns int) client.RemoteSession {
-		var rs client.RemoteSession
-		rs.ID, rs.Status, rs.Size = id+"0000000000", "active", 1
-		rs.Meta.Agent, rs.Meta.Turns, rs.Meta.Parent, rs.Meta.ParentKind = "codex", turns, parent, kind
-		rs.Meta.RelPath = "sessions/2026/10/24/rollout-2026-10-24T10-00-00-" + thread + ".jsonl"
-		rs.Meta.Title = "t " + id
-		return rs
-	}
-	p := "0199aaaa-0000-7000-8000-000000000001"
-	all := []client.RemoteSession{
-		row("copy", "0199aaaa-0000-7000-8000-000000000002", p, "fork", 0),
-		row("parent", p, "", "", 5),
-		row("sub", "0199aaaa-0000-7000-8000-000000000003", p, "subagent", 2),
-		row("realfork", "0199aaaa-0000-7000-8000-000000000004", p, "fork", 3),
-		row("orphan", "0199aaaa-0000-7000-8000-000000000005", "0199aaaa-0000-7000-8000-00000000ffff", "fork", 0),
-	}
-	rows := listConversations(all, listOpts{})
-	if len(rows) != 3 {
-		t.Fatalf("rows = %d, want parent, realfork, orphan", len(rows))
-	}
-	if rows[0].ID[:6] != "parent" || len(rows[0].Folded) != 2 || len(rows[0].Subagents) != 1 {
-		t.Fatalf("parent row %+v", rows[0])
 	}
 }

@@ -66,7 +66,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("server %q: invalid name or missing command", n)
 		}
 		for _, a := range s.Agents {
-			if a != "codex" && a != "claude" && a != "comate" {
+			if a != "codex" && a != "claude" && a != "agy" && a != "comate" {
 				return fmt.Errorf("server %q: unknown agent %q", n, a)
 			}
 		}
@@ -180,6 +180,14 @@ func DefaultTargets() []Target {
 		claude = filepath.Join(d, ".claude.json")
 	}
 	ts = append(ts, Target{Agent: "claude", JSONPath: claude})
+	agyRoot := os.Getenv("AGY_HOME")
+	if agyRoot == "" {
+		agyRoot = os.Getenv("ANTIGRAVITY_HOME")
+	}
+	if agyRoot == "" {
+		agyRoot = filepath.Join(h, ".gemini", "antigravity")
+	}
+	ts = append(ts, Target{Agent: "agy", JSONPath: filepath.Join(agyRoot, "mcp_config.json")})
 	if bin, err := Look("codex"); err == nil {
 		ts = append(ts, Target{Agent: "codex", CodexBin: bin})
 	}

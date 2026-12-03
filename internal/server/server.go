@@ -260,7 +260,7 @@ func (s *Server) writeStoreErr(w http.ResponseWriter, err error) {
 	case errors.Is(err, errBadRequest):
 		writeErr(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, errQuota):
-		writeErr(w, http.StatusInsufficientStorage, err.Error()+" (ask the server admin, or delete sessions: hearth session list)")
+		writeErr(w, http.StatusInsufficientStorage, err.Error()+" (ask the server admin to raise your quota)")
 	default:
 		s.cfg.Logger.Printf("internal error: %v", err)
 		writeErr(w, http.StatusInternalServerError, "internal error")

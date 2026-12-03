@@ -5,7 +5,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/hearth-project/hearth-cli/internal/backup"
 	"github.com/hearth-project/hearth-cli/internal/library"
 )
 
@@ -110,7 +109,7 @@ func (e *Engine) autoLearnable(f Finding, pinned map[string]bool) bool {
 		return false // AutoImport does this (with a secret scan)
 	case "credential", "identity":
 		on, _ := AutoCredentials(e.Home)
-		return on && BackupSelection(e.Home).Enabled(backup.Credentials)
+		return on
 	case "tool":
 		return f.tool == nil || !pinned[f.tool.Name] // never move a pin another machine set
 	case "env":

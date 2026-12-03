@@ -11,14 +11,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/hearth-project/hearth-cli/internal/client"
 	"github.com/hearth-project/hearth-cli/internal/library"
@@ -95,7 +93,7 @@ func printStatus() error {
 				names = append(names, shortHost(n))
 			}
 			sort.Strings(names)
-			t.add("online", fmt.Sprintf("%d other machine(s): %s (their conversations stay there on hearth restore)", len(names), strings.Join(names, ", ")))
+			t.add("online", fmt.Sprintf("%d other machine(s): %s (run commands: hearth exec <machine> -- <cmd>)", len(names), strings.Join(names, ", ")))
 		} else {
 			t.add("online", "no other machine online")
 		}
@@ -120,35 +118,34 @@ func printStatus() error {
 			if u.Quota > 0 {
 				pct = fmt.Sprintf(" (%.0f%%)", 100*float64(u.Used)/float64(u.Quota))
 			}
-			t.add("storage", fmt.Sprintf("%s of %s%s · sessions %s · library %s · secrets %s", bytesString(u.Used), quotaString(u.Quota), pct,
-				bytesString(u.SessionBytes), bytesString(u.LibraryBytes), bytesString(u.SecretBytes)))
+			t.add("storage", fmt.Sprintf("%s of %s%s · library %s · secrets %s", bytesString(u.Used), quotaString(u.Quota), pct,
+				bytesString(u.LibraryBytes), bytesString(u.SecretBytes)))
 		}
 		first := true
-		for _, a := range e.Adapters {
+		for _, a := range client.SupportedAgents {
+			s, ok := st.Agents[a]
+			if !ok || (!s.Installed && !s.Enabled) {
+				continue
+			}
 			label := "agents"
 			if !first {
 				label = ""
 			}
-			fs, err := a.Sessions()
-			var line string
+			state := "disabled"
 			switch {
-			case err != nil:
-				line = fmt.Sprintf("%-7s error: %v", a.Name(), err)
-			case client.SupportsSessions(a.Name()):
-				line = fmt.Sprintf("%-7s %d local session file(s) in %s", a.Name(), len(fs), a.Root())
-				if s, ok := st.Agents[a.Name()]; ok && s.MCPRegistered {
-					line += " · skill search on"
-				}
-			default:
-				continue // backup sources: listed under backup
+			case s.Enabled && s.Installed:
+				state = "enabled"
+			case s.Enabled:
+				state = "enabled (not installed here)"
+			case s.Installed:
+				state = fmt.Sprintf("installed, not synced here (hearth agents pull %s)", a)
+			}
+			line := fmt.Sprintf("%-7s %s", a, state)
+			if s.MCPRegistered {
+				line += " · mcp on"
 			}
 			first = false
 			t.add(label, line)
-		}
-		for _, a := range []string{"codex", "claude", "comate"} {
-			if s, ok := st.Agents[a]; ok && !s.Enabled && s.Installed {
-				t.add("", fmt.Sprintf("%-7s installed but not synced here (hearth agents pull %s)", a, a))
-			}
 		}
 	}
 	if e != nil {
@@ -266,32 +263,11 @@ func printNext(next []nextStep) {
 	}
 }
 
-func pushCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:     "push",
-		Aliases: []string{"flush"},
-		Short:   "Upload all new session data once (use as k8s preStop hook)",
-		RunE: func(*cobra.Command, []string) error {
-			e, err := engine()
-			if err != nil {
-				return err
-			}
-			st, err := e.PushOnce()
-			fmt.Printf("%d files scanned, %d updated, %d skipped, %d bytes uploaded\n", st.Files, st.Uploaded, st.Skipped, st.Bytes)
-			if st.Foreign > 0 {
-				fmt.Printf("%d session file(s) of other people or outside your workspace not uploaded (hearth session scope)\n", st.Foreign)
-			}
-			e.ReleaseLeases()
-			return err
-		},
-	}
-}
-
 func daemonCmd() *cobra.Command {
 	var interval, libInterval, updateInterval time.Duration
 	c := &cobra.Command{
 		Use:   "daemon",
-		Short: "Continuously sync session files in the foreground (flushes on SIGTERM)",
+		Short: "Continuously sync skills library, SSH connectivity, and machine heartbeat in the foreground",
 		RunE: func(*cobra.Command, []string) error {
 			client.EnsureUserPath() // tools the user installed after whatever started the daemon
 			e, err := engine()
@@ -303,11 +279,6 @@ func daemonCmd() *cobra.Command {
 				return err
 			}
 			defer lock.Close()
-			if created, err := e.EnsureBackupConfig(); err != nil {
-				log.Printf("backup selection: %v", err)
-			} else if created {
-				log.Printf("created backup selection %s (hearth backup status)", client.BackupConfigPath(e.Home))
-			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			log.Printf("hearth daemon: syncing every %s to %s", interval, e.Cfg.Server)
@@ -319,9 +290,9 @@ func daemonCmd() *cobra.Command {
 			if err := client.AutoEnableIdentityLogin(e.Home); err != nil {
 				log.Printf("identity login: %v", err)
 			}
-			var lastLib, lastUsage, lastMemory, lastRepos, lastPrune time.Time
+			var lastLib, lastUsage, lastSSHConfig, lastRepos, lastPrune time.Time
 			var lastTeamRevision string
-			var lastLibMsg, lastMemoryMsg, lastLocalOnly string
+			var lastLibMsg, lastLocalOnly string
 			// This device's SSH key, so the user's machines accept it.
 			if _, err := e.PublishDeviceKey(); err != nil {
 				log.Printf("ssh key: %v", err)
@@ -332,14 +303,6 @@ func daemonCmd() *cobra.Command {
 			var lastHealth time.Time
 			proxySaved := false
 			var health client.HealthReport
-			// Memory hooks follow the setting (and a moved binary).
-			if res, err := client.SyncMemoryHooks(e.Home, client.MemoryHooksOn(e.Home)); err == nil {
-				for _, r := range res {
-					if r.Op == "installed" || r.Op == "removed" {
-						log.Printf("memory hooks %s: %s %s", r.Agent, r.Op, r.Path)
-					}
-				}
-			}
 			shareSeen := map[string]string{} // team/type/name -> last logged op
 			hb := client.DaemonStatus{PID: os.Getpid(), Version: version, Started: time.Now().Unix(), Interval: interval.String()}
 			// First update check a few minutes after start, then every
@@ -374,10 +337,6 @@ func daemonCmd() *cobra.Command {
 				if removed, rerr := client.RemoveTempCredentials(e.Home, false, nil); rerr == nil && len(removed) > 0 {
 					log.Printf("removed %d credential file(s) written on demand", len(removed))
 				}
-				st, err := e.PushOnce()
-				if client.IsDeviceRemoved(err) {
-					return daemonDecommission(e, lock)
-				}
 				// sshd for the user's devices: running, current keys, endpoint published.
 				{
 					ss, serr := e.EnsureSSHD()
@@ -392,7 +351,7 @@ func daemonCmd() *cobra.Command {
 						log.Print(msg)
 					}
 					lastSSH = msg
-					// Shared account: this person's sessions get their own
+					// Shared account: this person's shells get their own
 					// agent homes back at the end of the rc files.
 					if ch, err := client.EnsureIdentityRC(e.Home, e.Cfg.Email); err != nil {
 						log.Printf("identity block: %v", err)
@@ -414,30 +373,14 @@ func daemonCmd() *cobra.Command {
 					lastRepos = time.Now()
 					teamRepoDaemon(e, log.Printf)
 				}
-				if time.Since(lastMemory) >= memoryInterval {
-					lastMemory = time.Now()
-					var ms client.MemoryStats
-					var merr error
-					// On-demand machines without an agent yet: nothing recalls.
-					if !client.OnDemand(e.Home) || len(client.MachineAgents(e.Home)) > 0 {
-						ms, merr = e.IndexMemory()
-					}
-					msg := ""
-					if merr != nil {
-						msg = "memory index: " + merr.Error()
-					} else if ms.Updated+ms.Removed > 0 && ms.Updated > 20 {
-						msg = fmt.Sprintf("memory index: %d updated, %d removed (%s)", ms.Updated, ms.Removed, ms.Took.Round(time.Millisecond))
-					}
-					if msg != "" && msg != lastMemoryMsg {
-						log.Print(msg)
-					}
-					lastMemoryMsg = msg
+				if time.Since(lastSSHConfig) >= sshConfigInterval {
+					lastSSHConfig = time.Now()
 					if _, _, err := writeSSHConfig(e, false); err != nil {
 						log.Printf("ssh config: %v", err)
 					}
 				}
 				// Publish this machine's architecture and agent readiness so another
-				// logged-in machine can choose the right restore flow.
+				// logged-in machine can inspect or control it.
 				if time.Since(lastHealth) >= 5*time.Minute || lastHealth.IsZero() {
 					health = e.MachineHealth()
 					lastHealth = time.Now()
@@ -452,8 +395,6 @@ func daemonCmd() *cobra.Command {
 					proxySaved = true
 					client.RememberProxy(e.Home) // reached the server: commands from shells without the proxy reuse it
 				}
-				// Online for the other machines: their default restore leaves
-				// out the conversations this machine is working on.
 				if hbState, herr := e.API.HeartbeatState(); herr == nil {
 					if hbState.TeamRevision != "" {
 						if lastTeamRevision != "" && hbState.TeamRevision != lastTeamRevision {
@@ -474,16 +415,6 @@ func daemonCmd() *cobra.Command {
 					}
 				}
 				hb.LastScan = time.Now().Unix()
-				if err != nil {
-					log.Printf("push: %v", err)
-					hb.Fail("upload", err)
-				} else if strings.HasPrefix(hb.LastError, "upload: ") {
-					hb.LastError, hb.ErrorAt = "", 0
-				}
-				if st.Bytes > 0 {
-					log.Printf("uploaded %d bytes from %d files", st.Bytes, st.Uploaded)
-					hb.LastUpload, hb.UploadBytes, hb.UploadFiles = hb.LastScan, st.Bytes, st.Uploaded
-				}
 				if time.Since(lastLib) >= libInterval {
 					lastLib = time.Now()
 					// An agent installed after setup (e.g. Codex during the
@@ -529,8 +460,6 @@ func daemonCmd() *cobra.Command {
 							}
 						}
 					}
-					// Each team's most used skills and agents are kept in every
-					// agent here, so they get invoked like the user's own.
 					// Secrets of machines and skills that are gone count toward
 					// the account's limit; expire them a few times a day.
 					if err == nil && time.Since(lastPrune) >= pruneEvery {
@@ -577,12 +506,6 @@ func daemonCmd() *cobra.Command {
 				if updateInterval > 0 && time.Since(lastUpdate) >= updateInterval {
 					lastUpdate = time.Now()
 					if exe != "" && daemonUpdate(e, exe) {
-						if st, err := e.PushOnce(); err != nil {
-							log.Printf("final push: %v", err)
-						} else if st.Bytes > 0 {
-							log.Printf("uploaded %d bytes before restarting", st.Bytes)
-						}
-						e.ReleaseLeases()
 						lock.Close()
 						// Same pid, args and environment: the new build takes over.
 						err := syscall.Exec(exe, os.Args, os.Environ())
@@ -592,14 +515,6 @@ func daemonCmd() *cobra.Command {
 				}
 				select {
 				case <-ctx.Done():
-					// Final flush so a graceful stop loses nothing, then let
-					// other machines take the sessions over immediately.
-					if st, err := e.PushOnce(); err != nil {
-						log.Printf("final push: %v", err)
-					} else {
-						log.Printf("final flush: %d bytes", st.Bytes)
-					}
-					e.ReleaseLeases()
 					_ = e.API.SignOff()
 					return nil
 				case <-t.C:
@@ -607,9 +522,7 @@ func daemonCmd() *cobra.Command {
 			}
 		},
 	}
-	// Defaults favour a light footprint on long-running machines; a graceful
-	// stop (SIGTERM, `hearth flush`) still uploads everything immediately.
-	c.Flags().DurationVar(&interval, "interval", 60*time.Second, "session scan interval")
+	c.Flags().DurationVar(&interval, "interval", 60*time.Second, "heartbeat and SSH check interval")
 	c.Flags().DurationVar(&libInterval, "lib-interval", 20*time.Minute, "library sync interval")
 	c.Flags().DurationVar(&updateInterval, "update-interval", defaultUpdateInterval, "how often to install a new hearth build from the server (0 = never; hearth self-update --auto off)")
 	c.AddCommand(&cobra.Command{
@@ -621,7 +534,7 @@ func daemonCmd() *cobra.Command {
 			return startDaemon()
 		},
 	}, &cobra.Command{
-		Use: "stop", Short: "Stop the background daemon (it flushes first)",
+		Use: "stop", Short: "Stop the background daemon",
 		RunE: func(*cobra.Command, []string) error {
 			if err := client.StopDaemon(client.Home(), 30*time.Second); err != nil {
 				return err
@@ -663,442 +576,13 @@ func startDaemon() error {
 	return nil
 }
 
-// defaultRestoreLast is how many conversations restore and setup bring
-// back unless asked for more: the newest are what people continue.
-const defaultRestoreLast = 10
-
 // pruneEvery is how often the daemon deletes secrets of removed machines
 // and skills.
 const pruneEvery = 6 * time.Hour
 
-func restoreCmd() *cobra.Command {
-	var agent string
-	var force, all, pick, yes bool
-	last := defaultRestoreLast
-	c := &cobra.Command{
-		Use:   "restore [session-id ...]",
-		Short: "Bring conversations back from other machines (pick from a list, or the newest N)",
-		Long: "Restores the newest conversations (by last activity, newest first; default " +
-			fmt.Sprint(defaultRestoreLast) + ") and every memory note.\n" +
-			"Use --last N for more, --all for everything, `hearth session list` to see them all,\n" +
-			"or pass one or more ids (any unique prefix) to restore just those.",
-		Args: cobra.ArbitraryArgs,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			e, err := engine()
-			if err != nil {
-				return err
-			}
-			if all {
-				last = 0
-			}
-			// In a terminal with nothing chosen, offer the list first.
-			if pick || (len(args) == 0 && !all && !yes && !cmd.Flags().Changed("last") && isTTY()) {
-				keys, ok, err := pickConversations(e, agent, last)
-				if err != nil || !ok {
-					return err
-				}
-				if keys != nil {
-					return restoreAll(e, agent, force, 0, keys)
-				}
-			}
-			if len(args) > 0 {
-				only, err := restoreKeys(e, args)
-				if err != nil {
-					return err
-				}
-				return restoreAll(e, agent, force, 0, only)
-			}
-			return restoreAll(e, agent, force, last, nil)
-		},
-	}
-	c.Flags().StringVar(&agent, "agent", "", "only restore sessions of this agent (codex, claude)")
-	c.Flags().BoolVar(&force, "force", false, "overwrite local files that differ from the server copy")
-	c.Flags().IntVarP(&last, "last", "n", last, "restore the N most recently active conversations")
-	c.Flags().BoolVar(&all, "all", false, "restore every conversation")
-	c.Flags().BoolVarP(&pick, "pick", "i", false, "choose the conversations from a numbered list (default in a terminal)")
-	c.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask: restore the newest N right away")
-	c.Flags().BoolVar(&restoreIncludeOnline, "include-online", false, "also restore conversations last written on machines that are still online (left out by default)")
-	return c
-}
-
-// pickConversations shows the newest conversations numbered and reads the
-// choice. keys nil with ok means "the default newest N"; ok false: cancelled.
-func pickConversations(e *client.Engine, agent string, last int) (map[string]bool, bool, error) {
-	all, err := e.List()
-	if err != nil {
-		return nil, false, err
-	}
-	allowed := map[string]bool{}
-	for _, a := range client.MachineAgents(e.Home) {
-		allowed[a] = true
-	}
-	var rows []conversationRow
-	for _, r := range listConversations(all, listOpts{agent: agent}) {
-		if r.Status == "expired" || (agent == "" && !allowed[r.Meta.Agent]) {
-			continue
-		}
-		rows = append(rows, r)
-	}
-	if len(rows) == 0 {
-		fmt.Println("no conversations on the server to restore (other agents: hearth restore --agent <name>)")
-		return nil, false, nil
-	}
-	shown := rows
-	if len(shown) > 20 {
-		shown = shown[:20]
-	}
-	online := map[string]string{}
-	if !restoreIncludeOnline {
-		online = e.OnlineDevices()
-	}
-	printConversations(shown, true, e.Cfg.DeviceID, online)
-	if len(online) > 0 {
-		fmt.Println("● = machine still online: Enter leaves its conversations there; pick them by number to take them anyway")
-	}
-	if len(rows) > len(shown) {
-		fmt.Printf("(%d more: hearth session list -s <text>, then hearth restore <id>)\n", len(rows)-len(shown))
-	}
-	free := 0
-	for _, r := range rows {
-		if _, ok := online[r.UpdatedBy]; !ok {
-			free++
-		}
-	}
-	def := last
-	if def <= 0 || def > free {
-		def = free
-	}
-	fmt.Printf("Restore which? e.g. 1 3 5-7 · Enter = newest %d · a = all · q = cancel: ", def)
-	line, _ := stdinLines.ReadString('\n')
-	idx, mode, err := parsePick(line, len(shown))
-	if err != nil {
-		return nil, false, err
-	}
-	switch mode {
-	case "cancel":
-		fmt.Println("nothing restored")
-		return nil, false, nil
-	case "default":
-		return nil, true, nil
-	case "all":
-		idx = nil
-		for i := range rows {
-			idx = append(idx, i)
-		}
-	}
-	keys := map[string]bool{}
-	for _, i := range idx {
-		keys[rows[i].Key] = true
-		for _, k := range rows[i].Subagents {
-			keys[k] = true
-		}
-	}
-	return keys, true, nil
-}
-
-// parsePick reads "1 3 5-7" (1-based, up to n), "" (default), "a" or "q".
-func parsePick(line string, n int) ([]int, string, error) {
-	line = strings.TrimSpace(strings.ToLower(line))
-	switch line {
-	case "":
-		return nil, "default", nil
-	case "q", "quit", "n", "no":
-		return nil, "cancel", nil
-	case "a", "all":
-		return nil, "all", nil
-	}
-	seen := map[int]bool{}
-	var out []int
-	for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == ',' || r == '，' }) {
-		lo, hi := f, f
-		if i := strings.IndexByte(f, '-'); i > 0 {
-			lo, hi = f[:i], f[i+1:]
-		}
-		a, err1 := strconv.Atoi(lo)
-		b, err2 := strconv.Atoi(hi)
-		if err1 != nil || err2 != nil || a < 1 || b > n || a > b {
-			return nil, "", fmt.Errorf("not a choice: %q (numbers 1-%d, ranges like 2-4)", f, n)
-		}
-		for i := a; i <= b; i++ {
-			if !seen[i] {
-				seen[i] = true
-				out = append(out, i-1)
-			}
-		}
-	}
-	return out, "pick", nil
-}
-
-// conversation reports whether a session counts against --last (memory
-// notes are always restored; they are few and small).
-func conversation(rs client.RemoteSession) bool { return client.IsConversation(rs) }
-
-func short(id string) string { return id[:12] }
-
-// restoreKeys maps session id prefixes to conversation keys, so restoring
-// one rollout file of a Codex thread restores the whole conversation.
-func restoreKeys(e *client.Engine, refs []string) (map[string]bool, error) {
-	out := map[string]bool{}
-	for _, ref := range refs {
-		rs, err := e.Resolve(ref)
-		if err != nil {
-			return nil, err
-		}
-		out[client.ConversationKey(rs.Meta.Agent, rs.Meta.RelPath, rs.ID)] = true
-	}
-	return out, nil
-}
-
-// restoreOutcome is what the last restoreAll did, for setup's questions
-// and summary.
-type restoreOutcome struct {
-	Written    int               // conversations new or updated here
-	LeftOnline []conversationRow // left out: last written on a machine still online (newest first)
-}
-
-var lastRestore restoreOutcome
-
-func restoreAll(e *client.Engine, agent string, force bool, last int, only map[string]bool) error {
-	lastRestore = restoreOutcome{}
-	all, err := e.List()
-	if err != nil {
-		return err
-	}
-	counts := map[string]int{}
-	skippedWhy := map[string]int{} // reason -> files and notes skipped for it
-	busy := map[string]int{}       // online machine -> conversations left there
-	report := restoreReport{thisDevice: e.Cfg.DeviceName}
-	defer func() { e.Progress = nil }()
-	key := func(rs client.RemoteSession) string {
-		return client.ConversationKey(rs.Meta.Agent, rs.Meta.RelPath, rs.ID)
-	}
-	// Snapshot agent UI state before writing anything (Codex: which
-	// threads its sidebar already knows).
-	prepared := map[string]any{}
-	for _, in := range client.Integrations() {
-		prepared[in.Name()] = in.Prepare(e)
-	}
-	var restored []client.RestoredSession
-	pick := map[string]bool{}
-	total, expired := 0, 0
-	if only != nil {
-		pick = only
-	}
-	// Without --agent, only the agents this machine restores (agents
-	// unused for a while are pulled on request: hearth agents pull).
-	allowed := map[string]bool{}
-	for _, a := range client.MachineAgents(e.Home) {
-		allowed[a] = true
-	}
-	supported := map[string]bool{}
-	for _, a := range client.SupportedAgents {
-		supported[a] = true
-	}
-	// skipAgent: sessions and memory of agents not restored here. Files of
-	// the workspace / backup selection are not an agent's and always come.
-	skipAgent := func(rs client.RemoteSession) bool {
-		if agent != "" {
-			return rs.Meta.Agent != agent
-		}
-		return only == nil && supported[rs.Meta.Agent] && !allowed[rs.Meta.Agent]
-	}
-	rows := listConversations(all, listOpts{agent: agent})
-	for _, r := range rows {
-		for _, k := range r.Folded {
-			report.foldTo(k, r.Key) // one line per conversation in the report
-		}
-	}
-	if only != nil {
-		seenKey := map[string]bool{}
-		for _, rs := range all {
-			if skipAgent(rs) || !conversation(rs) || seenKey[key(rs)] {
-				continue
-			}
-			seenKey[key(rs)] = true
-			if pick[key(rs)] {
-				total++
-			}
-		}
-	} else {
-		// Conversations another machine that is still online wrote last
-		// stay there unless asked for (that machine is working on them).
-		online := map[string]string{}
-		if !restoreIncludeOnline {
-			online = e.OnlineDevices()
-		}
-		// Newest activity first, a conversation's subagent threads and
-		// Desktop copies counted with it; empty threads left out.
-		for _, r := range rows {
-			if skipAgent(r.RemoteSession) || !conversation(r.RemoteSession) {
-				continue
-			}
-			if name, ok := online[r.UpdatedBy]; ok && r.Status != "expired" {
-				busy[shortHost(name)]++
-				lastRestore.LeftOnline = append(lastRestore.LeftOnline, r)
-				continue
-			}
-			if r.Status == "expired" {
-				// Deleted in the agent or unused for too long: kept on the
-				// server only until GC; `hearth session restore <id>` revives it.
-				expired++
-				continue
-			}
-			total++
-			if last <= 0 || total <= last {
-				pick[r.Key] = true
-				for _, k := range r.Subagents {
-					pick[k] = true
-				}
-			}
-		}
-	}
-	picked := total
-	if only == nil && last > 0 && last < total {
-		picked = last
-	}
-	for _, rs := range all {
-		if skipAgent(rs) {
-			continue
-		}
-		if only != nil && !conversation(rs) {
-			continue
-		}
-		if conversation(rs) && (!pick[key(rs)] || (only == nil && rs.Status == "expired")) {
-			continue
-		}
-		if only != nil && rs.Status == "expired" {
-			_, _ = e.API.Touch(rs.ID) // restoring by id revives it
-		}
-		if rs.Meta.Agent == "wip" {
-			continue // uncommitted-work snapshots of older versions: nothing to restore
-		}
-		if term.IsTerminal(int(os.Stdout.Fd())) {
-			e.Progress = progressLine("downloading " + truncW(titleOf(rs), 40))
-		}
-		r, err := e.Restore(rs, force)
-		if err != nil {
-			fmt.Printf("%s  error: %v\n", short(rs.ID), err)
-			counts["error"]++
-			continue
-		}
-		counts[r.Action]++
-		restored = append(restored, client.RestoredSession{Remote: rs, Result: r, Group: key(rs)})
-		if r.Action == "skipped" {
-			if conversation(rs) {
-				fmt.Printf("%s  skipped  %s: %s\n", short(rs.ID), r.Path, r.Reason)
-			} else {
-				skippedWhy[r.Reason]++ // files and notes: one line per reason below
-			}
-		}
-		if conversation(rs) {
-			report.add(rs, key(rs), r.Action)
-		} else if r.Action != "up-to-date" && r.Action != "skipped" {
-			report.other++
-		}
-	}
-	for why, n := range skippedWhy {
-		fmt.Printf("skipped %d workspace file(s) / note(s): %s\n", n, why)
-	}
-	lastRestore.Written = report.print()
-	switch {
-	case only != nil:
-	case picked < total:
-		fmt.Printf("brought back the %d most recently active of %d conversations; more: hearth restore -n N (or --all, or pick: hearth restore -i)\n", picked, total)
-	case total > 0:
-		fmt.Printf("brought back all %d conversations\n", total)
-	}
-	if n := sumCounts(busy); n > 0 && !restoreAskOnline {
-		fmt.Printf("left out %d conversation(s) last written on machines still online (%s); restore one by id, or all: hearth restore --include-online\n",
-			n, joinCounts(busy))
-	}
-	if expired > 0 {
-		fmt.Printf("left out %d expired conversations (deleted in the agent or unused); bring one back with hearth session restore <id>\n", expired)
-	}
-	opts := client.RestoreOptions{Explicit: only != nil, Say: func(f string, a ...any) { fmt.Printf(f, a...) }, Prepared: prepared}
-	done := map[string]bool{}
-	for _, r := range restored {
-		ag := r.Remote.Meta.Agent
-		if done[ag] {
-			continue
-		}
-		done[ag] = true
-		if in, ok := client.Integration(ag); ok {
-			if err := in.AfterRestore(e, all, restored, opts); err != nil {
-				fmt.Printf("%s integration: %v\n", ag, err)
-			}
-		}
-	}
-	if counts["error"] > 0 {
-		return fmt.Errorf("%d sessions failed to restore", counts["error"])
-	}
-	return nil
-}
-
-// applyCodexThreads restores Codex Desktop thread names and sidebar
-// sections; failures only warn (sessions are already restored).
-func applyCodexThreads(e *client.Engine, all []client.RemoteSession, changed []string) {
-	if len(client.CodexThreadsToApply(all)) == 0 && len(changed) == 0 {
-		return
-	}
-	st, err := e.ApplyAgentState(all, changed...)
-	if st.Named+st.Sectioned+st.Indexed > 0 || err == nil {
-		fmt.Printf("codex threads: indexed=%d renamed=%d moved-to-section=%d unchanged=%d not-found=%d\n", st.Indexed, st.Named, st.Sectioned, st.Unchanged, st.Missing)
-	}
-	if err != nil {
-		fmt.Printf("codex threads: %v (re-run later: hearth codex-threads)\n", err)
-	}
-}
-
-// codexDesktopHint: a running Codex Desktop caches its sidebar list and
-// does not pick up threads added behind its back until it reloads.
-const codexDesktopHint = "note: an open Codex Desktop window won't list restored threads in the sidebar until it restarts; " +
-	"find them now with Search (thread name or id)"
-
-func codexThreadsCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "codex-threads",
-		Short: "Make restored sessions show up in Codex Desktop (index threads, names, sidebar sections)",
-		Long: "Codex rebuilds its thread list from restored rollouts but not names or sidebar sections; " +
-			"setup and restore apply them through `codex app-server`. Run this if Codex was installed later.",
-		RunE: func(*cobra.Command, []string) error {
-			e, err := engine()
-			if err != nil {
-				return err
-			}
-			all, err := e.List()
-			if err != nil {
-				return err
-			}
-			// Every local rollout: registers threads Codex has not indexed
-			// (Desktop sidebar) and refreshes their working directory.
-			var local []string
-			for _, a := range e.Adapters {
-				if a.Name() == "codex" {
-					fs, _ := a.Sessions()
-					for _, f := range fs {
-						local = append(local, f.AbsPath)
-					}
-				}
-			}
-			st, err := e.ApplyAgentState(all, local...)
-			fmt.Printf("codex threads: indexed=%d renamed=%d moved-to-section=%d unchanged=%d not-found=%d\n", st.Indexed, st.Named, st.Sectioned, st.Unchanged, st.Missing)
-			return err
-		},
-	}
-}
-
-func codexImportCmd() *cobra.Command {
-	var dryRun bool
-	c := &cobra.Command{
-		Use:   "codex-import [claude-session-file | hearth-session-id ...]",
-		Short: "Import Claude Code sessions into Codex (alias for `agent import codex --from claude`)",
-		RunE: func(_ *cobra.Command, args []string) error {
-			return runAgentImport("codex", "claude", dryRun, args)
-		},
-	}
-	c.Flags().BoolVar(&dryRun, "dry-run", false, "only show what would be imported")
-	return c
-}
+// sshConfigInterval is how often the daemon refreshes ~/.ssh/config with
+// reachable machine routes.
+const sshConfigInterval = 5 * time.Minute
 
 func selfUpdateCmd() *cobra.Command {
 	var server, auto string
@@ -1231,118 +715,6 @@ func daemonUpdate(e *client.Engine, exe string) bool {
 	return true
 }
 
-// restoreReport prints one line per conversation (not per file: a Codex
-// thread can be several rollout files) and a plain summary.
-type restoreReport struct {
-	thisDevice string
-	order      []string
-	rows       map[string]*reportRow
-	parent     map[string]string // folded thread -> the conversation it is listed under
-	other      int               // memory notes, workspace files, snapshots written
-}
-
-type reportRow struct {
-	rs     client.RemoteSession
-	action string
-	own    bool // rs is the conversation itself, not a folded sub-thread
-}
-
-// actionRank: the most telling action of a conversation's files wins.
-var actionRank = map[string]int{"up-to-date": 0, "remapped": 1, "appended": 2, "restored": 3, "skipped": 4}
-
-func (r *restoreReport) foldTo(child, parent string) {
-	if r.parent == nil {
-		r.parent = map[string]string{}
-	}
-	r.parent[child] = parent
-}
-
-func (r *restoreReport) add(rs client.RemoteSession, key, action string) {
-	if r.rows == nil {
-		r.rows = map[string]*reportRow{}
-	}
-	own := true
-	if p, ok := r.parent[key]; ok {
-		key, own = p, false
-		if action == "skipped" {
-			action = "up-to-date" // a sub-thread's skip was printed above
-		}
-	}
-	row, ok := r.rows[key]
-	if !ok {
-		row = &reportRow{rs: rs, action: action, own: own}
-		r.rows[key] = row
-		r.order = append(r.order, key)
-		return
-	}
-	if own && !row.own {
-		row.rs, row.own = rs, true // the conversation itself names the line
-	}
-	if actionRank[action] > actionRank[row.action] {
-		row.action = action
-	}
-	if own && row.rs.Meta.Turns < rs.Meta.Turns {
-		row.rs.Meta.Turns = rs.Meta.Turns
-	}
-}
-
-// print lists the conversations written and returns how many.
-func (r *restoreReport) print() int {
-	n := map[string]int{}
-	host, _ := os.Hostname()
-	w := termWidth() - 40
-	if w < 30 {
-		w = 30
-	}
-	for _, k := range r.order {
-		row := r.rows[k]
-		n[row.action]++
-		if row.action == "up-to-date" || row.action == "skipped" {
-			continue
-		}
-		verb := map[string]string{"restored": "new", "appended": "updated", "remapped": "moved"}[row.action]
-		from := ""
-		if m := machineOf(row.rs); m != "-" && m != host && m != r.thisDevice {
-			from = ", from " + shortHost(m)
-		}
-		turns := ""
-		if row.rs.Meta.Turns > 0 {
-			turns = fmt.Sprintf("%d turns", row.rs.Meta.Turns)
-		} else {
-			turns = humanize.IBytes(uint64(row.rs.Size))
-		}
-		fmt.Printf("  %-7s %s  %-6s %s (%s%s)\n", verb, short(row.rs.ID), row.rs.Meta.Agent, truncW(titleOf(row.rs), w), turns, from)
-	}
-	var parts []string
-	for _, a := range []struct{ k, label string }{{"restored", "new"}, {"appended", "updated"}, {"remapped", "moved"}, {"up-to-date", "already up to date"}, {"skipped", "skipped"}} {
-		if n[a.k] > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s", n[a.k], a.label))
-		}
-	}
-	if len(parts) == 0 {
-		parts = append(parts, "none")
-	}
-	line := "conversations: " + strings.Join(parts, ", ")
-	if r.other > 0 {
-		line += fmt.Sprintf("; %d memory/backup file(s) updated", r.other)
-	}
-	fmt.Println(line)
-	return n["restored"] + n["appended"] + n["remapped"]
-}
-
-// restoreIncludeOnline: the default restore also brings conversations that
-// machines still online are working on (restore --include-online).
-var restoreIncludeOnline bool
-
-// memoryInterval is how often the daemon brings the memory index up to
-// date (other machines' new conversation cards and facts).
-const memoryInterval = 5 * time.Minute
-
-// restoreAskOnline: the caller (setup in a terminal) asks about the
-// conversations left on online machines itself, so restoreAll does not
-// print the hint.
-var restoreAskOnline bool
-
 func sumCounts(m map[string]int) (n int) {
 	for _, v := range m {
 		n += v
@@ -1422,7 +794,6 @@ func logFollow(e *client.Engine, seen map[string]string) {
 // data, and the daemon exits for good.
 func daemonDecommission(e *client.Engine, lock *os.File) error {
 	log.Printf("this machine was removed from the Hearth account; cleaning up hearth's files and stopping")
-	e.ReleaseLeases()
 	lock.Close()
 	done, err := client.Decommission(e.Home)
 	for _, d := range done {

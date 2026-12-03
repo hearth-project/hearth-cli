@@ -11,6 +11,11 @@ import (
 // inspect, ...): its full name, its short name (up to the first dot), the
 // start of its device id, or a part of its name that only it has.
 
+func shortName(h string) string {
+	s, _, _ := strings.Cut(h, ".")
+	return s
+}
+
 // MachineMatches reports how ref names a machine: 2 = exactly (name, short
 // name, id prefix or address), 1 = part of its name, 0 = not at all.
 func MachineMatches(ref, name, id, addr string) int {

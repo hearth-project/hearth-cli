@@ -250,17 +250,11 @@ func nameTx(tx *txx, userID int64, id, alias string, onlineSince int64, onlyIfUn
 // same user (its disk was reset, or a new machine took its name): the
 // conversations oldID wrote count as newID's, its leases end, and oldID is
 // logged out and leaves the list.
-func inheritTx(tx *txx, userID int64, newID, oldID string) error {
+func inheritTx(tx *txx, userID int64, _, oldID string) error {
 	if _, err := tx.Exec(`UPDATE devices SET status='revoked' WHERE user_id=? AND id=?`, userID, oldID); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`DELETE FROM tokens WHERE device_id=?`, oldID); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`UPDATE sessions SET updated_by=? WHERE user_id=? AND updated_by=?`, newID, userID, oldID); err != nil {
-		return err
-	}
-	_, err := tx.Exec(`UPDATE sessions SET lease_device=NULL, lease_expires_at=NULL WHERE user_id=? AND lease_device=?`, userID, oldID)
+	_, err := tx.Exec(`DELETE FROM tokens WHERE device_id=?`, oldID)
 	return err
 }
 

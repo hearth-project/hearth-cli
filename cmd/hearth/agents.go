@@ -10,7 +10,7 @@ import (
 )
 
 func agentsCmd() *cobra.Command {
-	c := &cobra.Command{Use: "agents", Short: "Which coding agents hearth integrates with (default: codex, claude)"}
+	c := &cobra.Command{Use: "agents", Short: "Which coding agents hearth integrates with (default: codex, claude, agy)"}
 	c.AddCommand(
 		&cobra.Command{Use: "list", Short: "Show supported and enabled agents", RunE: func(*cobra.Command, []string) error {
 			on := map[string]bool{}
@@ -63,13 +63,12 @@ func agentsCmd() *cobra.Command {
 	return c
 }
 
-// agentsPullCmd restores an agent this machine skipped at setup (not used
-// recently): its skills/agents, newest conversations and CLI.
+// agentsPullCmd sets up an agent on this machine: links its skills/agents,
+// registers Hearth's MCP server, and reports any missing CLI steps.
 func agentsPullCmd() *cobra.Command {
-	last := defaultRestoreLast
 	c := &cobra.Command{
 		Use:   "pull <agent>",
-		Short: "Restore an agent on this machine: skills/agents, newest conversations, its CLI (setup restores only recently used agents)",
+		Short: "Set up an agent on this machine: link skills/agents and register Hearth MCP",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, a []string) error {
 			home := client.Home()
@@ -95,23 +94,8 @@ func agentsPullCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			// On-demand machines bring conversations only when asked (--last).
-			if !client.OnDemand(home) || cmd.Flags().Changed("last") {
-				if err := restoreAll(e, name, false, last, nil); err != nil {
-					return err
-				}
-			}
 			if _, err := installSkillMCP(true); err != nil {
-				fmt.Println("skill search:", err)
-			}
-			_, _ = client.SyncMemoryHooks(home, client.MemoryHooksOn(home))
-			// Recall works at once, not after the daemon's next index.
-			if client.MemoryOn(home) {
-				if ms, err := e.IndexMemory(); err != nil {
-					fmt.Println("memory:", err)
-				} else {
-					fmt.Printf("memory: %d conversation(s) indexed for recall\n", ms.Conversations)
-				}
+				fmt.Println("mcp:", err)
 			}
 			if plan, err := e.Plan(); err == nil {
 				for _, p := range plan {
@@ -123,6 +107,5 @@ func agentsPullCmd() *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().IntVar(&last, "last", last, "restore this many newest conversations (0 = all)")
 	return c
 }

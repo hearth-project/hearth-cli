@@ -226,7 +226,7 @@ type withFn = func(func(*cobra.Command, *server.Server, []string) error) func(*c
 
 func deleteUserCmd(with withFn) *cobra.Command {
 	var yes bool
-	c := &cobra.Command{Use: "delete-user <email>", Short: "Delete an account and all its sessions, library and secrets", Args: cobra.ExactArgs(1),
+	c := &cobra.Command{Use: "delete-user <email>", Short: "Delete an account and all its library, secrets and data", Args: cobra.ExactArgs(1),
 		RunE: with(func(_ *cobra.Command, srv *server.Server, a []string) error {
 			if !yes {
 				u, err := srv.User(a[0])
@@ -276,7 +276,7 @@ func invitesCmd(with withFn, printJSON func(any) error, asJSON *bool) *cobra.Com
 func gcCmd(with withFn) *cobra.Command {
 	var dry bool
 	var minAge time.Duration
-	c := &cobra.Command{Use: "gc", Short: "Run session expiry now and delete orphaned blobs",
+	c := &cobra.Command{Use: "gc", Short: "Run expiry pass and delete orphaned blobs",
 		Long: "Runs one expiry pass (as the server does hourly, with the server's default expiry settings), finishes queued\n" +
 			"blob deletes, then removes blobs no database row refers to (older than --min-age).",
 		RunE: with(func(_ *cobra.Command, srv *server.Server, _ []string) error {

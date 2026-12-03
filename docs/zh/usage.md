@@ -12,40 +12,31 @@ hearth status --json          # 同上，给脚本 / agent 用
 hearth onboard status         # 本机完整检查清单和下一步（--json 供 agent 使用）
 ```
 
-后台同步由 `hearth setup` 启动，也可手动 `hearth daemon start | stop`。同步间隔：会话 60 秒，library（skills、agents、配置）20 分钟。容器重启后执行 `hearth up`；容器优雅退出前执行 `hearth flush`（适合作为 k8s preStop hook）。
+后台同步由 `hearth setup` 启动，也可手动 `hearth daemon start | stop`。同步间隔：library（skills、agents、配置）与环境状态 20 分钟，`~/.ssh/config` 每 5 分钟刷新一次。容器重启后执行 `hearth up`。
 
-## 2. 会话：查找与恢复
+## 2. 多机远程控制（MCP 与 CLI）
 
-会话内容和索引分开存储。索引包含标题、轮数（用户请求数）、最后更新时间、最后写入的机器、大小、状态，列表和检索只读索引，不下载内容。
+接入 `hearth mcp` 后，在**任意 Coding Agent 对话（Codex、Claude Code、AGY）**中都可以直接发现并控制你账号下的其他机器，无需切换终端：
 
-```bash
-hearth session list                         # 最新 20 条和总数，最近活动在前；-n 0 列出全部
-hearth session list --agent codex --host gpu-01 --status active
-hearth session list --files                 # 连同备份文件、记忆一起列出
-hearth session find 压测                     # 按标题 / 路径 / 工作目录 / 机器检索
-hearth session show <id>                    # 一条的完整索引
-hearth session list --json                  # 给脚本用
-```
+- **`list_machines`**（`online_only?`）：列出所有机器的别名、在线状态、直连/中转路由、OS/架构/GPU 与默认工作目录。
+- **`run_on_machine`**（`machine`, `command`, `cwd?`, `env?`, `timeout_sec?`, `max_output_bytes?`）：在目标机（或 `"local"`）同步执行命令，默认工作目录为目标机的 workspace，自动选择直连 SSH 或 WebSocket 中转，返回结构化的 `exit_code`、`timed_out`、`duration_ms`、`route`、`stdout`、`stderr`。
+- **`remote_job`**（`machine`, `action`: `start|status|logs|list|stop`, `command?`, `job_id?`, `cwd?`, `env?`, `tail_lines?`, `offset_bytes?`, `force?`）：启动和管理脱离终端的后台长任务（训练、编译、压测等），支持按行数或字节偏移增量读取日志；基于远端 POSIX `sh`（状态存放在 `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/`），远端无需额外部署协议。
+- **`copy_between_machines`**（`source`, `target`, `no_clobber?`, `force?`）：调用 `hearth cp` 在本机与远端机或两台远端机之间并行加密传文件。
 
-恢复：
+在终端里也可以使用等价的 CLI 命令：
 
 ```bash
-hearth session restore <id> [<id> …]        # 指定一条或几条，ID 写唯一前缀即可
-hearth restore                              # 终端里：先列出编号，选 1 3 5-7，回车 = 最近 10 条
-hearth restore -y                           # 不询问，直接恢复最近 10 条（脚本里默认如此）
-hearth restore --include-online             # 连同仍在线机器上的会话一起恢复
-hearth restore --last 30                    # 最近 30 条
-hearth restore --all                        # 全部（谨慎使用）
+hearth machine list                                         # 查看所有机器、GPU 与在线状态
+hearth exec <机器> -- nvidia-smi                            # 同步执行远程命令（也可用 hearth ssh exec）
+hearth exec <机器> --cwd /workspace --timeout 60 -- make test
+hearth exec <机器> --env FOO=bar --json -- 'echo $FOO'      # 结构化 JSON 输出
+hearth ssh job start <机器> -- python train.py              # 启动脱离终端的后台任务
+hearth ssh job list <机器>                                  # 列出该机器上的后台任务
+hearth ssh job status <机器> <job-id>                       # 查看状态与退出码
+hearth ssh job logs <机器> <job-id> --tail 100              # 读取尾部日志（或 --offset N 增量读）
+hearth ssh job stop <机器> <job-id> [--force]               # 终止后台任务
+hearth ssh -t <机器> -- <交互命令>                           # 需要 PTY 交互时使用
 ```
-
-- 默认恢复只取**已下线机器**上最近活跃的 10 条：最后由仍在线机器（后台同步每分钟上报一次心跳，约 15 分钟没心跳算下线，正常停止时立即下线）写入的会话，那台机器还在用，默认不搬过来；列表里这类机器名后带 `●`。按 id 指定、在选择列表里按编号选，或加 `--include-online`，都可以照样恢复。新机器第一次 `hearth setup` 时如果在终端里，会列出这些会话并问一次是否一起恢复（回车 = 恢复）。
-- Codex 的一段对话可能分成多个文件（续写、子 agent），会作为一个整体恢复；fork 出来的会话会连同父会话一起恢复。父会话在 Codex 里是归档状态（fork 仍然读取它的历史），侧边栏只列出你恢复的那个会话；要列出父会话，按 id 恢复它即可。
-- 不同机器 home / 工作目录不同时，会话中的绝对路径会改写成本机路径。
-- Codex Desktop 正在运行时，恢复的会话会直接出现在打开的窗口里（以副本形式，原会话归档，避免重启后重复出现）；Desktop 没运行时，下次启动自动列出。找不到时在 Desktop 里搜索标题。
-- `expired` 状态：在 agent 中删除，或超过 30 天（服务器可配置）未访问。批量恢复会跳过；按 ID 恢复会重新激活。
-- 恢复后由本机继续同步。提示 `session is leased by another device` 表示另一台机器正在写；那台机器已不存在时执行 `hearth session take <id>`。
-
-其他会话命令：`session pin | unpin`（固定后不会过期）、`session touch`（刷新访问时间）、`session rm`（删除服务器副本）、`session handoff <id>`（导出为任意 agent 可读的 Markdown 交接文档）。
 
 ## 3. 配置文件（只改一个文件）
 
@@ -61,50 +52,13 @@ hearth config --edit         # 用 $EDITOR 打开
 | 节 | 作用 |
 |---|---|
 | `[skills]` | `dir` 指定 skills 唯一副本的存放位置；`resident` 指定常驻给所有 agent 的 skills（其余按需检索） |
-| `[agents]` | `enabled` 启用的 agent；`[agents.homes]` 每个 agent 的配置目录 |
-| `[backup]` | `include` / `exclude` 选择上传什么 |
+| `[agents]` | `enabled` 启用的 agent（默认 `codex`、`claude`、`agy`）；`[agents.homes]` 每个 agent 的配置目录 |
 | `[learn]` | `ignore` 不再询问的 learn 条目 |
 | `[tools]` | `[[tools.pin]]` 固定 agent CLI 版本；`[[tools.custom]]` 自定义工具的检查/安装命令 |
 | `[mcp]` | `[mcp.servers.<名字>]` 各 agent 共用的 MCP server |
 | `[usage]` | `share_with` 把本机 skills 使用量分享给哪些团队（可选） |
 
-旧版本分散的 `agents.json`、`backup.conf`、`tools.json`、`resident.txt`、`learn-ignore.json`、`workspaces.json`、`mcp.toml` 会在第一次运行时自动合并进 `config.toml` 并删除。登录信息（`config.json`）、本机自动更新开关、本机恢复了哪些 agent 属于机器本地状态，不在这个文件里。
-
-### 上传范围
-
-文件里列出了**所有能上传的东西**，每一类都能单独开关：
-
-```toml
-[backup.categories]
-"codex" = true            # Codex 会话和记忆
-"codex.sessions" = true
-"codex.memory" = true
-"claude" = true
-"claude.sessions" = false  # 不上传 Claude Code 会话
-"claude.memory" = true
-"comate" = true
-"comate.sessions" = true
-"comate.memory" = true
-"workspace" = true         # 工作区里的个人文件
-"credentials" = true       # SSH key、git / 云登录凭证
-
-[backup]
-include = ["${WORKSPACE}/notes/", "~/.gitconfig"]   # 额外文件/目录
-exclude = ["**/*.tmp", "~/.ssh/id_rsa"]             # 路径排除，优先级最高
-```
-
-- 分类之外的额外路径用 `include`；要排除具体文件用 `exclude`。
-- 路径支持 `~/`、`${WORKSPACE}/`、`*`、`**`、`?`，以 `/` 结尾表示整个目录。
-- 删掉某一行表示用默认值（上传）；以后新增的 agent 默认上传。
-- 单个凭证文件（某个 SSH key、某个 token）通过 `hearth secret list` 查看和 `hearth secret add/rm` 管理，受 `credentials` 开关控制。
-
-```bash
-hearth backup status                         # 本机按分类实际上传多少文件、多大
-hearth backup disable claude.sessions        # 等价于往 exclude 加 @claude.sessions
-hearth backup enable codex
-hearth backup add '${WORKSPACE}/notes/'
-hearth backup exclude '**/*.tmp'
-```
+旧版本分散的 `agents.json`、`tools.json`、`resident.txt`、`learn-ignore.json`、`workspaces.json`、`mcp.toml` 会在第一次运行时自动合并进 `config.toml` 并删除。登录信息（`config.json`）、本机自动更新开关、本机配置了哪些 agent 属于机器本地状态，不在这个文件里。
 
 ## 4. 凭证与认证文件
 
@@ -138,7 +92,7 @@ metadata:
 
 - skills / agents：本机 agent 里新加的复制进个人库（疑似含凭证的不复制）；
 - 设置：环境变量、CLI 版本、MCP 配置、工作目录里的个人文件等；
-- 凭证（SSH key、agent / git 登录、token 文件、skill 声明的凭证文件）：同样自动记录（端到端加密），不再询问；`hearth learn --auto-credentials=false` 可改为只在执行 `hearth learn` 时由你选择；
+- 凭证（SSH key、git / gh 登录、token 文件、skill 声明的凭证文件）：同样自动记录（端到端加密），不再询问；`hearth learn --auto-credentials=false` 可改为只在执行 `hearth learn` 时由你选择。为避免账号风控，Hearth **不会**自动采集或跨机同步 Codex / Claude Code / AGY 的订阅 OAuth 登录文件；
 - shell：`~/.bashrc` / `~/.zshrc` 里你自己加的部分（去掉发行版默认内容、conda 等工具管理的块和 Hearth 自己的块）以及整个 `~/.bash_aliases`，加密保存。新机器上写到 `<hearth home>/shell/`，在 rc 文件里加一个受管块去 source，不覆盖新机器原有的 rc；新机器 rc 里已有的段落不重复，source 不存在的文件会被跳过。多台机器的修改会合并，在某台机器上删掉的段落会从备份里删掉。`hearth shell show` 查看会保存什么，`hearth shell save` / `restore` 立即执行。
 
 只有两类需要你决定：已经记录过、但本机的副本和备份不同的（可能另一台机器的才是对的），以及没开自动备份时的凭证。`hearth status` 会提示数量，`hearth learn` 处理。关闭自动记录：`config.toml` 里 `[learn] auto = false`；关闭 shell：`[shell] sync = false`。
@@ -268,11 +222,10 @@ hearth status                         # “updated in the last 7 days: bench v1 
 ## 7. Agent
 
 ```bash
-hearth agent list                                    # 各 agent 支持哪些能力
-hearth agents enable claude | disable comate         # 本账号接入哪些 agent
-hearth agents pull claude                           # 新机器只恢复最近在用的 agent；其他的需要时手动拉取
-hearth agent import codex --from claude [文件|ID]   # 把 Claude Code 会话导入 Codex（Codex 自带转换器）
-hearth codex-threads                                 # 重新应用 Codex 线程名和分组
+hearth agents list                                   # 支持的与已启用的 agent（默认 codex、claude、agy）
+hearth agents enable agy | disable comate            # 本账号接入哪些 agent
+hearth agents pull agy                               # 在本机渲染该 agent 的 skills 并注册 hearth MCP
+hearth lib mcp-install                               # 为所有已启用 agent（Codex / Claude Code / AGY）注册 hearth MCP
 hearth onboard install-skill                         # 给本机 agent 安装 / 更新 hearth skill
 ```
 
@@ -289,7 +242,7 @@ hearth recovery-key rotate             # 恢复密钥泄露时换新
 
 ### 名字即机器
 
-机器的磁盘被重置（比如容器镜像重启）后，再登录会成为一台新设备。主机名没变时，`hearth setup` 会直接接续那条离线的旧记录，不用确认。新机器用了某台离线机器的名字，也会接续它：可以在 setup 起名时输入，也可以用 `--alias`，或之后执行 `hearth device rename`（Mac 菜单栏 App 里改名也一样）。接续之后：新机器用旧机器的名字（也就是它的 SSH 主机名）；旧机器上传过的会话都归到新机器名下，`hearth restore --last 10` 可以恢复回来；旧的工作目录在这台机器上也能访问时（集群共享盘没丢），setup 会再次推荐它，并沿用那里旧的 Hearth 目录（agent 目录、库、状态），只换上新的登录信息；旧记录退出登录，并从列表中移除。在线的机器名字不会被占用。
+机器的磁盘被重置（比如容器镜像重启）后，再登录会成为一台新设备。主机名没变时，`hearth setup` 会直接接续那条离线的旧记录，不用确认。新机器用了某台离线机器的名字，也会接续它：可以在 setup 起名时输入，也可以用 `--alias`，或之后执行 `hearth device rename`（Mac 菜单栏 App 里改名也一样）。接续之后：新机器用旧机器的名字（也就是它的 SSH 主机名）；旧的工作目录在这台机器上也能访问时（集群共享盘没丢），setup 会再次推荐它，并沿用那里旧的 Hearth 目录（agent 目录、库、状态），只换上新的登录信息；旧记录退出登录，并从列表中移除。在线的机器名字不会被占用。
 
 ### 在机器之间传文件
 
@@ -366,8 +319,8 @@ hearth app uninstall    # 退出并删除
 
 在 Mac 上，`hearth setup`（也就是安装一行命令）会顺带装上小程序（前提是服务器有小程序可分发），所以一条命令就同时得到命令行和小程序（`--no-app` 或 `HEARTH_NO_APP=1` 可跳过）。小程序启动后会在后台定期检查服务器版本，发现新版本时下拉菜单里「关于」一行显示「有新版本」，在旁边弹出的子菜单里选「更新到 <版本>…」，确认后即可下载、校验 SHA-256、替换旧版本并重新打开，旧版本在替换失败时保留。也可以用 `hearth app update --check` 检查，或用 `hearth app update --yes` 立即更新。`hearth app install` 仍然可以强制重新安装。
 
-小程序在菜单栏显示一个火焰图标（有机器环境出错时变成实心）。下拉菜单列出你的机器（离线超过 12 小时的不显示，窗口里仍能看到）：是否在线、最近上线时间、GPU 和 SSH 状态、环境是否正常。鼠标移到一台机器上点复制按钮，或者右键它，可以复制机器名。单击展开能看到它的问题和操作按钮：「恢复环境」「检查」会打开 Codex 并填好针对这台机器的提示词（同时复制到剪贴板），「SSH 连接」打开终端连上它；在线的机器可以在这里改名（清空即恢复为主机名，同 `hearth device rename`）。列表下面：「打开控制台…」打开原生窗口，含概览（机器、每日上传、常用 Skills 和 Agents、团队动态，有待机器执行的修改时会提示）、机器（IP、版本、会话数，可以改名或移除机器）、资源库（Skills 和 Agents，点开看内容和文件，设为常驻或按需，分享到你能发布的团队）、团队（邀请成员：直接添加已注册用户或生成邀请码；成员、绑定的 git 仓库和同步结果；退出团队；团队包的版本和保留/取消链接）、我的设置（常驻 Skills、自动分享前 N 个、链接，以及排队中的修改，可以撤销），数据来自 `hearth app data --json`，修改通过 `hearth app call` 调用 `/v1/me` 接口，不用输密码；管理员账号的侧边栏还有「管理」分组（管理概览、用户（批准/全部批准、查看设备、配额、管理员）、邀请码、团队管理（添加成员、改角色）、服务器设置、维护、审计日志），数据来自 `hearth app admin-data --json`，操作通过 `hearth app admin-call` 调用（`/v1/admin` 接口，只有管理员账号能用）；「新增开发机」把一次性安装命令（`hearth machine install-command`，30 分钟内可用一次）复制到剪贴板，不在界面上显示；还有「刷新」「关于」「退出 Hearth」。点「关于」会像 macOS 自带菜单的子菜单一样在下拉菜单旁边弹出「检查更新」「关于 Hearth」和「GitHub 开源」；「检查更新」发现新版本时直接询问是否更新，否则提示已是最新版本、服务器没有提供小程序，或者检查失败的原因。这台 Mac 的登录过期后（设备登录有效期 30 天），下拉菜单不再列出机器，只显示「重新登录」，点它会在终端里运行 `hearth login`，主密码在终端输入；窗口里登录过期时同样显示「重新登录」，登录恢复后页面自动加载。
+小程序在菜单栏显示一个火焰图标（有机器环境出错时变成实心）。下拉菜单列出你的机器（离线超过 12 小时的不显示，窗口里仍能看到）：是否在线、最近上线时间、GPU 和 SSH 状态、环境是否正常。鼠标移到一台机器上点复制按钮，或者右键它，可以复制机器名。单击展开能看到它的问题和操作按钮：「恢复环境」「检查」会打开 Codex 并填好针对这台机器的提示词（同时复制到剪贴板），「SSH 连接」打开终端连上它；在线的机器可以在这里改名（清空即恢复为主机名，同 `hearth device rename`）。列表下面：「打开控制台…」打开原生窗口，含概览（机器、常用 Skills 和 Agents、团队动态，有待机器执行的修改时会提示）、机器（IP、版本，可以改名或移除机器）、资源库（Skills 和 Agents，点开看内容和文件，设为常驻或按需，分享到你能发布的团队）、团队（邀请成员：直接添加已注册用户或生成邀请码；成员、绑定的 git 仓库和同步结果；退出团队；团队包的版本和保留/取消链接）、我的设置（常驻 Skills、自动分享前 N 个、链接，以及排队中的修改，可以撤销），数据来自 `hearth app data --json`，修改通过 `hearth app call` 调用 `/v1/me` 接口，不用输密码；管理员账号的侧边栏还有「管理」分组（管理概览、用户（批准/全部批准、查看设备、配额、管理员）、邀请码、团队管理（添加成员、改角色）、服务器设置、维护、审计日志），数据来自 `hearth app admin-data --json`，操作通过 `hearth app admin-call` 调用（`/v1/admin` 接口，只有管理员账号能用）；「新增开发机」把一次性安装命令（`hearth machine install-command`，30 分钟内可用一次）复制到剪贴板，不在界面上显示；还有「刷新」「关于」「退出 Hearth」。点「关于」会像 macOS 自带菜单的子菜单一样在下拉菜单旁边弹出「检查更新」「关于 Hearth」和「GitHub 开源」；「检查更新」发现新版本时直接询问是否更新，否则提示已是最新版本、服务器没有提供小程序，或者检查失败的原因。这台 Mac 的登录过期后（设备登录有效期 30 天），下拉菜单不再列出机器，只显示「重新登录」，点它会在终端里运行 `hearth login`，主密码在终端输入；窗口里登录过期时同样显示「重新登录」，登录恢复后页面自动加载。
 
-移除机器：在窗口的「机器」页，右键一台机器选「移除这台机器…」，或展开后点「移除…」（这台 Mac 本身不能在这里移除）。确认后服务器让这台机器退出登录，它的 Hearth 再访问服务器时会收到“机器已移除”（HTTP 410，与登录过期的 401 不同）。机器在线时，后台进程会在约 30 秒内自行清理并退出：停止同步，关掉 Hearth 自己启动的 sshd，撤下 Hearth 写入的记忆钩子、shell 配置块、身份脚本、`~/.ssh/config` 里的 Hearth 段和 `authorized_keys` 里 Hearth 管理的公钥，按记录删掉渲染到 agent 目录的 skills、agents 和 MCP 条目（被改动过的文件保留并记录），删除 Hearth 目录里的登录信息、密钥、记忆、库缓存和状态文件。只清理 Hearth 自己写下、内容仍与记录一致的东西，其他工具的文件不动；Hearth 目录里的 `backup/`（接管前用户原来的文件）也保留。离线的机器在下次上线时完成同样的清理。要再次使用，需要在它上面重新运行 `hearth setup`。
+移除机器：在窗口的「机器」页，右键一台机器选「移除这台机器…」，或展开后点「移除…」（这台 Mac 本身不能在这里移除）。确认后服务器让这台机器退出登录，它的 Hearth 再访问服务器时会收到“机器已移除”（HTTP 410，与登录过期的 401 不同）。机器在线时，后台进程会在约 30 秒内自行清理并退出：停止同步，关掉 Hearth 自己启动的 sshd，撤下 Hearth 写入的 shell 配置块、身份脚本、`~/.ssh/config` 里的 Hearth 段和 `authorized_keys` 里 Hearth 管理的公钥，按记录删掉渲染到 agent 目录的 skills、agents 和 MCP 条目（被改动过的文件保留并记录），删除 Hearth 目录里的登录信息、密钥、库缓存和状态文件。只清理 Hearth 自己写下、内容仍与记录一致的东西，其他工具的文件不动；Hearth 目录里的 `backup/`（接管前用户原来的文件）也保留。离线的机器在下次上线时完成同样的清理。要再次使用，需要在它上面重新运行 `hearth setup`。
 
 小程序的所有操作都通过 `hearth` 命令完成（`hearth machine list --json`、`hearth machine install-command --json`、`hearth app data --json`、`hearth app admin-data --json`、`hearth app call`、`hearth app admin-call`、`hearth device rename`），所以这台 Mac 要先登录 Hearth；提示命令版本太旧时执行 `hearth self-update`。只有管理员在服务器上发布了小程序才能安装（见[服务器指南](server.md#发布新版本客户端)）。
