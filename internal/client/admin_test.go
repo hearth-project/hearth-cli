@@ -17,8 +17,10 @@ import (
 func TestAdminAndQuota(t *testing.T) {
 	en := newEnv(t)
 	a := en.machine("a")
-	a.appendLines(t, 20, "before-quota")
-	a.push(t)
+	libWrite(t, a, "skills/hello/SKILL.md", "---\nname: hello\ndescription: hi\n---\nbody\n")
+	if _, err := a.LibPush(false); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.SetSecret(Secret{Name: "TOK", Value: []byte("v")}); err != nil {
 		t.Fatal(err)
 	}
@@ -31,40 +33,33 @@ func TestAdminAndQuota(t *testing.T) {
 	defer admin.Close()
 
 	u, err := admin.User("dev@example.com")
-	if err != nil || u.Sessions != 1 || u.SessionBytes == 0 || u.Secrets != 1 || u.Devices != 1 || u.QuotaBytes != 0 {
+	if err != nil || u.LibraryBytes == 0 || u.Secrets != 1 || u.Devices != 1 || u.QuotaBytes != 0 {
 		t.Fatalf("user %+v %v", u, err)
 	}
 	usage, err := a.API.Usage()
 	if err != nil || usage.Used != u.Used() || usage.Quota != 0 {
 		t.Fatalf("self usage %+v %v (admin says %d)", usage, err, u.Used())
 	}
-	if st, err := admin.Stats(); err != nil || st.Users != 1 || st.Sessions != 1 {
+	if st, err := admin.Stats(); err != nil || st.Users != 1 {
 		t.Fatalf("stats %+v %v", st, err)
 	}
 
-	// Quota: just above current use; the next big append is refused, the
-	// client pauses instead of retrying every pass.
-	if err := admin.SetUserQuota("dev@example.com", u.Used()+100); err != nil {
+	// Quota: just above current use; a larger secret upload is refused.
+	if err := admin.SetUserQuota("dev@example.com", u.Used()+10); err != nil {
 		t.Fatal(err)
 	}
 	en.clock.add(time.Minute) // past the running server's quota cache refresh
-	a.appendLines(t, 50, "over-quota")
-	if st, _ := a.PushOnce(); st.Skipped != 1 || st.Bytes != 0 || a.quotaUntil.IsZero() {
-		t.Fatalf("over quota push: %+v", st)
+	if err := a.SetSecret(Secret{Name: "BIG", Value: []byte(strings.Repeat("x", 1024))}); StatusOf(err) != 507 {
+		t.Fatalf("over quota secret: %v", err)
 	}
-	before := a.quotaUntil
-	if st, _ := a.PushOnce(); st.Skipped != 1 || a.quotaUntil != before {
-		t.Fatalf("second push should be paused locally without asking the server: %+v", st)
-	}
-	if usage, _ := a.API.Usage(); usage.Quota != u.Used()+100 {
+	if usage, _ := a.API.Usage(); usage.Quota != u.Used()+10 {
 		t.Fatalf("quota not reported: %+v", usage)
 	}
-	// Raising it lets the upload through at once (after the client backoff).
+	// Raising it lets the upload through.
 	admin.SetUserQuota("dev@example.com", 0)
-	en.clock.add(2 * time.Second)
-	a.quotaUntil = time.Time{}
-	if st, err := a.PushOnce(); err != nil || st.Bytes == 0 {
-		t.Fatalf("after raising quota: %+v %v", st, err)
+	en.clock.add(time.Minute)
+	if err := a.SetSecret(Secret{Name: "BIG", Value: []byte(strings.Repeat("x", 1024))}); err != nil {
+		t.Fatalf("after raising quota: %v", err)
 	}
 
 	// Disable: tokens stop working (after the cache revalidates), login is refused.
@@ -72,7 +67,7 @@ func TestAdminAndQuota(t *testing.T) {
 		t.Fatal(err)
 	}
 	en.clock.add(time.Minute)
-	if _, err := a.API.Sessions(); StatusOf(err) != 401 {
+	if _, err := a.API.Devices(); StatusOf(err) != 401 {
 		t.Fatalf("disabled account still served: %v", err)
 	}
 	if _, err := Login(t.TempDir(), en.url, "dev@example.com", []byte(pw), "x"); StatusOf(err) != 403 {
@@ -80,14 +75,14 @@ func TestAdminAndQuota(t *testing.T) {
 	}
 	admin.SetUserStatus("dev@example.com", true)
 	en.clock.add(time.Minute)
-	if _, err := a.API.Sessions(); err != nil {
+	if _, err := a.API.Devices(); err != nil {
 		t.Fatalf("re-enabled: %v", err)
 	}
 	if n, err := admin.RevokeUserDevices("dev@example.com"); err != nil || n != 1 {
 		t.Fatalf("revoke %d %v", n, err)
 	}
 	en.clock.add(time.Minute)
-	if _, err := a.API.Sessions(); StatusOf(err) != 401 {
+	if _, err := a.API.Devices(); StatusOf(err) != 401 {
 		t.Fatalf("revoked device still served: %v", err)
 	}
 
@@ -96,8 +91,6 @@ func TestAdminAndQuota(t *testing.T) {
 	if err := b.API.CreateTeam("ml"); err != nil {
 		t.Fatal(err)
 	}
-	b.appendLines(t, 5, "bob")
-	b.push(t)
 	if err := admin.DeleteUser("bob@example.com"); err == nil || !strings.Contains(err.Error(), "only owner") {
 		t.Fatalf("delete sole owner: %v", err)
 	}
@@ -152,9 +145,9 @@ func TestAdminAndQuota(t *testing.T) {
 	if _, err := os.Stat(orphan); err == nil {
 		t.Fatal("orphan kept")
 	}
-	// Live data survives the sweep.
+	// Live library survives the sweep.
 	c := en.machine("c")
-	if _, err := c.Restore(c.only(t), false); err != nil {
-		t.Fatalf("restore after sweep: %v", err)
+	if _, err := c.LibPull(false); err != nil {
+		t.Fatalf("library pull after sweep: %v", err)
 	}
 }

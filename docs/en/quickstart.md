@@ -80,10 +80,10 @@ curl -fsSL -k https://<server-host>:8787/install.sh | sh
 The installer:
 
 1. downloads this machine's build, checks its SHA-256, installs it to `~/.local/bin/hearth` and adds it to PATH;
-2. installs the `hearth` skill for Codex / Claude Code / Comate on this machine;
+2. installs the `hearth` skill for Codex / Claude Code / AGY / Comate on this machine;
 3. asks you to choose a **master password** (no echo), creates the account and prints the **recovery key** once;
-4. copies the skills and agents your Codex / Claude Code / Comate already have into your library (items that look like they hold a credential are listed and left out; `--no-import` skips), so the next machine has them;
-5. starts background sync: sessions every 60 s, skills / settings every 20 min. A final `done:` line sums up the conversations, skills, agents and credential files restored, followed by the next steps.
+4. copies the skills and agents your Codex / Claude Code / AGY / Comate already have into your library (items that look like they hold a credential are listed and left out; `--no-import` skips), so the next machine has them;
+5. starts SSH (with automatic WebSocket relay) and background sync: library (skills, agents, settings) every 20 min and `~/.ssh/config` refresh every 5 min.
 
 The installer installs no other software. On later machines the software is set up by your agent, preferably from another machine (Step 3): it follows your recorded restore flow (`hearth recipe plan`) and the [client software setup guide](client-env.md) to install Node, Codex CLI, Claude Code, codex-mixin and so on.
 
@@ -93,19 +93,20 @@ After the login setup asks for your working directory on this machine (your home
 
 ### Record this machine's setup
 
-New skills, environment variables, tool versions, MCP servers and your shell lines (your own part of `~/.bashrc`) are recorded by the background sync; credentials (SSH keys, logins, the files skills declare) are recorded automatically too, encrypted (`hearth learn --auto-credentials=false` to decide each yourself). Whatever needs your choice (e.g. a copy that differs from the stored one) shows up in `hearth status`. You can also tell Codex or Claude Code: **"use hearth to record this machine's setup"**. The agent lists the SSH keys, git / gh logins, agent logins, tools and environment variables it found and lets you choose what new machines restore. Or run `hearth learn` in a terminal.
+New skills, environment variables, tool versions, MCP servers and your shell lines (your own part of `~/.bashrc`) are recorded by the background sync; credentials (SSH keys, git / gh logins, the files skills declare) are recorded automatically too, encrypted (`hearth learn --auto-credentials=false` to decide each yourself). To avoid account-ban risks, Hearth intentionally does **not** auto-collect or sync coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`); authenticate each machine's agent CLI directly. You can also run `hearth learn` in a terminal or ask your agent to record this machine's setup.
 
 ### Look around
 
 ```bash
 hearth status
-hearth backup status          # what this machine uploads (default: everything - every agent's sessions and memory, workspace files, credentials)
-hearth session list           # synced conversations
+hearth agents list            # enabled agents (default: codex, claude, agy)
+hearth lib list               # synced skills and agents
+hearth machine list           # online machines, GPUs and SSH aliases
 ```
 
 ---
 
-## Step 3: a second machine (install, then restore the software from another machine)
+## Step 3: a second machine (install, sync skills, and control it remotely)
 
 **3.1 On the new machine**, run the same install command:
 
@@ -113,28 +114,20 @@ hearth session list           # synced conversations
 curl -fsSL -k https://<server-host>:8787/install.sh | sh
 ```
 
-After the master password setup proposes the working directory: the one your machines of the same kind use (same GPU model, else the same GPU family such as B or GB series, else the same OS and CPU), or your home when none is alike. A directory on a disk this machine does not have (neither it nor its parent exists here) is not proposed; setup names it instead. Press Enter or type another; you always confirm it. Then it restores:
+After the master password, setup proposes the working directory from your machines of the same kind (same GPU model / family / OS & CPU), then:
 
-- the 10 most recently active conversations (`hearth restore --last 30` for more, `hearth session restore <id>` for specific ones);
-- skills, agents, MCP configuration;
-- SSH keys, git logins and other credentials and auth files;
-- the setup steps you recorded (commands are shown and need your yes first);
-- background sync.
+- syncs your personal and team skills, agents, and MCP configuration, and registers `hearth mcp` for Codex, Claude Code, and AGY;
+- enables public-key SSH and automatic WebSocket relay connectivity;
+- restores managed credentials and shell snippets (pass `--full` to write them immediately, otherwise on demand);
+- starts the background daemon.
 
-**3.2 From any other machine with Hearth**, restore the software. Setup ends with the sentence to say, e.g.:
+**3.2 From any other machine with Hearth**, control the new machine or restore its software environment directly from any Codex, Claude Code, or AGY conversation:
 
-```text
-On any other machine with Hearth, tell its agent:
-      "恢复 b-node-gpu-0126 的 Codex 环境"      (restore the Codex environment of b-node-gpu-0126)
-```
-
-That agent finds the new machine (`hearth machine list`: environment check and SSH host name), picks the restore flow for its kind, and installs and checks Node, Codex CLI, codex-mixin, … there over `hearth ssh`; steps that need you (a QR-code login) it hands to you with `hearth ssh -t <machine> -- <command>`. The new machine's environment check turns green in `hearth machine list` and the Hearth app. No other machine at hand: ask the agent on the new machine "use hearth to restore this machine's environment".
-
-From then on, just ask your agent:
-
-- "restore my conversations from the last machine", "find the conversation about the benchmark"
-- "don't upload Claude sessions", "don't upload credentials"
-- "import my Claude sessions into Codex"
+- "list my online machines" (`list_machines`)
+- "run `nvidia-smi` on `b-node-gpu-0126`" (`run_on_machine`)
+- "start a background training job on `b-node-gpu-0126` and inspect its logs" (`remote_job`)
+- "copy `./ckpt` to `b-node-gpu-0126:/data/`" (`copy_between_machines`)
+- "restore the Codex environment of `b-node-gpu-0126`"
 
 ---
 
@@ -143,9 +136,11 @@ From then on, just ask your agent:
 | Task | Command |
 | --- | --- |
 | sync state | `hearth status`, `hearth daemon status` |
-| list / search conversations | `hearth session list`, `hearth session find <words>` |
-| restore specific ones | `hearth session restore <id> [<id> …]` |
-| what is uploaded | `hearth backup status`, `hearth backup disable claude.sessions` |
+| list online machines | `hearth machine list`, `hearth ssh` |
+| run a remote command | `hearth exec <machine> -- <command>` |
+| manage remote background jobs | `hearth ssh job start\|status\|logs\|list\|stop <machine> ...` |
+| copy files between machines | `hearth cp <src> <dst>` |
+| manage multi-agent skills & MCP | `hearth agents list`, `hearth lib list`, `hearth lib mcp-install` |
 | keep an auth file | `hearth secret set <name> --file <file>` |
 | upgrade the client | automatic (daemon); right away: `hearth self-update` |
 | users / quotas (on the server) | `hearth server admin users --data $D`, `hearth server admin quota <email> 20GiB --data $D` |
@@ -154,6 +149,6 @@ From then on, just ask your agent:
 
 - [Installation](installation.md): manual / offline installs, options, uninstalling
 - [Client software setup](client-env.md): installing and checking Node, Codex CLI, Claude Code, codex-mixin; where the latest versions are
-- [Usage](usage.md): conversations, upload choices, credentials, learn, teams
+- [Usage](usage.md): multi-machine remote control, skills library, credentials, learn, teams
 - [Server](server.md): Docker, systemd, PostgreSQL + S3, backups, migration
 - [Troubleshooting](troubleshooting.md)

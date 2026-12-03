@@ -59,7 +59,6 @@ type onboardStatus struct {
 	Profiles        []string              `json:"profiles"`
 	Agents          map[string]agentState `json:"agents"`
 	DaemonRunning   bool                  `json:"daemon_running"`
-	Sessions        *int                  `json:"sessions_on_server,omitempty"`
 	Teams           []api.Team            `json:"teams,omitempty"` // teams the user is in or can read
 	LearnNew        *int                  `json:"learn_new_or_changed,omitempty"`
 	RecipeTodo      int                   `json:"recipe_steps_todo"`
@@ -84,6 +83,20 @@ func skillTargets() map[string]string {
 }
 
 func mcpRegistered(agent string) bool {
+	if agent == "agy" {
+		b, err := os.ReadFile(filepath.Join(library.AGYRoot(), "mcp_config.json"))
+		if err != nil {
+			return false
+		}
+		var doc struct {
+			MCPServers map[string]any `json:"mcpServers"`
+		}
+		if err := json.Unmarshal(b, &doc); err != nil {
+			return false
+		}
+		_, ok := doc.MCPServers["hearth"]
+		return ok
+	}
 	bin, err := client.LookTool(agent)
 	if err != nil {
 		return false
@@ -120,9 +133,9 @@ func collectOnboard() onboardStatus {
 		enabled[a] = true
 	}
 	targets := skillTargets()
-	for _, a := range []string{"codex", "claude", "comate"} {
+	for _, a := range client.SupportedAgents {
 		s := agentState{Enabled: enabled[a]}
-		if _, err := client.LookTool(a); err == nil {
+		if client.AgentInstalledHere(a) {
 			s.Installed = true
 			if a != "comate" {
 				s.MCPRegistered = mcpRegistered(a)
@@ -192,7 +205,7 @@ func collectOnboard() onboardStatus {
 			cmd += "   # this server does not accept new accounts"
 		}
 		add(nextStep{ID: "login", UserTerminal: true,
-			Why:     "log in and restore sessions, skills and credentials (a new account is created if the server allows it); the master password must be typed by the user",
+			Why:     "log in and sync skills, SSH keys and machine configuration (a new account is created if the server allows it); the master password must be typed by the user",
 			AskUser: ask,
 			Command: cmd})
 		return st
@@ -214,22 +227,19 @@ func collectOnboard() onboardStatus {
 		if teams, err := e.API.Teams(); err == nil {
 			st.Teams = teams
 		}
-		if all, err := e.List(); err == nil {
-			n := len(all)
-			st.Sessions = &n
-		} else if client.StatusOf(err) == 401 {
+		if _, err := e.API.Devices(); client.StatusOf(err) == 401 {
 			add(nextStep{ID: "login", UserTerminal: true, Why: "the login expired or this device was revoked",
 				Command: wsPrefix(st.Workspace) + "hearth setup --server " + cfg.Server + " --email " + cfg.Email})
 			return st
 		}
 	}
-	for _, a := range []string{"codex", "claude"} {
+	for _, a := range []string{"codex", "claude", "agy"} {
 		if s := st.Agents[a]; s.Installed && s.Enabled && !s.MCPRegistered {
-			add(nextStep{ID: "mcp", Why: "let Codex and Claude Code search skills on demand", Command: "hearth lib mcp-install"})
+			add(nextStep{ID: "mcp", Why: "let Codex, Claude Code and AGY search skills and control remote machines via MCP", Command: "hearth lib mcp-install"})
 			break
 		}
 	}
-	for _, a := range []string{"codex", "claude"} {
+	for _, a := range []string{"codex", "claude", "agy"} {
 		if s := st.Agents[a]; s.Installed && s.Enabled && s.SkillPath == "" {
 			add(nextStep{ID: "skill", Why: "install the hearth skill so the user can just ask their agent", Command: "hearth onboard install-skill"})
 			break
@@ -384,15 +394,11 @@ func onboardCmd() *cobra.Command {
 			} else {
 				fmt.Println("account:   not logged in")
 			}
-			for _, a := range []string{"codex", "claude"} {
+			for _, a := range []string{"codex", "claude", "agy"} {
 				s := st.Agents[a]
-				fmt.Printf("%-10s installed %s, enabled %s, skill search %s, setup skill %s\n", a+":", yes(s.Installed), yes(s.Enabled), yes(s.MCPRegistered), yes(s.SkillPath != ""))
+				fmt.Printf("%-10s installed %s, enabled %s, mcp %s, setup skill %s\n", a+":", yes(s.Installed), yes(s.Enabled), yes(s.MCPRegistered), yes(s.SkillPath != ""))
 			}
-			fmt.Printf("sync:      daemon %s", yes(st.DaemonRunning))
-			if st.Sessions != nil {
-				fmt.Printf(", %d sessions on the server", *st.Sessions)
-			}
-			fmt.Println()
+			fmt.Printf("sync:      daemon %s\n", yes(st.DaemonRunning))
 			if len(st.Next) == 0 {
 				fmt.Println("\nall set")
 			}
@@ -521,7 +527,7 @@ func installSetupSkillTo(verbose, hint bool) ([]string, error) {
 		}
 	}
 	if len(installed) == 0 {
-		fmt.Println("skills: no coding agent found on this machine (codex, claude, comate); run `hearth onboard install-skill` after installing one")
+		fmt.Println("skills: no coding agent found on this machine (codex, claude, agy, comate); run `hearth onboard install-skill` after installing one")
 		return nil, nil
 	}
 	var names []string
@@ -533,8 +539,8 @@ func installSetupSkillTo(verbose, hint bool) ([]string, error) {
 		return names, nil
 	}
 	fmt.Printf("skill: hearth installed for %s.\n", strings.Join(names, ", "))
-	fmt.Println("  Ask your agent \"用 hearth\": it checks the login, guides you through it if needed, then helps,")
-	fmt.Println("  e.g. \"恢复上一台机器的会话\", \"不要上传 Claude 的会话\". Restart the agent if it was already open.")
+	fmt.Println("  Ask your agent \"用 hearth\": it can sync skills across machines or run commands on any of your machines.")
+	fmt.Println("  Restart the agent if it was already open.")
 	return names, nil
 }
 
@@ -544,6 +550,8 @@ func agentLabel(a string) string {
 		return "Codex"
 	case "claude":
 		return "Claude Code"
+	case "agy":
+		return "AGY"
 	case "comate":
 		return "Comate"
 	}

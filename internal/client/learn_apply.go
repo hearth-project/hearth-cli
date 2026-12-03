@@ -2,7 +2,6 @@ package client
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	"github.com/hearth-project/hearth-cli/internal/backup"
 	"github.com/hearth-project/hearth-cli/internal/library"
 	mach "github.com/hearth-project/hearth-cli/internal/machine"
 	"github.com/hearth-project/hearth-cli/internal/paths"
@@ -144,19 +142,6 @@ func MergeSteps(r *recipe.Recipe, steps []recipe.Step) {
 // steps merged into the learned recipe (saved by the caller via SaveRecipe).
 func (e *Engine) Accept(f Finding, learned *recipe.Recipe) (string, error) {
 	var did []string
-	if f.Kind == "credential" || f.Kind == "identity" {
-		// Uploading a credential is a choice the user's selection records.
-		cfg := BackupSelection(e.Home)
-		if !cfg.Enabled(backup.Credentials) {
-			if _, err := EnsureBackupConfig(e.Home); err != nil {
-				return "", err
-			}
-			if err := backup.SetCategory(BackupConfigPath(e.Home), backup.Credentials, true); err != nil {
-				return "", err
-			}
-			did = append(did, "@credentials on")
-		}
-	}
 	files := append([]secretFile(nil), f.secretFiles...)
 	if f.secretPath != "" {
 		files = append(files, secretFile{name: f.secretName, path: f.secretPath})
@@ -214,12 +199,6 @@ func (e *Engine) Accept(f Finding, learned *recipe.Recipe) (string, error) {
 			return "", err
 		}
 		did = append(did, fmt.Sprintf("mcp %v", added))
-	}
-	if f.wsFile != "" {
-		if err := AddWorkspaceFiles(e.Home, f.wsFile); err != nil {
-			return "", err
-		}
-		did = append(did, "workspace file ${WORKSPACE}/"+f.wsFile+" (synced encrypted, restored into the workspace)")
 	}
 	if f.libImport != nil {
 		acts, err := library.Import(library.Library{Root: LibraryDir(e.Home)}, *f.libImport, RenderManifest(e.Home), false)
@@ -421,40 +400,5 @@ func withoutOwnMCP(b []byte) []byte {
 }
 
 // withoutOwn drops what Hearth writes into agent config files on every
-// machine (its MCP entry, its memory hooks), so they do not make a
-// recorded copy look changed.
-func withoutOwn(b []byte) []byte { return withoutOwnHooks(withoutOwnMCP(b)) }
-
-// withoutOwnHooks normalises a JSON settings file without Hearth's hooks.
-func withoutOwnHooks(b []byte) []byte {
-	if t := bytes.TrimSpace(b); len(t) == 0 || t[0] != '{' {
-		return b
-	}
-	var doc map[string]any // both sides are re-encoded, so formatting does not count
-	if json.Unmarshal(b, &doc) != nil {
-		return b
-	}
-	hooks, _ := doc["hooks"].(map[string]any)
-	for ev, gs := range hooks {
-		groups, _ := gs.([]any)
-		var keep []any
-		for _, g := range groups {
-			if !hearthGroup(g) {
-				keep = append(keep, g)
-			}
-		}
-		if len(keep) == 0 {
-			delete(hooks, ev)
-		} else {
-			hooks[ev] = keep
-		}
-	}
-	if hooks != nil && len(hooks) == 0 {
-		delete(doc, "hooks")
-	}
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return b
-	}
-	return out
-}
+// machine (its MCP entry), so it does not make a recorded copy look changed.
+func withoutOwn(b []byte) []byte { return withoutOwnMCP(b) }

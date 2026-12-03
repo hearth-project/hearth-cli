@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hearth-project/hearth-cli/internal/backup"
 	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/mcpcfg"
 	"github.com/hearth-project/hearth-cli/internal/paths"
@@ -45,7 +44,6 @@ type Finding struct {
 	steps       []recipe.Step
 	tool        *tools.Tool
 	mcpImport   string          // mcpServers JSON to import
-	wsFile      string          // workspace-relative path to sync (workspace adapter)
 	libImport   *library.Target // agent dir whose skills / agents go into the library
 }
 
@@ -292,7 +290,10 @@ func (e *Engine) Discover() []Finding {
 		}
 	}
 
-	// Well-known credential files of agents and developer tools.
+	// Well-known config and developer tool credential files.
+	// Agent subscription OAuth login files (e.g. ~/.codex/auth.json and
+	// ~/.claude/.credentials.json) are intentionally NOT collected so each
+	// machine keeps its own agent sign-in and avoids account-sharing flags.
 	codexHome := os.Getenv("CODEX_HOME")
 	if codexHome == "" {
 		codexHome = filepath.Join(home, ".codex")
@@ -302,9 +303,7 @@ func (e *Engine) Discover() []Finding {
 		claudeHome = filepath.Join(home, ".claude")
 	}
 	cands := []struct{ id, title, path, policy string }{
-		{"codex-auth", "Codex login (auth.json)", filepath.Join(codexHome, "auth.json"), "if-absent"},
 		{"codex-config", "Codex config.toml (model provider, may hold keys)", filepath.Join(codexHome, "config.toml"), "if-absent"},
-		{"claude-credentials", "Claude Code login", filepath.Join(claudeHome, ".credentials.json"), "if-absent"},
 		{"claude-settings", "Claude Code settings.json", filepath.Join(claudeHome, "settings.json"), "warn"},
 		{"gh-hosts", "GitHub CLI login", filepath.Join(home, ".config/gh/hosts.yml"), "if-absent"},
 		{"git-credentials", "git credential store", filepath.Join(home, ".git-credentials"), "if-absent"},
@@ -378,7 +377,11 @@ func (e *Engine) Discover() []Finding {
 
 	// MCP servers configured outside hearth.
 	cfg, _, _ := LoadMCPConfig(e.Home)
-	mcpSources := []struct{ id, path string }{{"mcp:comate", filepath.Join(home, ".comate/mcp.json")}, {"mcp:claude", filepath.Join(home, ".claude.json")}}
+	mcpSources := []struct{ id, path string }{
+		{"mcp:comate", filepath.Join(home, ".comate/mcp.json")},
+		{"mcp:claude", filepath.Join(home, ".claude.json")},
+		{"mcp:agy", filepath.Join(library.AGYRoot(), "mcp_config.json")},
+	}
 	if ws != "" && ws != home {
 		mcpSources = append(mcpSources, struct{ id, path string }{"mcp:ws-comate", filepath.Join(ws, ".comate/mcp.json")},
 			struct{ id, path string }{"mcp:ws", filepath.Join(ws, ".mcp.json")})
@@ -401,18 +404,19 @@ func (e *Engine) Discover() []Finding {
 	}
 
 	// Agent directories of the workspace (project-level .codex / .claude /
-	// .comate): skills and agents not in the library yet, and personal files.
+	// .agent / .comate): skills and agents not in the library yet.
 	if ws != "" && ws != home {
 		lib := library.Library{Root: LibraryDir(e.Home)}
-		for _, t := range []library.Target{library.CodexTarget(filepath.Join(ws, ".codex")), library.ClaudeTarget(filepath.Join(ws, ".claude")),
-			library.ComateTarget(filepath.Join(ws, ".comate"))} {
+		for _, t := range []library.Target{
+			library.CodexTarget(filepath.Join(ws, ".codex")),
+			library.ClaudeTarget(filepath.Join(ws, ".claude")),
+			library.AGYTarget(filepath.Join(ws, ".agent")),
+			library.ComateTarget(filepath.Join(ws, ".comate")),
+		} {
 			if n, names := missingFromLibrary(lib, t); n > 0 {
 				add(Finding{ID: "lib:" + paths.Contract(t.Root), Kind: "library", Title: fmt.Sprintf("%d skill(s)/agent(s) in %s not in your library", n, paths.Contract(t.Root)),
 					Detail: names, libImport: &t})
 			}
-		}
-		for _, f := range discoverWorkspaceFiles(e.Home, ws) {
-			add(f)
 		}
 	}
 
@@ -422,27 +426,6 @@ func (e *Engine) Discover() []Finding {
 	}
 
 	disambiguateSecrets(out)
-	return e.filterBySelection(out)
-}
-
-// filterBySelection drops findings the user's backup selection rules out:
-// credentials unless @credentials is on, and excluded paths.
-func (e *Engine) filterBySelection(fs []Finding) []Finding {
-	cfg := BackupSelection(e.Home)
-	var out []Finding
-	for _, f := range fs {
-		// Credentials are offered until the user says never (!@credentials).
-		if f.Kind == "credential" && cfg.Denied[backup.Credentials] {
-			continue
-		}
-		if f.secretPath != "" && cfg.Excluded(f.secretPath) {
-			continue
-		}
-		if f.srcFile != "" && cfg.Excluded(f.srcFile) {
-			continue
-		}
-		out = append(out, f)
-	}
 	return out
 }
 

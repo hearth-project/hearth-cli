@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hearth-project/hearth-cli/internal/adapter"
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/crypto"
 )
@@ -41,8 +40,6 @@ func TestResetCodePreservesVault(t *testing.T) {
 	if _, err := en.srv.IssueResetCode(email, wrong); err == nil {
 		t.Fatal("wrong operator key accepted")
 	}
-	m.appendLines(t, 14, "before reset")
-	m.push(t)
 	if err := m.SetSecret(Secret{Name: "PERSONAL", Value: []byte("test fixture")}); err != nil {
 		t.Fatal(err)
 	}
@@ -96,14 +93,6 @@ func TestResetCodePreservesVault(t *testing.T) {
 	teams, err := e.API.Teams()
 	if err != nil || len(teams) != 1 || teams[0].Role != "owner" {
 		t.Fatal("team ownership changed")
-	}
-	restored := &machine{Engine: e, codex: t.TempDir()}
-	restored.Adapters = []adapter.Adapter{adapter.CodexAt(restored.codex)}
-	if _, err := restored.Restore(restored.only(t), false); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(restored.read(t), m.read(t)) {
-		t.Fatal("restored session differs")
 	}
 	if _, err := m.API.Devices(); err != nil {
 		t.Fatalf("lost existing device: %v", err)

@@ -28,28 +28,23 @@
 
 **恢复密钥被别人看到了。** `hearth recovery-key rotate`，旧的立即失效。
 
-## 会话
+## 多机远程控制与 MCP
 
-**恢复后在 Codex Desktop 里看不到。**
-Desktop 运行时 `hearth session restore` 会通过它的后端让会话立即出现；若 Desktop 当时没运行，会在下次启动时列出。仍然找不到：在 Desktop 中按标题搜索，或执行 `hearth codex-threads`。
+**Agent 对话里没有看到 `list_machines` / `run_on_machine` / `remote_job` / `search_skills`。**
+运行 `hearth lib mcp-install` 重新为 Codex、Claude Code 和 AGY（`${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json`）注册 `hearth mcp`，然后重启或新开一个 agent 对话；用 `hearth onboard status` 可检查各 agent 的 MCP 是否已注册。
 
-**`session is leased by another device`。** 另一台机器正在写这个会话。那台机器已不存在时执行 `hearth session take <id>`。
+**`run_on_machine` / `hearth exec` 命令超时或输出被截断。**
+短命令可通过 `timeout_sec`（CLI `--timeout`）调大超时，或 `max_output_bytes` 调整输出上限；超过 1～2 分钟的训练、编译或常驻任务请改用 `remote_job`（`action: "start"`）或 `hearth ssh job start <机器> -- <命令>`，再用 `status` 和 `logs`（支持 `tail_lines` 或 `offset_bytes`）查看进度。
 
-**`local file differs from server copy`。** 本地文件与服务器内容冲突（两边都改过）。确认以服务器为准后 `hearth restore --force <id>`。
-
-**某些会话没有上传。**
-- `hearth backup status` 看是否被选择关闭（如 `!@claude.sessions`）；
-- 多人共用账号时，工作目录之外运行的会话不会上传：`hearth session scope` 查看，`hearth session scope add <目录>` 添加你自己的目录；
-- 查看后台同步日志（`hearth daemon status` 打印路径）中的 `skip` 行。
-
-**删除的会话又出现了 / 想彻底删除。** 在 Codex 中删除会让服务器副本过期（宽限期后删除）；立即删除用 `hearth session rm <id>`。
+**`remote_job` 找不到已结束的任务。**
+后台任务状态存放在远端 `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/`，容器重启或清理 `/tmp` 后会被清除；先用 `hearth ssh job list <机器>` 确认当前存在的任务。
 
 ## library 与凭证
 
 **`library: refusing to upload: N likely secret(s) in the library`。**
-library（skills、agents、配置）在服务器上明文保存。skill 里的凭证文件会自动加密同步；其他位置（配置、recipes、agent 文件）发现疑似凭证会拒绝上传，后续 library 同步（包括 `config.toml` `[backup]`）都会停住。把真实值移到本地认证文件，用 `hearth secret set <名字> --file <文件> --restore-to <路径>` 加密备份，skill 从文件读取；确实是文档示例的行加注释 `hearth:allow-secret`。
+library（skills、agents、配置）在服务器上明文保存。skill 里的凭证文件会自动加密同步；其他位置（配置、recipes、agent 文件）发现疑似凭证会拒绝上传，后续 library 同步都会停住。把真实值移到本地认证文件，用 `hearth secret set <名字> --file <文件> --restore-to <路径>` 加密备份，skill 从文件读取；确实是文档示例的行加注释 `hearth:allow-secret`。
 
-**新机器上缺少某个认证文件。** `hearth secret list` 确认已保存，`hearth secret restore` 写回；没有保存过就在原机器 `hearth learn` 或 `hearth secret set --file`。
+**新机器上缺少某个认证文件。** `hearth secret list` 确认已保存，`hearth secret restore` 写回；没有保存过就在原机器 `hearth learn` 或 `hearth secret set --file`。注意：Codex / Claude Code / AGY 的订阅 OAuth 登录文件不会自动跨机同步，请在新机器直接登录对应 CLI。
 
 ## 机器之间的 SSH
 
@@ -63,7 +58,7 @@ library（skills、agents、配置）在服务器上明文保存。skill 里的�
 
 ## 服务器
 
-**`507` / `storage quota exceeded`。** 达到配额，客户端暂停上传。管理员 `hearth server admin quota <邮箱> <大小>`，或用户删除不需要的会话。
+**`507` / `storage quota exceeded`。** 达到配额，客户端暂停上传。管理员可调高配额（`hearth server admin quota <邮箱> <大小>`），或清理不需要的 library 大文件与凭证。
 
 **服务器挂了没有自动拉起。** 用 `hearth server start` 运行（自带守护进程），或 systemd（`hearth server install-service`）。容器重启后需在入口脚本里再次执行 `hearth server start`。
 

@@ -184,3 +184,36 @@ func progressLine(label string) func(done, total int64) {
 		fmt.Printf("\r\033[K  %s %s / %s  %d%%", label, humanize.IBytes(uint64(done)), humanize.IBytes(uint64(total)), pct)
 	}
 }
+
+// parsePick reads "1 3 5-7" (1-based, up to n), "" (default), "a" or "q".
+func parsePick(line string, n int) ([]int, string, error) {
+	line = strings.TrimSpace(strings.ToLower(line))
+	switch line {
+	case "":
+		return nil, "default", nil
+	case "q", "quit", "n", "no":
+		return nil, "cancel", nil
+	case "a", "all":
+		return nil, "all", nil
+	}
+	seen := map[int]bool{}
+	var out []int
+	for _, f := range strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == ',' || r == '，' }) {
+		lo, hi := f, f
+		if i := strings.IndexByte(f, '-'); i > 0 {
+			lo, hi = f[:i], f[i+1:]
+		}
+		a, err1 := strconv.Atoi(lo)
+		b, err2 := strconv.Atoi(hi)
+		if err1 != nil || err2 != nil || a < 1 || b > n || a > b {
+			return nil, "", fmt.Errorf("not a choice: %q (numbers 1-%d, ranges like 2-4)", f, n)
+		}
+		for i := a; i <= b; i++ {
+			if !seen[i] {
+				seen[i] = true
+				out = append(out, i-1)
+			}
+		}
+	}
+	return out, "pick", nil
+}

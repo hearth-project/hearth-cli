@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/hearth-project/hearth-cli/internal/adapter"
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/mcpserver"
@@ -31,7 +30,6 @@ func (en *env) user(email, device string) *machine {
 		en.t.Fatal(err)
 	}
 	codex := en.t.TempDir()
-	e.Adapters = []adapter.Adapter{adapter.CodexAt(codex), adapter.ClaudeAt(en.t.TempDir())}
 	e.Logf = en.t.Logf
 	return &machine{Engine: e, codex: codex}
 }

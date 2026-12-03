@@ -1,6 +1,6 @@
 # Client software setup guide
 
-On a new machine `hearth setup` restores data and credentials only: the login, the hearth skill, conversations, skills / agents, credential files (SSH keys, agent logins, tokens) and your shell lines. **Hearth does not install software.** Once the client is installed, ask your agent "use hearth to restore this machine's environment": it goes through this machine's restore flow (`hearth recipe plan`) step by step with you, using this guide to install and check each tool, and marks each step with `hearth recipe done <key>`.
+On a new machine `hearth setup` restores data and credentials only: the login, the hearth skill, skills / agents, managed credential files (SSH keys, git/gh, skill tokens) and your shell lines (coding-agent subscription OAuth logins are authenticated directly per machine). **Hearth does not install software.** Once the client is installed, ask your agent "use hearth to restore this machine's environment": it goes through this machine's restore flow (`hearth recipe plan`) step by step with you, using this guide to install and check each tool, and marks each step with `hearth recipe done <key>`.
 
 This is the generic guide. Your organisation's mirrors, proxies and gateway settings live in the server's site supplement, which `hearth docs env` prints as well.
 
@@ -58,14 +58,14 @@ EOS
 chmod +x ~/.local/bin/codex
 ```
 
-- Check: `codex --version`; `type -a codex` should list yours first. Login: not needed when Hearth restored `~/.codex/auth.json` and `config.toml`; otherwise `codex login`.
+- Check: `codex --version`; `type -a codex` should list yours first. Login: Hearth does not sync Codex subscription OAuth files (`~/.codex/auth.json`) across machines — sign in on this machine with `codex login` (or your own API gateway / `codex-mixin`).
 - Versions: the latest by default (`npm view @openai/codex version`). `[[tools.pin]]` in config.toml lists the CLIs to install; only a `version` there holds one back.
 
 ## 4. Claude Code
 
 - Latest: `npm view @anthropic-ai/claude-code version`; docs: <https://docs.anthropic.com/en/docs/claude-code/setup>.
 - Install: `curl -fsSL https://claude.ai/install.sh | bash` (no Node needed) or `npm install -g @anthropic-ai/claude-code`.
-- Check: `claude --version`. Login: not needed when Hearth restored `~/.claude/.credentials.json`; otherwise run `claude` and follow the prompt.
+- Check: `claude --version`. Login: Hearth does not sync Claude subscription OAuth files (`~/.claude/.credentials.json`) across machines — run `claude` and sign in directly on this machine.
 
 ## 5. codex-mixin (optional: a local gateway that connects Codex to other model services)
 
@@ -99,9 +99,9 @@ t=$(mktemp) && hearth secret get codex-mixin-config > "$t" \
 - `api.github.com` rate-limited (403) behind a shared proxy: read the version from `https://github.com/Edward-lyz/codex-mixin/releases.atom` and the checksum from the release page, or use a logged-in `gh api`.
 - Check: `codex-mixin doctor --no-tui` (`doctor: ok`), `codex-mixin provider list --no-tui` (STATUS healthy), `codex-mixin service status --no-tui` (gateway running).
 
-## 6. Comate and other agents
+## 6. AGY (Antigravity), Comate and other agents
 
-Install them as their docs say. Hearth restores their logins, settings and skills (`~/.comate` ...), so they need no setup afterwards.
+Install them as their docs say. Run `hearth agents pull agy` / `hearth agents pull comate` (or `hearth lib mcp-install`) to sync your centralized skills and register the `hearth` MCP server (`${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json` for AGY). Sign in to each agent's subscription account directly on this machine.
 
 ## 7. Final check
 

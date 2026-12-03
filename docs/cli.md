@@ -4,62 +4,53 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 
 | Command | Description |
 |---|---|
-| [`hearth setup`](#hearth-setup) | Log in, restore the newest conversations, skills and credentials, and start background sync (new machine) |
+| [`hearth setup`](#hearth-setup) | Log in, sync skills and machine configuration, enable SSH, and start background sync (new machine) |
 | [`hearth status`](#hearth-status) | Everything at a glance: login, background sync, storage, agents, library and what to do next |
-| [`hearth restore`](#hearth-restore) | Bring conversations back from other machines (pick from a list, or the newest N) |
-| [`hearth config`](#hearth-config) | Show the single settings file (skills, agents, backup, tools, MCP, workspaces) |
-| [`hearth session`](#hearth-session) | Manage synced sessions |
-| [`hearth session list`](#hearth-session-list) | List the session index, most recently active first |
-| [`hearth session list find`](#hearth-session-list-find) | Search the session index by title, path or working directory |
-| [`hearth session find`](#hearth-session-find) | Search stored sessions by title, path or working directory |
-| [`hearth session show`](#hearth-session-show) | Show one session's index entry (title, turns, machine, path, size, status) |
-| [`hearth session restore`](#hearth-session-restore) | Restore chosen sessions (any unique id prefix) and take their lease |
-| [`hearth session scope`](#hearth-session-scope) | Which local sessions are yours (shared accounts: only those run inside your workspace are uploaded) |
-| [`hearth session scope add`](#hearth-session-scope-add) | Also upload sessions run in these directories |
-| [`hearth session scope rm`](#hearth-session-scope-rm) | Stop uploading sessions of these directories |
-| [`hearth session scope all`](#hearth-session-scope-all) | Nobody else uses this account: upload every session |
-| [`hearth session scope mine-only`](#hearth-session-scope-mine-only) | Only upload sessions inside the workspace and added directories (default) |
-| [`hearth session scope prune`](#hearth-session-scope-prune) | Delete sessions on the server that ran outside the uploading machine's workspace (other people's, uploaded before scoping) |
-| [`hearth session touch`](#hearth-session-touch) | Mark a session as accessed (resets its expiry clock) |
-| [`hearth session pin`](#hearth-session-pin) | Never expire this session |
-| [`hearth session unpin`](#hearth-session-unpin) | Allow this session to expire again |
-| [`hearth session rm`](#hearth-session-rm) | Delete a session on the server (local files are kept) |
-| [`hearth session take`](#hearth-session-take) | Force-acquire the write lease (e.g. old machine was killed) |
-| [`hearth session handoff`](#hearth-session-handoff) | Print an agent-neutral Markdown hand-off of a session (continue it in any agent) |
-| [`hearth session revive`](#hearth-session-revive) | Allow a deleted session to be uploaded again from local files |
-| [`hearth push`](#hearth-push) | Upload all new session data once (use as k8s preStop hook) |
-| [`hearth agents`](#hearth-agents) | Which coding agents hearth integrates with (default: codex, claude) |
-| [`hearth agents list`](#hearth-agents-list) | Show supported and enabled agents |
-| [`hearth agents enable`](#hearth-agents-enable) | Enable an agent (synced setting) |
-| [`hearth agents home`](#hearth-agents-home) | Use a per-user config dir for an agent, e.g. '${WORKSPACE}/.codex' (synced) |
-| [`hearth agents pull`](#hearth-agents-pull) | Restore an agent on this machine: skills/agents, newest conversations, its CLI (setup restores only recently used agents) |
-| [`hearth agents isolate`](#hearth-agents-isolate) | Shared account: move your agent config and conversations into your workspace, so nobody else on the account uses your gateway login |
-| [`hearth agents where`](#hearth-agents-where) | Print the config dir an agent uses for you here (e.g. CODEX_HOME=$(hearth agents where codex)) |
-| [`hearth agents restart-app-server`](#hearth-agents-restart-app-server) | Stop your Codex app-servers that still use the CODEX_HOME from before Hearth switched it (Codex Desktop starts new ones) |
-| [`hearth agents disable`](#hearth-agents-disable) | Disable an agent |
-| [`hearth agents import`](#hearth-agents-import) | Import sessions of another agent into this agent (via its own converter) |
-| [`hearth backup`](#hearth-backup) | Choose what Hearth uploads (synced, .gitignore-like selection) |
-| [`hearth backup show`](#hearth-backup-show) | Print the selection file |
-| [`hearth backup edit`](#hearth-backup-edit) | Open the selection in $EDITOR (synced on the next library sync) |
-| [`hearth backup status`](#hearth-backup-status) | Show what the selection uploads from this machine |
-| [`hearth backup enable`](#hearth-backup-enable) | Upload a category: an agent (codex), agent.kind (claude.sessions), workspace, credentials |
-| [`hearth backup disable`](#hearth-backup-disable) | Stop uploading a category: an agent (codex), agent.kind (claude.sessions), workspace, credentials |
-| [`hearth backup add`](#hearth-backup-add) | Back up a file, directory or pattern |
-| [`hearth backup exclude`](#hearth-backup-exclude) | Never upload a file, directory or pattern |
+| [`hearth config`](#hearth-config) | Show the single settings file (skills, agents, tools, MCP, workspaces) |
+| [`hearth ssh`](#hearth-ssh) | SSH to your machines with Hearth managing the keys (no machine: list them) |
+| [`hearth ssh exec`](#hearth-ssh-exec) | Run a non-interactive command on another machine with structured output and timeout |
+| [`hearth ssh job`](#hearth-ssh-job) | Start and monitor detached background jobs on remote machines |
+| [`hearth ssh job start`](#hearth-ssh-job-start) | Start a detached background job on a remote machine |
+| [`hearth ssh job status`](#hearth-ssh-job-status) | Show whether a remote job is running and tail its output |
+| [`hearth ssh job logs`](#hearth-ssh-job-logs) | Read output logs from a remote job |
+| [`hearth ssh job list`](#hearth-ssh-job-list) | List remote background jobs on a machine |
+| [`hearth ssh job stop`](#hearth-ssh-job-stop) | Stop a running remote job |
+| [`hearth ssh enable`](#hearth-ssh-enable) | Accept SSH on this machine (default on Linux) |
+| [`hearth ssh disable`](#hearth-ssh-disable) | Stop accepting SSH on this machine (--all: on every machine of the account) |
+| [`hearth ssh authorize`](#hearth-ssh-authorize) | Also accept a key that is not a Hearth device (e.g. an existing laptop key) |
+| [`hearth ssh status`](#hearth-ssh-status) | This machine's sshd: running, address, accepted keys |
+| [`hearth ssh keys`](#hearth-ssh-keys) | Keys your machines accept |
+| [`hearth ssh unauthorize`](#hearth-ssh-unauthorize) | Remove a key added with authorize |
+| [`hearth ssh config`](#hearth-ssh-config) | Write Host entries for your machines into ~/.ssh/config (kept up to date by the daemon) |
+| [`hearth exec`](#hearth-exec) | Run a non-interactive command on another machine with structured output and timeout |
+| [`hearth cp`](#hearth-cp) | Copy files or directories between your machines, directly (parallel connections, resumable) |
+| [`hearth machine`](#hearth-machine) | Kinds of machines (H800, GB200, Mac, ...) with their own setup steps and working directory |
+| [`hearth machine list`](#hearth-machine-list) | List your machines, architecture and agent readiness |
+| [`hearth machine inspect`](#hearth-machine-inspect) | Show a machine's public health report |
+| [`hearth machine check`](#hearth-machine-check) | Check this machine's environment now and report it (the daemon does it every 5 minutes) |
+| [`hearth machine add`](#hearth-machine-add) | Add or update a profile (--here: match machines like this one) |
+| [`hearth machine install-command`](#hearth-machine-install-command) | Print a one-time command that installs hearth on a new machine and logs it in (30 minutes, once) |
+| [`hearth machine rm`](#hearth-machine-rm) | Remove a profile |
+| [`hearth machine use`](#hearth-machine-use) | Apply profiles to this machine even if they do not match (no names: clear) |
+| [`hearth machine facts`](#hearth-machine-facts) | Print the detected facts as JSON |
+| [`hearth device`](#hearth-device) | Manage devices |
+| [`hearth device list`](#hearth-device-list) | List devices |
+| [`hearth device rename`](#hearth-device-rename) | Name a machine (shown as name (host), its SSH host name); one argument: this machine; "" clears it |
+| [`hearth device revoke`](#hearth-device-revoke) | Revoke a device's access (rotate any credentials it had) |
 | [`hearth lib`](#hearth-lib) | Shared skills/agents/instructions library for all agents |
 | [`hearth lib import`](#hearth-lib-import) | Copy an agent's existing skills, agents and instructions into the library |
 | [`hearth lib sync`](#hearth-lib-sync) | Render the library into every agent (skills symlinked, agents converted) |
 | [`hearth lib push`](#hearth-lib-push) | Upload the library to your private space on the server |
 | [`hearth lib pull`](#hearth-lib-pull) | Download the library from the server and render it |
 | [`hearth lib status`](#hearth-lib-status) | List library contents |
-| [`hearth lib config`](#hearth-lib-config) | Show the single settings file (skills, agents, backup, tools, MCP, workspaces) |
+| [`hearth lib config`](#hearth-lib-config) | Show the single settings file (skills, agents, tools, MCP, workspaces) |
 | [`hearth lib skills-dir`](#hearth-lib-skills-dir) | Where the one copy of the skills is stored (default <library>/skills); saved in <library>/config.toml |
 | [`hearth lib search`](#hearth-lib-search) | Search skills the way the MCP tool does |
-| [`hearth lib stats`](#hearth-lib-stats) | Most used skills, last 30 days (MCP get_skill + session logs) |
+| [`hearth lib stats`](#hearth-lib-stats) | Most used skills, last 30 days (MCP get_skill) |
 | [`hearth lib usage`](#hearth-lib-usage) | Skill usage counts on the server (ranking: hearth lib stats --server) |
 | [`hearth lib usage prune`](#hearth-lib-usage-prune) | Delete the usage counts of deleted, renamed or test skills (default: every skill that no longer exists here) |
 | [`hearth lib resident`](#hearth-lib-resident) | Make the most used skills resident (server ranking across your machines) |
-| [`hearth lib mcp-install`](#hearth-lib-mcp-install) | Register the skill-search MCP server with Codex and Claude Code |
+| [`hearth lib mcp-install`](#hearth-lib-mcp-install) | Register the Hearth MCP server (skills + multi-machine control) with Codex, Claude Code and AGY |
 | [`hearth lib find`](#hearth-lib-find) | Search every source for shared skills and agents |
 | [`hearth lib link`](#hearth-lib-link) | Use a shared skill (or --agent) in every agent; from a team it follows the newest version (--pin / --version N freeze it) |
 | [`hearth lib unlink`](#hearth-lib-unlink) | Stop using a shared skill (or --agent) |
@@ -72,6 +63,15 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth lib source add git`](#hearth-lib-source-add-git) | Use a git repository of skills (skills/<name>/SKILL.md or a flat list) |
 | [`hearth lib source list`](#hearth-lib-source-list) | List sources in lookup order |
 | [`hearth lib source rm`](#hearth-lib-source-rm) | Remove a source |
+| [`hearth agents`](#hearth-agents) | Which coding agents hearth integrates with (default: codex, claude, agy) |
+| [`hearth agents list`](#hearth-agents-list) | Show supported and enabled agents |
+| [`hearth agents enable`](#hearth-agents-enable) | Enable an agent (synced setting) |
+| [`hearth agents home`](#hearth-agents-home) | Use a per-user config dir for an agent, e.g. '${WORKSPACE}/.codex' (synced) |
+| [`hearth agents pull`](#hearth-agents-pull) | Set up an agent on this machine: link skills/agents and register Hearth MCP |
+| [`hearth agents isolate`](#hearth-agents-isolate) | Shared account: move your agent config and conversations into your workspace, so nobody else on the account uses your gateway login |
+| [`hearth agents where`](#hearth-agents-where) | Print the config dir an agent uses for you here (e.g. CODEX_HOME=$(hearth agents where codex)) |
+| [`hearth agents restart-app-server`](#hearth-agents-restart-app-server) | Stop your Codex app-servers that still use the CODEX_HOME from before Hearth switched it (Codex Desktop starts new ones) |
+| [`hearth agents disable`](#hearth-agents-disable) | Disable an agent |
 | [`hearth team`](#hearth-team) | Teams: share skills and agents with colleagues (create, invite, join, share) |
 | [`hearth team create`](#hearth-team-create) | Create a team (you become owner); then invite people with hearth team invite |
 | [`hearth team list`](#hearth-team-list) | Teams you belong to or can read, with how many skills and agents each shares |
@@ -117,15 +117,6 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth tools install`](#hearth-tools-install) | Install missing or mismatched tools from the manifest |
 | [`hearth tools list`](#hearth-tools-list) | Manifest versus this machine |
 | [`hearth tools rm`](#hearth-tools-rm) | Remove a tool from the manifest |
-| [`hearth machine`](#hearth-machine) | Kinds of machines (H800, GB200, Mac, ...) with their own setup steps and working directory |
-| [`hearth machine list`](#hearth-machine-list) | List your machines, architecture and agent readiness |
-| [`hearth machine inspect`](#hearth-machine-inspect) | Show a machine's public health report |
-| [`hearth machine check`](#hearth-machine-check) | Check this machine's environment now and report it (the daemon does it every 5 minutes) |
-| [`hearth machine add`](#hearth-machine-add) | Add or update a profile (--here: match machines like this one) |
-| [`hearth machine install-command`](#hearth-machine-install-command) | Print a one-time command that installs hearth on a new machine and logs it in (30 minutes, once) |
-| [`hearth machine rm`](#hearth-machine-rm) | Remove a profile |
-| [`hearth machine use`](#hearth-machine-use) | Apply profiles to this machine even if they do not match (no names: clear) |
-| [`hearth machine facts`](#hearth-machine-facts) | Print the detected facts as JSON |
 | [`hearth secret`](#hearth-secret) | End-to-end encrypted credentials (tokens, config files, keys) |
 | [`hearth secret set`](#hearth-secret-set) | Store a secret (value from --file, stdin, or a hidden prompt) |
 | [`hearth secret restore`](#hearth-secret-restore) | Write file secrets back to their paths (mode 0600); names: only those |
@@ -137,18 +128,14 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth secret clean`](#hearth-secret-clean) | Remove the credential files written on demand (hearth secret use, prepare_credentials) now |
 | [`hearth up`](#hearth-up) | After a container restart: start the sync daemon and recipe services |
 | [`hearth init`](#hearth-init) | Make a directory your hearth workspace (state in <dir>/.hearth; --move-login brings the login of ~/.hearth) |
-| [`hearth daemon`](#hearth-daemon) | Continuously sync session files in the foreground (flushes on SIGTERM) |
+| [`hearth daemon`](#hearth-daemon) | Continuously sync skills library, SSH connectivity, and machine heartbeat in the foreground |
 | [`hearth daemon start`](#hearth-daemon-start) | Start the daemon in the background |
-| [`hearth daemon stop`](#hearth-daemon-stop) | Stop the background daemon (it flushes first) |
+| [`hearth daemon stop`](#hearth-daemon-stop) | Stop the background daemon |
 | [`hearth daemon status`](#hearth-daemon-status) | Show whether the daemon is running |
 | [`hearth self-update`](#hearth-self-update) | Replace this binary with the server's build for this platform (checksum verified) |
 | [`hearth login`](#hearth-login) | Log in and register this machine as a device |
 | [`hearth logout`](#hearth-logout) | Remove local credentials and cached vault key |
 | [`hearth whoami`](#hearth-whoami) | Show the local identity and this workspace's hearth login |
-| [`hearth device`](#hearth-device) | Manage devices |
-| [`hearth device list`](#hearth-device-list) | List devices |
-| [`hearth device rename`](#hearth-device-rename) | Name a machine (shown as name (host), its SSH host name; an offline machine's name continues that machine); one argument: this machine; "" clears it |
-| [`hearth device revoke`](#hearth-device-revoke) | Revoke a device's access (rotate any credentials it had) |
 | [`hearth passwd`](#hearth-passwd) | Change the master password (other devices keep working) |
 | [`hearth recover`](#hearth-recover) | Reset a forgotten password with a Recovery Key (signs out devices) or an administrator reset code |
 | [`hearth recovery-key`](#hearth-recovery-key) | Manage the account recovery key |
@@ -167,7 +154,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth server admin enable`](#hearth-server-admin-enable) | Re-enable a disabled account, or approve one waiting (registration approval) |
 | [`hearth server admin quota`](#hearth-server-admin-quota) | Set an account's storage quota (e.g. 20GiB) |
 | [`hearth server admin revoke-devices`](#hearth-server-admin-revoke-devices) | Log out every device of an account (e.g. after a leaked password) |
-| [`hearth server admin delete-user`](#hearth-server-admin-delete-user) | Delete an account and all its sessions, library and secrets |
+| [`hearth server admin delete-user`](#hearth-server-admin-delete-user) | Delete an account and all its library, secrets and data |
 | [`hearth server admin recovery-keygen`](#hearth-server-admin-recovery-keygen) | Create an offline operator recovery key and print the public key for users |
 | [`hearth server admin reset-password`](#hearth-server-admin-reset-password) | Issue a 30-minute bearer reset code for an enrolled account |
 | [`hearth server admin grant`](#hearth-server-admin-grant) | Make an account an admin of this server (it gets the administration pages in the Hearth app and can use hearth app admin-call) |
@@ -175,7 +162,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth server admin admins`](#hearth-server-admin-admins) | List admins |
 | [`hearth server admin invites`](#hearth-server-admin-invites) | List invites (create with `hearth server invite`) |
 | [`hearth server admin invites revoke`](#hearth-server-admin-invites-revoke) | Revoke an unused invite |
-| [`hearth server admin gc`](#hearth-server-admin-gc) | Run session expiry now and delete orphaned blobs |
+| [`hearth server admin gc`](#hearth-server-admin-gc) | Run expiry pass and delete orphaned blobs |
 | [`hearth server start`](#hearth-server-start) | Run the server in the background under a supervisor (restarts it if it exits or hangs; rotated log) |
 | [`hearth server stop`](#hearth-server-stop) | Stop the supervised server (graceful) |
 | [`hearth server restart`](#hearth-server-restart) | Restart the supervised server with the flags it was started with |
@@ -195,9 +182,6 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth app install`](#hearth-app-install) | Install (or update) the menu bar app from your server into ~/Applications and start it |
 | [`hearth app open`](#hearth-app-open) | Start the menu bar app |
 | [`hearth app uninstall`](#hearth-app-uninstall) | Quit and remove the menu bar app |
-| [`hearth codex-import`](#hearth-codex-import) | Import Claude Code sessions into Codex (alias for `agent import codex --from claude`) |
-| [`hearth codex-threads`](#hearth-codex-threads) | Make restored sessions show up in Codex Desktop (index threads, names, sidebar sections) |
-| [`hearth cp`](#hearth-cp) | Copy files or directories between your machines, directly (parallel connections, resumable) |
 | [`hearth docs`](#hearth-docs) | Documentation: how to install the agents' software (env), the command reference (cli) |
 | [`hearth docs env`](#hearth-docs-env) | How to install and check Node, Codex CLI, Claude Code and codex-mixin, plus your organisation's notes from the server |
 | [`hearth docs cli`](#hearth-docs-cli) | Print the command reference as Markdown |
@@ -208,21 +192,10 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth identity enable`](#hearth-identity-enable) | Upload the platform unlock now (normally automatic) |
 | [`hearth identity disable`](#hearth-identity-disable) | Stop allowing passwordless login for this account |
 | [`hearth identity status`](#hearth-identity-status) | Show whether a platform credential is available on this machine |
-| [`hearth mcp`](#hearth-mcp) | Serve skill search over MCP on stdio (search_skills, get_skill, list_skills) |
-| [`hearth memory`](#hearth-memory) | Long-term memory shared by your agents and machines: remember, forget, list, index, hooks |
-| [`hearth memory remember`](#hearth-memory-remember) | Add to key memory, which all your agents get at session start (end-to-end encrypted; 6 KB in all) |
-| [`hearth memory forget`](#hearth-memory-forget) | Forget a remembered fact (id f:… from hearth memory list) |
-| [`hearth memory list`](#hearth-memory-list) | Key memory: what all your agents get at session start |
-| [`hearth memory tidy`](#hearth-memory-tidy) | Review key memory with your agent: entries to check, rewrite, merge or forget (changes nothing) |
-| [`hearth memory index`](#hearth-memory-index) | Bring the local memory index up to date now (the background sync does it every 5 min) |
-| [`hearth memory status`](#hearth-memory-status) | What the memory holds here, and the agent hooks |
-| [`hearth memory hooks`](#hearth-memory-hooks) | Hooks that add key memory and relevant memories to Codex, Claude Code and Comate sessions |
-| [`hearth memory hooks on`](#hearth-memory-hooks-on) | Install the hooks (default) |
-| [`hearth memory hooks off`](#hearth-memory-hooks-off) | Remove the hooks (recall stays available as a command and MCP tool) |
+| [`hearth mcp`](#hearth-mcp) | Serve centralized skill search and multi-machine remote control over MCP on stdio |
 | [`hearth onboard`](#hearth-onboard) | Machine setup status and next steps (used by the hearth agent skill) |
 | [`hearth onboard status`](#hearth-onboard-status) | What is set up on this machine and what to do next |
 | [`hearth onboard install-skill`](#hearth-onboard-install-skill) | Install the hearth skill into every agent on this machine (--print shows it) |
-| [`hearth recall`](#hearth-recall) | Search long-term memory: your conversations on every machine and agent, remembered facts, agents' notes (local, milliseconds) |
 | [`hearth register`](#hearth-register) | Create an account (prints a one-time recovery key) |
 | [`hearth save`](#hearth-save) | Run every capture step now (the daemon also runs them on schedule) |
 | [`hearth shell`](#hearth-shell) | Your own lines of ~/.bashrc / ~/.zshrc / ~/.bash_aliases, kept encrypted for new machines ([shell] in config.toml) |
@@ -230,14 +203,6 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth shell save`](#hearth-shell-save) | Upload the changed rc files now (the background sync does it every 20 min) |
 | [`hearth shell restore`](#hearth-shell-restore) | Write the stored lines as snippets in <hearth home>/shell and source them from the rc files (setup does this; --dry-run shows them) |
 | [`hearth shell uninstall`](#hearth-shell-uninstall) | Take Hearth's lines out of this machine's rc files (the stored copy stays; stop syncing: [shell] sync = false) |
-| [`hearth ssh`](#hearth-ssh) | SSH to your machines with Hearth managing the keys (no machine: list them) |
-| [`hearth ssh enable`](#hearth-ssh-enable) | Accept SSH on this machine (default on Linux) |
-| [`hearth ssh disable`](#hearth-ssh-disable) | Stop accepting SSH on this machine (--all: on every machine of the account) |
-| [`hearth ssh authorize`](#hearth-ssh-authorize) | Also accept a key that is not a Hearth device (e.g. an existing laptop key) |
-| [`hearth ssh status`](#hearth-ssh-status) | This machine's sshd: running, address, accepted keys |
-| [`hearth ssh keys`](#hearth-ssh-keys) | Keys your machines accept |
-| [`hearth ssh unauthorize`](#hearth-ssh-unauthorize) | Remove a key added with authorize |
-| [`hearth ssh config`](#hearth-ssh-config) | Write Host entries for your machines into ~/.ssh/config (kept up to date by the daemon) |
 | [`hearth transfer`](#hearth-transfer) | Copy large directories between storage systems with a DataTool-compatible service (asynchronous, server-side) |
 | [`hearth transfer meta`](#hearth-transfer-meta) | What the service can copy: storages, allowed directions, path hints, defaults and limits |
 | [`hearth transfer submit`](#hearth-transfer-submit) | Submit a copy task (shows the plan and asks first) |
@@ -247,7 +212,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 
 ## hearth setup
 
-Log in, restore the newest conversations, skills and credentials, and start background sync (new machine)
+Log in, sync skills and machine configuration, enable SSH, and start background sync (new machine)
 
 ```text
 hearth setup [flags]
@@ -257,8 +222,7 @@ Flags:
       --ca-cert string             PEM certificate to trust for a self-signed server
       --device string              device name (default: hostname)
       --email string               account email (default: this machine's local identity, as hearth login)
-      --force[=true|false]         overwrite local session files that differ from the server
-      --full[=true|false]          restore everything now (credentials, conversations, shell lines, agent setup) instead of on demand
+      --full[=true|false]          restore everything now (credentials, shell lines, agent setup) instead of on demand
       --insecure[=true|false]      allow plain HTTP to a non-loopback server
       --invite string              invite code: create the account first (first machine only)
       --new[=true|false]           create the account first (first machine only; servers in invite mode also need --invite)
@@ -267,7 +231,6 @@ Flags:
       --no-import[=true|false]     do not record this machine for new ones (its skills and agents, new setup items, shell lines)
       --no-register[=true|false]   never create the account; fail when the login does not exist
       --server string              server URL (default: this login's, $HEARTH_SERVER, or the server hearth was installed from)
-      --sessions int               restore this many most recently active conversations (0 = all; a new machine restores none unless given) (default 10)
       --switch[=true|false]        replace an existing login to another account or server
       --team string                join a team with this invite code, or create a team of this name (asked in a terminal when you have none)
       --token string               one-time install token from an install command (the Hearth app, hearth machine install-command): log in without the password (works once, 30 minutes) [$HEARTH_INSTALL_TOKEN]
@@ -284,28 +247,9 @@ Flags:
       --json[=true|false]   machine-readable (onboard status plus the daemon heartbeat)
 ```
 
-## hearth restore
-
-Restores the newest conversations (by last activity, newest first; default 10) and every memory note.
-Use --last N for more, --all for everything, `hearth session list` to see them all,
-or pass one or more ids (any unique prefix) to restore just those.
-
-```text
-hearth restore [session-id ...] [flags]
-
-Flags:
-      --agent string                  only restore sessions of this agent (codex, claude)
-      --all[=true|false]              restore every conversation
-      --force[=true|false]            overwrite local files that differ from the server copy
-      --include-online[=true|false]   also restore conversations last written on machines that are still online (left out by default)
-  -n, --last int                      restore the N most recently active conversations (default 10)
-  -i, --pick[=true|false]             choose the conversations from a numbered list (default in a terminal)
-  -y, --yes[=true|false]              do not ask: restore the newest N right away
-```
-
 ## hearth config
 
-Show the single settings file (skills, agents, backup, tools, MCP, workspaces)
+Show the single settings file (skills, agents, tools, MCP, workspaces)
 
 ```text
 hearth config [flags]
@@ -314,377 +258,341 @@ Flags:
       --edit[=true|false]   open the file in $EDITOR
 ```
 
-## hearth session
+## hearth ssh
 
-Manage synced sessions
+Every Linux machine of your account accepts SSH from your own devices: Hearth gives each device a key,
+keeps the public keys (plus each device's ~/.ssh/id_*.pub) end-to-end encrypted, writes the keys of your
+active devices into a marked block of ~/.ssh/authorized_keys, and runs the system sshd the way it is set
+up by hand on GPU containers (public keys only, the machine's own addresses only, port 8022; an sshd already listening
+there is used as it is). Revoking a device removes its keys everywhere within a minute.
+
+  hearth ssh                 machines you can reach
+  hearth ssh <machine>       log in (part of the name is enough)
+  hearth ssh exec <machine> -- <cmd>     run a command with structured output & timeout
+  hearth ssh job start <machine> -- <cmd>  run & monitor a detached background job
+  hearth ssh -t <machine> -- <command>   run a command that needs a terminal (QR-code login)
+  hearth ssh config          Host entries in ~/.ssh/config (VS Code / Cursor Remote-SSH, scp, rsync)
 
 ```text
-hearth session
-```
-
-## hearth session list
-
-Lists the searchable index of stored sessions: title, turns, last write, machine, size, status. Filter with --search (title, path, cwd) and --host. Restore chosen ones with `hearth restore <id>...`.
-
-```text
-hearth session list [flags]
+hearth ssh [machine] [-- command ...] [flags]
 
 Flags:
-      --agent string         filter by agent
-      --files[=true|false]   also list backed-up files and memory notes (default: conversations only)
-      --host string          filter by machine or device
-      --json[=true|false]    print the index as JSON
-  -n, --limit int            show the N most recently active sessions (0 = all) (default 20)
-  -s, --search string        match title, path or working directory
-      --status string        filter by status (active, expired)
-  -w, --wide[=true|false]    show full titles (no cut to the terminal width)
+  -t, --tty[=true|false]   give the command a terminal (logins that show a QR code or ask questions): hearth ssh -t <machine> -- <command>
 ```
 
-## hearth session list find
+## hearth ssh exec
 
-Search the session index by title, path or working directory
+Executes a command on another Hearth machine over managed SSH (direct or relay automatically),
+with optional working directory, timeout, and environment variables.
 
-```text
-hearth session list find <query>
-```
-
-## hearth session find
-
-Search stored sessions by title, path or working directory
+  hearth exec gpu-a -- nvidia-smi
+  hearth exec gpu-a --cwd /workspace/app --timeout 120 -- pytest -q
+  hearth ssh exec gpu-a --json -- uname -a
 
 ```text
-hearth session find <query> [flags]
+hearth ssh exec <machine> -- <command...> [flags]
 
 Flags:
-      --agent string         filter by agent
-      --files[=true|false]   also list backed-up files and memory notes (default: conversations only)
-      --host string          filter by machine or device
-      --json[=true|false]    print the index as JSON
-  -n, --limit int            show the N most recently active matches (0 = all) (default 20)
-      --status string        filter by status (active, expired)
-  -w, --wide[=true|false]    show full titles (no cut to the terminal width)
+      --cwd string          working directory on the target machine
+  -e, --env stringArray     environment variable KEY=VALUE (repeatable)
+      --json[=true|false]   output structured JSON
+      --max-bytes int       max stdout/stderr bytes to capture (default 32768)
+      --timeout int         timeout in seconds (max 600) (default 60)
 ```
 
-## hearth session show
+## hearth ssh job
 
-Show one session's index entry (title, turns, machine, path, size, status)
+Start and monitor detached background jobs on remote machines
 
 ```text
-hearth session show <session-id>
+hearth ssh job
 ```
 
-## hearth session restore
+## hearth ssh job start
 
-Restore chosen sessions (any unique id prefix) and take their lease
+Start a detached background job on a remote machine
 
 ```text
-hearth session restore <session-id> [session-id ...] [flags]
+hearth ssh job start <machine> -- <command...> [flags]
 
 Flags:
-      --force[=true|false]   overwrite local files that differ from the server copy
+      --cwd string        working directory on the target machine
+  -e, --env stringArray   environment variable KEY=VALUE (repeatable)
+      --id string         optional custom job id
 ```
 
-## hearth session scope
+## hearth ssh job status
 
-Which local sessions are yours (shared accounts: only those run inside your workspace are uploaded)
-
-```text
-hearth session scope
-```
-
-## hearth session scope add
-
-Also upload sessions run in these directories
+Show whether a remote job is running and tail its output
 
 ```text
-hearth session scope add <dir>...
-```
-
-## hearth session scope rm
-
-Stop uploading sessions of these directories
-
-```text
-hearth session scope rm <dir>...
-```
-
-## hearth session scope all
-
-Nobody else uses this account: upload every session
-
-```text
-hearth session scope all
-```
-
-## hearth session scope mine-only
-
-Only upload sessions inside the workspace and added directories (default)
-
-```text
-hearth session scope mine-only
-```
-
-## hearth session scope prune
-
-Delete sessions on the server that ran outside the uploading machine's workspace (other people's, uploaded before scoping)
-
-```text
-hearth session scope prune [flags]
+hearth ssh job status <machine> <job-id> [flags]
 
 Flags:
-      --keep strings       directories whose sessions are yours after all (repeatable)
-      --yes[=true|false]   delete them
+      --tail int   trailing log lines to show (default 40)
 ```
 
-## hearth session touch
+## hearth ssh job logs
 
-Mark a session as accessed (resets its expiry clock)
-
-```text
-hearth session touch <id>
-```
-
-## hearth session pin
-
-Never expire this session
+Read output logs from a remote job
 
 ```text
-hearth session pin <id>
-```
-
-## hearth session unpin
-
-Allow this session to expire again
-
-```text
-hearth session unpin <id>
-```
-
-## hearth session rm
-
-Delete a session on the server (local files are kept)
-
-```text
-hearth session rm <id>
-```
-
-## hearth session take
-
-Force-acquire the write lease (e.g. old machine was killed)
-
-```text
-hearth session take <id>
-```
-
-## hearth session handoff
-
-Print an agent-neutral Markdown hand-off of a session (continue it in any agent)
-
-```text
-hearth session handoff <id>
-```
-
-## hearth session revive
-
-Allow a deleted session to be uploaded again from local files
-
-```text
-hearth session revive <full-id>
-```
-
-## hearth push
-
-Upload all new session data once (use as k8s preStop hook)
-
-```text
-hearth push
-```
-
-## hearth agents
-
-Which coding agents hearth integrates with (default: codex, claude)
-
-```text
-hearth agents
-```
-
-## hearth agents list
-
-Show supported and enabled agents
-
-```text
-hearth agents list
-```
-
-## hearth agents enable
-
-Enable an agent (synced setting)
-
-```text
-hearth agents enable <agent>
-```
-
-## hearth agents home
-
-Use a per-user config dir for an agent, e.g. '${WORKSPACE}/.codex' (synced)
-
-```text
-hearth agents home <agent> <dir>
-```
-
-## hearth agents pull
-
-Restore an agent on this machine: skills/agents, newest conversations, its CLI (setup restores only recently used agents)
-
-```text
-hearth agents pull <agent> [flags]
+hearth ssh job logs <machine> <job-id> [flags]
 
 Flags:
-      --last int   restore this many newest conversations (0 = all) (default 10)
+      --offset int   byte offset for incremental log reads
+      --tail int     trailing log lines to show (default 100)
 ```
 
-## hearth agents isolate
+## hearth ssh job list
 
-On an account several people share, ~/.codex is the config every Codex
-session falls back to. If your codex-mixin gateway and client key are there,
-everyone whose shell does not set CODEX_HOME uses your login.
-
-isolate copies your config (skills, rules, plugins, MCP servers, model
-settings) and your conversations (the session scope decides which are yours)
-to <home>/agent-homes/codex (inside your Hearth home: per machine, and apart
-from the workspace's project .codex), has codex-mixin connect the new home with a client key
-of its own, makes this machine's Hearth sessions use it, then hands the shared
-default back to codex-mixin (uninstall-codex; else the gateway provider and
-key are removed). A backup of the shared default's config goes to
-<home>/backup. Other people's conversations stay where they are.
+List remote background jobs on a machine
 
 ```text
-hearth agents isolate <codex|claude> [flags]
+hearth ssh job list <machine>
+```
+
+## hearth ssh job stop
+
+Stop a running remote job
+
+```text
+hearth ssh job stop <machine> <job-id> [flags]
 
 Flags:
-      --dir string         new home (default <hearth home>/agent-homes/<agent>)
-  -y, --yes[=true|false]   do not ask
+      --force[=true|false]   escalate to SIGKILL if still running
 ```
 
-## hearth agents where
+## hearth ssh enable
 
-Print the config dir an agent uses for you here (e.g. CODEX_HOME=$(hearth agents where codex))
-
-```text
-hearth agents where <agent>
-```
-
-## hearth agents restart-app-server
-
-Codex Desktop starts a long-running codex app-server on a remote machine and
-it keeps the CODEX_HOME of the session that started it. After Hearth changes
-your agent home (hearth agents isolate, a new identity block), those servers
-still use the old home until they restart. This stops the ones of your
-sessions (HEARTH_USER) whose CODEX_HOME is the account-wide ~/.codex or a home
-Hearth set before; other people's processes are not touched.
+Accept SSH on this machine (default on Linux)
 
 ```text
-hearth agents restart-app-server [flags]
+hearth ssh enable [flags]
 
 Flags:
-  -y, --yes[=true|false]   do not ask
+      --all[=true|false]   every machine of the account (synced setting)
 ```
 
-## hearth agents disable
+## hearth ssh disable
 
-Disable an agent
-
-```text
-hearth agents disable <agent>
-```
-
-## hearth agents import
-
-Uses the target agent's own importer (e.g. Codex's externalAgentConfig/import)
-so format details stay owned by that agent. Arguments are transcript files or hearth
-session ids (restored first). With none, imports what the target agent detects for
-the current directory.
+Stop accepting SSH on this machine (--all: on every machine of the account)
 
 ```text
-hearth agents import <agent> [session-file | hearth-session-id ...] [flags]
+hearth ssh disable [flags]
 
 Flags:
-      --dry-run[=true|false]   only show what would be imported
-      --from string            source agent to import from (default "claude")
+      --all[=true|false]   every machine of the account (synced setting)
 ```
 
-## hearth backup
+## hearth ssh authorize
 
-The selection lives in your synced config.toml ([backup] include/exclude), so every machine
-follows the same choices. Lines select: @category, paths (~/ = home,
-${WORKSPACE}/ = workspace, * ** ? wildcards, trailing / for directories);
-"!" lines exclude and win over everything.
-
-Categories: @<agent> and @<agent>.sessions / @<agent>.memory (e.g. @codex,
-!@claude.sessions; the most specific line wins), @workspace @credentials,
-and @sessions / @memory as fallbacks for agents without a line.
+Also accept a key that is not a Hearth device (e.g. an existing laptop key)
 
 ```text
-hearth backup
-```
-
-## hearth backup show
-
-Print the selection file
-
-```text
-hearth backup show
-```
-
-## hearth backup edit
-
-Open the selection in $EDITOR (synced on the next library sync)
-
-```text
-hearth backup edit
-```
-
-## hearth backup status
-
-Show what the selection uploads from this machine
-
-```text
-hearth backup status [flags]
+hearth ssh authorize <public key | file> [flags]
 
 Flags:
-      --all[=true|false]   list every file, selected or not
+      --name string   a name for the key (default: its comment)
 ```
 
-## hearth backup enable
+## hearth ssh status
 
-Upload a category: an agent (codex), agent.kind (claude.sessions), workspace, credentials
+This machine's sshd: running, address, accepted keys
 
 ```text
-hearth backup enable <category>
+hearth ssh status
 ```
 
-## hearth backup disable
+## hearth ssh keys
 
-Stop uploading a category: an agent (codex), agent.kind (claude.sessions), workspace, credentials
+Keys your machines accept
 
 ```text
-hearth backup disable <category>
+hearth ssh keys
 ```
 
-## hearth backup add
+## hearth ssh unauthorize
 
-Back up a file, directory or pattern
+Remove a key added with authorize
 
 ```text
-hearth backup add <path-or-pattern> [...]
+hearth ssh unauthorize <id|name>
 ```
 
-## hearth backup exclude
+## hearth ssh config
 
-Never upload a file, directory or pattern
+Write Host entries for your machines into ~/.ssh/config (kept up to date by the daemon)
 
 ```text
-hearth backup exclude <path-or-pattern> [...]
+hearth ssh config
+```
+
+## hearth exec
+
+Executes a command on another Hearth machine over managed SSH (direct or relay automatically),
+with optional working directory, timeout, and environment variables.
+
+  hearth exec gpu-a -- nvidia-smi
+  hearth exec gpu-a --cwd /workspace/app --timeout 120 -- pytest -q
+  hearth ssh exec gpu-a --json -- uname -a
+
+```text
+hearth exec <machine> -- <command...> [flags]
+
+Flags:
+      --cwd string          working directory on the target machine
+  -e, --env stringArray     environment variable KEY=VALUE (repeatable)
+      --json[=true|false]   output structured JSON
+      --max-bytes int       max stdout/stderr bytes to capture (default 32768)
+      --timeout int         timeout in seconds (max 600) (default 60)
+```
+
+## hearth cp
+
+Copies a file or a directory to, from or between your machines. The control channel goes over
+Hearth's SSH; the data goes straight between the two machines over parallel TCP connections,
+encrypted with a key that only went through SSH (never through the Hearth server). Large files
+travel in chunks over every connection at once; an interrupted copy resumes when run again; files
+whose size and time already match are skipped. When the machines cannot connect directly in either
+direction, the data goes through SSH port forwards. When both see the target on a shared disk,
+it is copied there directly.
+
+  hearth cp ./ckpt gpu-a:/data/            push into /data/ckpt on gpu-a
+  hearth cp gpu-a:/data/ckpt .              pull
+  hearth cp gpu-a:/data/ckpt gpu-b:/data/   between two machines (straight from gpu-a to gpu-b)
+
+A target that is an existing directory or ends in / receives the source inside it (like cp -r).
+
+```text
+hearth cp <[machine:]source> <[machine:]target> [flags]
+
+Flags:
+      --compress string           zstd per chunk, kept where it helps: auto (across regions), on, off (default "auto")
+      --force[=true|false]        copy files even when their size and time match
+  -n, --no-clobber[=true|false]   keep files that already exist at the target
+  -q, --quiet[=true|false]        no progress
+  -j, --streams int               parallel data connections (default: 16 nearby, up to 64 across regions)
+```
+
+## hearth machine
+
+Profiles live in the synced library (library/machines.toml) and match machines by os, arch, gpu,
+hostname or label ($HEARTH_LABELS). Recipe steps without conditions run everywhere (common habits);
+steps with when = { profile = "h800" } (or gpu / arch / os / hostname / label) only where they match.
+A profile's workspace becomes ${WORKSPACE} on matching machines unless `hearth init` set one.
+
+```text
+hearth machine
+```
+
+## hearth machine list
+
+List your machines, architecture and agent readiness
+
+```text
+hearth machine list [flags]
+
+Flags:
+      --all[=true|false]    also revoked machines
+      --json[=true|false]   machine-readable (the macOS menu bar app reads it)
+```
+
+## hearth machine inspect
+
+Show a machine's public health report
+
+```text
+hearth machine inspect <machine>
+```
+
+## hearth machine check
+
+Check this machine's environment now and report it (the daemon does it every 5 minutes)
+
+```text
+hearth machine check
+```
+
+## hearth machine add
+
+Add or update a profile (--here: match machines like this one)
+
+```text
+hearth machine add <name> [flags]
+
+Flags:
+      --description string     description
+      --here[=true|false]      match machines like this one (by GPU model, else OS and architecture)
+      --match stringToString   conditions, e.g. --match gpu=h800,h100 --match arch=x86_64 (keys: os, arch, gpu, hostname, label) (default [])
+      --workspace string       working directory on these machines, e.g. /mnt/ssd/$USER/work
+```
+
+## hearth machine install-command
+
+Print a one-time command that installs hearth on a new machine and logs it in (30 minutes, once)
+
+```text
+hearth machine install-command [flags]
+
+Flags:
+      --json[=true|false]   machine-readable (the macOS menu bar app reads it)
+```
+
+## hearth machine rm
+
+Remove a profile
+
+```text
+hearth machine rm <name>
+```
+
+## hearth machine use
+
+Apply profiles to this machine even if they do not match (no names: clear)
+
+```text
+hearth machine use [name...]
+```
+
+## hearth machine facts
+
+Print the detected facts as JSON
+
+```text
+hearth machine facts
+```
+
+## hearth device
+
+Manage devices
+
+```text
+hearth device
+```
+
+## hearth device list
+
+List devices
+
+```text
+hearth device list
+```
+
+## hearth device rename
+
+Name a machine (shown as name (host), its SSH host name); one argument: this machine; "" clears it
+
+```text
+hearth device rename [<machine>] <name>
+```
+
+## hearth device revoke
+
+Revoke a device's access (rotate any credentials it had)
+
+```text
+hearth device revoke <id>
 ```
 
 ## hearth lib
@@ -751,7 +659,7 @@ hearth lib status
 
 ## hearth lib config
 
-Show the single settings file (skills, agents, backup, tools, MCP, workspaces)
+Show the single settings file (skills, agents, tools, MCP, workspaces)
 
 ```text
 hearth lib config [flags]
@@ -784,7 +692,7 @@ Flags:
 
 ## hearth lib stats
 
-Most used skills, last 30 days (MCP get_skill + session logs)
+Most used skills, last 30 days (MCP get_skill)
 
 ```text
 hearth lib stats [flags]
@@ -830,7 +738,7 @@ Flags:
 
 ## hearth lib mcp-install
 
-Register the skill-search MCP server with Codex and Claude Code
+Register the Hearth MCP server (skills + multi-machine control) with Codex, Claude Code and AGY
 
 ```text
 hearth lib mcp-install
@@ -963,6 +871,101 @@ Remove a source
 
 ```text
 hearth lib source rm <name>
+```
+
+## hearth agents
+
+Which coding agents hearth integrates with (default: codex, claude, agy)
+
+```text
+hearth agents
+```
+
+## hearth agents list
+
+Show supported and enabled agents
+
+```text
+hearth agents list
+```
+
+## hearth agents enable
+
+Enable an agent (synced setting)
+
+```text
+hearth agents enable <agent>
+```
+
+## hearth agents home
+
+Use a per-user config dir for an agent, e.g. '${WORKSPACE}/.codex' (synced)
+
+```text
+hearth agents home <agent> <dir>
+```
+
+## hearth agents pull
+
+Set up an agent on this machine: link skills/agents and register Hearth MCP
+
+```text
+hearth agents pull <agent>
+```
+
+## hearth agents isolate
+
+On an account several people share, ~/.codex is the config every Codex
+session falls back to. If your codex-mixin gateway and client key are there,
+everyone whose shell does not set CODEX_HOME uses your login.
+
+isolate copies your config (skills, rules, plugins, MCP servers, model
+settings) and your conversations (the session scope decides which are yours)
+to <home>/agent-homes/codex (inside your Hearth home: per machine, and apart
+from the workspace's project .codex), has codex-mixin connect the new home with a client key
+of its own, makes this machine's Hearth sessions use it, then hands the shared
+default back to codex-mixin (uninstall-codex; else the gateway provider and
+key are removed). A backup of the shared default's config goes to
+<home>/backup. Other people's conversations stay where they are.
+
+```text
+hearth agents isolate <codex|claude> [flags]
+
+Flags:
+      --dir string         new home (default <hearth home>/agent-homes/<agent>)
+  -y, --yes[=true|false]   do not ask
+```
+
+## hearth agents where
+
+Print the config dir an agent uses for you here (e.g. CODEX_HOME=$(hearth agents where codex))
+
+```text
+hearth agents where <agent>
+```
+
+## hearth agents restart-app-server
+
+Codex Desktop starts a long-running codex app-server on a remote machine and
+it keeps the CODEX_HOME of the session that started it. After Hearth changes
+your agent home (hearth agents isolate, a new identity block), those servers
+still use the old home until they restart. This stops the ones of your
+sessions (HEARTH_USER) whose CODEX_HOME is the account-wide ~/.codex or a home
+Hearth set before; other people's processes are not touched.
+
+```text
+hearth agents restart-app-server [flags]
+
+Flags:
+  -y, --yes[=true|false]   do not ask
+```
+
+## hearth agents disable
+
+Disable an agent
+
+```text
+hearth agents disable <agent>
 ```
 
 ## hearth team
@@ -1444,94 +1447,6 @@ Remove a tool from the manifest
 hearth tools rm <name>
 ```
 
-## hearth machine
-
-Profiles live in the synced library (library/machines.toml) and match machines by os, arch, gpu,
-hostname or label ($HEARTH_LABELS). Recipe steps without conditions run everywhere (common habits);
-steps with when = { profile = "h800" } (or gpu / arch / os / hostname / label) only where they match.
-A profile's workspace becomes ${WORKSPACE} on matching machines unless `hearth init` set one.
-
-```text
-hearth machine
-```
-
-## hearth machine list
-
-List your machines, architecture and agent readiness
-
-```text
-hearth machine list [flags]
-
-Flags:
-      --all[=true|false]    also revoked machines
-      --json[=true|false]   machine-readable (the macOS menu bar app reads it)
-```
-
-## hearth machine inspect
-
-Show a machine's public health report
-
-```text
-hearth machine inspect <machine>
-```
-
-## hearth machine check
-
-Check this machine's environment now and report it (the daemon does it every 5 minutes)
-
-```text
-hearth machine check
-```
-
-## hearth machine add
-
-Add or update a profile (--here: match machines like this one)
-
-```text
-hearth machine add <name> [flags]
-
-Flags:
-      --description string     description
-      --here[=true|false]      match machines like this one (by GPU model, else OS and architecture)
-      --match stringToString   conditions, e.g. --match gpu=h800,h100 --match arch=x86_64 (keys: os, arch, gpu, hostname, label) (default [])
-      --workspace string       working directory on these machines, e.g. /mnt/ssd/$USER/work
-```
-
-## hearth machine install-command
-
-Print a one-time command that installs hearth on a new machine and logs it in (30 minutes, once)
-
-```text
-hearth machine install-command [flags]
-
-Flags:
-      --json[=true|false]   machine-readable (the macOS menu bar app reads it)
-```
-
-## hearth machine rm
-
-Remove a profile
-
-```text
-hearth machine rm <name>
-```
-
-## hearth machine use
-
-Apply profiles to this machine even if they do not match (no names: clear)
-
-```text
-hearth machine use [name...]
-```
-
-## hearth machine facts
-
-Print the detected facts as JSON
-
-```text
-hearth machine facts
-```
-
 ## hearth secret
 
 End-to-end encrypted credentials (tokens, config files, keys)
@@ -1647,13 +1562,13 @@ Flags:
 
 ## hearth daemon
 
-Continuously sync session files in the foreground (flushes on SIGTERM)
+Continuously sync skills library, SSH connectivity, and machine heartbeat in the foreground
 
 ```text
 hearth daemon [flags]
 
 Flags:
-      --interval duration          session scan interval (default 1m0s)
+      --interval duration          heartbeat and SSH check interval (default 1m0s)
       --lib-interval duration      library sync interval (default 20m0s)
       --update-interval duration   how often to install a new hearth build from the server (0 = never; hearth self-update --auto off) (default 30m0s)
 ```
@@ -1668,7 +1583,7 @@ hearth daemon start
 
 ## hearth daemon stop
 
-Stop the background daemon (it flushes first)
+Stop the background daemon
 
 ```text
 hearth daemon stop
@@ -1728,38 +1643,6 @@ Show the local identity and this workspace's hearth login
 
 ```text
 hearth whoami
-```
-
-## hearth device
-
-Manage devices
-
-```text
-hearth device
-```
-
-## hearth device list
-
-List devices
-
-```text
-hearth device list
-```
-
-## hearth device rename
-
-Name a machine (shown as name (host), its SSH host name; an offline machine's name continues that machine); one argument: this machine; "" clears it
-
-```text
-hearth device rename [<machine>] <name>
-```
-
-## hearth device revoke
-
-Revoke a device's access (rotate any credentials it had)
-
-```text
-hearth device revoke <id>
 ```
 
 ## hearth passwd
@@ -1980,7 +1863,7 @@ hearth server admin revoke-devices <email>
 
 ## hearth server admin delete-user
 
-Delete an account and all its sessions, library and secrets
+Delete an account and all its library, secrets and data
 
 ```text
 hearth server admin delete-user <email> [flags]
@@ -2244,52 +2127,6 @@ Quit and remove the menu bar app
 hearth app uninstall
 ```
 
-## hearth codex-import
-
-Import Claude Code sessions into Codex (alias for `agent import codex --from claude`)
-
-```text
-hearth codex-import [claude-session-file | hearth-session-id ...] [flags]
-
-Flags:
-      --dry-run[=true|false]   only show what would be imported
-```
-
-## hearth codex-threads
-
-Codex rebuilds its thread list from restored rollouts but not names or sidebar sections; setup and restore apply them through `codex app-server`. Run this if Codex was installed later.
-
-```text
-hearth codex-threads
-```
-
-## hearth cp
-
-Copies a file or a directory to, from or between your machines. The control channel goes over
-Hearth's SSH; the data goes straight between the two machines over parallel TCP connections,
-encrypted with a key that only went through SSH (never through the Hearth server). Large files
-travel in chunks over every connection at once; an interrupted copy resumes when run again; files
-whose size and time already match are skipped. When the machines cannot connect directly in either
-direction, the data goes through SSH port forwards. When both see the target on a shared disk,
-it is copied there directly.
-
-  hearth cp ./ckpt gpu-a:/data/            push into /data/ckpt on gpu-a
-  hearth cp gpu-a:/data/ckpt .              pull
-  hearth cp gpu-a:/data/ckpt gpu-b:/data/   between two machines (straight from gpu-a to gpu-b)
-
-A target that is an existing directory or ends in / receives the source inside it (like cp -r).
-
-```text
-hearth cp <[machine:]source> <[machine:]target> [flags]
-
-Flags:
-      --compress string           zstd per chunk, kept where it helps: auto (across regions), on, off (default "auto")
-      --force[=true|false]        copy files even when their size and time match
-  -n, --no-clobber[=true|false]   keep files that already exist at the target
-  -q, --quiet[=true|false]        no progress
-  -j, --streams int               parallel data connections (default: 16 nearby, up to 64 across regions)
-```
-
 ## hearth docs
 
 Documentation: how to install the agents' software (env), the command reference (cli)
@@ -2378,104 +2215,13 @@ hearth identity status
 
 ## hearth mcp
 
-Serve skill search over MCP on stdio (search_skills, get_skill, list_skills)
+Serve centralized skill search and multi-machine remote control over MCP on stdio
 
 ```text
 hearth mcp [flags]
 
 Flags:
       --skills-dir strings   additional skill directories to index (repeatable)
-```
-
-## hearth memory
-
-Long-term memory shared by your agents and machines: remember, forget, list, index, hooks
-
-```text
-hearth memory
-```
-
-## hearth memory remember
-
-Add to key memory, which all your agents get at session start (end-to-end encrypted; 6 KB in all)
-
-```text
-hearth memory remember <text> [flags]
-
-Flags:
-      --here[=true|false]   only for the current directory tree
-      --replace strings     ids (f:…) this entry corrects or merges: forgotten once it is stored
-      --scope string        only for this directory tree (e.g. a repository)
-```
-
-## hearth memory forget
-
-Forget a remembered fact (id f:… from hearth memory list)
-
-```text
-hearth memory forget <id>
-```
-
-## hearth memory list
-
-Key memory: what all your agents get at session start
-
-```text
-hearth memory list
-```
-
-## hearth memory tidy
-
-Lists key memory with each entry's size and age, flags the long ones, and says how to tidy it. Ask your agent
-("整理一下 hearth 的记忆"): it checks every entry against the conversations it came from and the current state,
-proposes keep / rewrite / merge / forget, and applies what you agree with hearth memory remember --replace and
-hearth memory forget.
-
-```text
-hearth memory tidy [flags]
-
-Flags:
-      --json[=true|false]   machine-readable
-```
-
-## hearth memory index
-
-Bring the local memory index up to date now (the background sync does it every 5 min)
-
-```text
-hearth memory index
-```
-
-## hearth memory status
-
-What the memory holds here, and the agent hooks
-
-```text
-hearth memory status
-```
-
-## hearth memory hooks
-
-Hooks that add key memory and relevant memories to Codex, Claude Code and Comate sessions
-
-```text
-hearth memory hooks
-```
-
-## hearth memory hooks on
-
-Install the hooks (default)
-
-```text
-hearth memory hooks on
-```
-
-## hearth memory hooks off
-
-Remove the hooks (recall stays available as a command and MCP tool)
-
-```text
-hearth memory hooks off
 ```
 
 ## hearth onboard
@@ -2507,20 +2253,6 @@ hearth onboard install-skill [flags]
 Flags:
       --print[=true|false]   print the skill instead of installing it
       --quiet[=true|false]   print nothing (setup tells the user about the skill)
-```
-
-## hearth recall
-
-Search long-term memory: your conversations on every machine and agent, remembered facts, agents' notes (local, milliseconds)
-
-```text
-hearth recall [words ...] [flags]
-
-Flags:
-      --cwd string          rank memories of this directory higher (default: the current one)
-      --json[=true|false]   JSON
-  -n, --limit int           results (default 5)
-      --show string         print one memory in full (id from the results)
 ```
 
 ## hearth register
@@ -2590,91 +2322,6 @@ Take Hearth's lines out of this machine's rc files (the stored copy stays; stop 
 
 ```text
 hearth shell uninstall
-```
-
-## hearth ssh
-
-Every Linux machine of your account accepts SSH from your own devices: Hearth gives each device a key,
-keeps the public keys (plus each device's ~/.ssh/id_*.pub) end-to-end encrypted, writes the keys of your
-active devices into a marked block of ~/.ssh/authorized_keys, and runs the system sshd the way it is set
-up by hand on GPU containers (public keys only, the machine's own addresses only, port 8022; an sshd already listening
-there is used as it is). Revoking a device removes its keys everywhere within a minute.
-
-  hearth ssh                 machines you can reach
-  hearth ssh <machine>       log in (part of the name is enough)
-  hearth ssh -t <machine> -- <command>   run a command that needs a terminal (QR-code login)
-  hearth ssh config          Host entries in ~/.ssh/config (VS Code / Cursor Remote-SSH, scp, rsync)
-
-```text
-hearth ssh [machine] [-- command ...] [flags]
-
-Flags:
-  -t, --tty[=true|false]   give the command a terminal (logins that show a QR code or ask questions): hearth ssh -t <machine> -- <command>
-```
-
-## hearth ssh enable
-
-Accept SSH on this machine (default on Linux)
-
-```text
-hearth ssh enable [flags]
-
-Flags:
-      --all[=true|false]   every machine of the account (synced setting)
-```
-
-## hearth ssh disable
-
-Stop accepting SSH on this machine (--all: on every machine of the account)
-
-```text
-hearth ssh disable [flags]
-
-Flags:
-      --all[=true|false]   every machine of the account (synced setting)
-```
-
-## hearth ssh authorize
-
-Also accept a key that is not a Hearth device (e.g. an existing laptop key)
-
-```text
-hearth ssh authorize <public key | file> [flags]
-
-Flags:
-      --name string   a name for the key (default: its comment)
-```
-
-## hearth ssh status
-
-This machine's sshd: running, address, accepted keys
-
-```text
-hearth ssh status
-```
-
-## hearth ssh keys
-
-Keys your machines accept
-
-```text
-hearth ssh keys
-```
-
-## hearth ssh unauthorize
-
-Remove a key added with authorize
-
-```text
-hearth ssh unauthorize <id|name>
-```
-
-## hearth ssh config
-
-Write Host entries for your machines into ~/.ssh/config (kept up to date by the daemon)
-
-```text
-hearth ssh config
 ```
 
 ## hearth transfer

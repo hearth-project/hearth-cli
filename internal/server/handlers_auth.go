@@ -109,22 +109,6 @@ func (s *Server) routes() {
 		m.HandleFunc("GET /v1/site", s.handleSite) // needed before login (installer)
 	}
 	m.HandleFunc("PUT /v1/library", s.authed(s.handlePutLibrary))
-
-	m.HandleFunc("GET /v1/sessions", s.authed(s.handleListSessions))
-	m.HandleFunc("GET /v1/sessions/{sid}", s.authed(s.handleGetSession))
-	m.HandleFunc("PUT /v1/sessions/{sid}", s.authed(s.handlePutSession))
-	m.HandleFunc("DELETE /v1/sessions/{sid}", s.authed(s.handleDeleteSession))
-	m.HandleFunc("POST /v1/sessions/{sid}/touch", s.authed(s.handleTouch))
-	m.HandleFunc("POST /v1/sessions/{sid}/pin", s.authed(s.handlePin))
-	m.HandleFunc("POST /v1/sessions/{sid}/expire", s.authed(s.handleExpire))
-	m.HandleFunc("POST /v1/sessions/{sid}/revive", s.authed(s.handleRevive))
-	m.HandleFunc("POST /v1/sessions/{sid}/reset", s.authed(s.handleReset))
-	m.HandleFunc("POST /v1/sessions/{sid}/lease", s.authed(s.handleLease))
-	m.HandleFunc("DELETE /v1/sessions/{sid}/lease", s.authed(s.handleRelease))
-	m.HandleFunc("GET /v1/sessions/{sid}/chunks", s.authed(s.handleListChunks))
-	m.HandleFunc("GET /v1/sessions/{sid}/content", s.authed(s.handleSessionContent))
-	m.HandleFunc("PUT /v1/sessions/{sid}/chunks/{offset}", s.authed(s.handleAppendChunk))
-	m.HandleFunc("GET /v1/sessions/{sid}/chunks/{offset}", s.authed(s.handleGetChunk))
 	s.mux = m
 }
 
@@ -159,10 +143,6 @@ func (s *Server) authed(h http.HandlerFunc) http.HandlerFunc {
 			return
 		} else if err != nil {
 			s.writeStoreErr(w, err)
-			return
-		}
-		if sid := r.PathValue("sid"); sid != "" && !validSessionID(sid) {
-			writeErr(w, http.StatusBadRequest, "invalid session id")
 			return
 		}
 		s.activity.device(did, r.Header.Get(api.HeaderClientVersion), clientIP(r))

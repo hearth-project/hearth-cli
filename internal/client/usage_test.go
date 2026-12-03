@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"testing"
 	"time"
-
-	"github.com/hearth-project/hearth-cli/internal/adapter"
 )
 
 func TestTeamUsageRanking(t *testing.T) {
@@ -20,24 +18,17 @@ func TestTeamUsageRanking(t *testing.T) {
 		libWrite(t, alice, "skills/"+n+"/SKILL.md", "---\nname: "+n+"\n---\nx\n")
 		alice.Publish("t1", "skill", n, false)
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	codex := t.TempDir()
-	bob.Adapters = []adapter.Adapter{adapter.CodexAt(codex)}
-	f := filepath.Join(codex, "sessions/2026/10/22/rollout-1.jsonl")
-	os.MkdirAll(filepath.Dir(f), 0o700)
-	os.WriteFile(f, []byte(
-		`{"timestamp":"`+now+`","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"skills: (file: skills/bench/SKILL.md) (file: skills/profiler/SKILL.md)"}]}}
-{"timestamp":"`+now+`","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cat /root/.codex/skills/bench/SKILL.md\"}"}}
-{"timestamp":"`+now+`","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"sed -n 1,80p skills/bench/SKILL.md\"}"}}
-{"timestamp":"`+now+`","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cat skills/private-thing/SKILL.md\"}"}}
-`), 0o600)
-	// bob also loaded profiler once through the MCP server.
-	os.WriteFile(filepath.Join(bob.Home, "usage.jsonl"), []byte(`{"time":`+itoa(time.Now().Unix())+`,"event":"get_skill","skill":"profiler"}`+"\n"), 0o600)
+	nowUnix := itoa(time.Now().Unix())
+	usage := `{"time":` + nowUnix + `,"event":"get_skill","skill":"bench"}` + "\n" +
+		`{"time":` + nowUnix + `,"event":"get_skill","skill":"bench"}` + "\n" +
+		`{"time":` + nowUnix + `,"event":"get_skill","skill":"profiler"}` + "\n" +
+		`{"time":` + nowUnix + `,"event":"get_skill","skill":"private-thing"}` + "\n"
+	os.WriteFile(filepath.Join(bob.Home, "usage.jsonl"), []byte(usage), 0o600)
 
 	u, _ := bob.LocalUsage(time.Now().AddDate(0, 0, -1))
 	day := time.Now().UTC().Format(time.DateOnly)
 	if u[day]["bench"] != 2 || u[day]["profiler"] != 1 || u[day]["private-thing"] != 1 {
-		t.Fatalf("local usage (system prompt must not count): %v", u)
+		t.Fatalf("local usage: %v", u)
 	}
 	en.clock.mu.Lock()
 	en.clock.t = time.Now()

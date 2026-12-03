@@ -2,23 +2,26 @@
 
 > Detailed behaviour of every part of Hearth. For installation and everyday use start with the [README](../../README.en.md); commands are listed in [cli.md](../cli.md).
 
-A home for your coding agents. Hearth keeps Codex and Claude Code sessions, skills, agents, credentials and setup steps end-to-end encrypted on a server you host, so any machine can be replaced or killed without losing agent context, and a new one is restored with one command.
+A centralized multi-agent skills hub and multi-machine remote-control bridge for coding agents. Hearth keeps your skills, agents, instructions, restore recipes, and encrypted credentials on a server you host, renders skills and MCP config to **Codex**, **Claude Code**, **AGY (Antigravity)** and **Comate**, and exposes multi-machine SSH / command execution / background job control / file transfer directly inside any agent conversation via MCP and CLI.
 
-Status: encrypted session and memory sync (5–6), the cross-agent library with Codex / Claude Code / Comate rendering (7), teams and remote git sources (8), on-demand skill search over MCP (9), secrets, tools and restore recipes (14). Server storage: SQLite + a directory by default, PostgreSQL and S3 optional. Not yet: LLM-written checkpoints (hand-offs are mechanical), embeddings for skill search, MFA.
+To avoid account-ban risks, Hearth intentionally does **not** sync coding-agent conversation transcripts, long-term memory, or subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`).
+
+Status: cross-agent skills/agents/instructions library with Codex / Claude Code / AGY / Comate rendering, teams and remote git sources, on-demand skill search and multi-machine remote control over MCP (`list_machines`, `run_on_machine`, `remote_job`, `copy_between_machines`), SSH mesh & server WebSocket relay, encrypted secrets, tools and restore recipes. Server storage: SQLite + a directory by default, PostgreSQL and S3 optional.
 
 ## Supported agents
 
-Codex and Claude Code are enabled by default; Comate is implemented but opt-in (`hearth agents enable comate`). Codex is the primary target and is checked end to end against the real CLI by `scripts/codex-e2e.sh` (10 checks: session sync and `codex exec resume` on a new machine, skills / agents / `AGENTS.md` rendered into `CODEX_HOME` and picked up by Codex, MCP registration via `codex mcp add`, `search_skills` + `get_skill` called by Codex).
+Codex, Claude Code and AGY (Antigravity) are enabled by default; Comate is implemented and opt-in (`hearth agents enable comate`). See [agent-integration.md](agent-integration.md) for the exact directory layout and capability matrix.
 
 ```bash
 hearth agents list | enable <agent> | disable <agent>   # synced setting; HEARTH_AGENTS overrides
+hearth agents pull <agent>                              # render library & register hearth MCP
 ```
 
 ## Set up a machine by asking your agent
 
-Hearth ships one agent skill, [`skills/hearth`](../../skills/hearth/SKILL.md), embedded in the binary and installed automatically into every coding agent found on the machine (Codex `~/.codex/skills`, Claude Code `~/.claude/skills`, Comate `~/.comate/skills`) by the installer, `hearth setup` and `hearth self-update` (which refreshes it). The skill first checks `hearth onboard status --json`: without Hearth it installs it, when not logged in it guides the user through login and restoring the machine, and when logged in it helps with daily use (find and restore conversations, including into the open Codex Desktop window; choose what is uploaded per agent; import Claude Code sessions into Codex; record the machine's setup; check sync).
+Hearth ships one agent skill, [`skills/hearth`](../../skills/hearth/SKILL.md), embedded in the binary and installed automatically into every coding agent found on the machine (Codex `~/.codex/skills`, Claude Code `~/.claude/skills`, AGY `${AGY_HOME:-~/.gemini/antigravity}/skills`, Comate `~/.comate/skills`) by the installer, `hearth setup` and `hearth self-update` (which refreshes it). The skill first checks `hearth onboard status --json`: without Hearth it installs it, when not logged in it guides the user through login and restoring the machine, and when logged in it helps with daily use (controlling remote machines via MCP/CLI, searching and publishing skills, recording machine setup, managing credentials and sync).
 
-The installer prints how to use it (ask the agent "用 hearth"). Hearth-installed copies carry a marker and are updated in place; a user's own skill with the same name is never overwritten, and bundled copies are never imported into the user's library. `HEARTH_NO_SKILLS=1` skips the installation; `hearth onboard install-skill` installs it again (e.g. after installing another agent). The older `hearth-setup` skill is merged into it and removed automatically.
+The installer prints how to use it (ask the agent "use hearth" / "用 hearth"). Hearth-installed copies carry a marker and are updated in place; a user's own skill with the same name is never overwritten, and bundled copies are never imported into the user's library. `HEARTH_NO_SKILLS=1` skips the installation; `hearth onboard install-skill` installs it again (e.g. after installing another agent). The older `hearth-setup` skill is merged into it and removed automatically.
 
 When not logged in, the skill lets the agent set a machine up with the user answering a few questions:
 
@@ -28,15 +31,14 @@ agent: (checks `hearth onboard status --json`, installs hearth if missing, asks 
         server, email, new or existing account, workspace, which agents)
 agent: please paste this into your terminal:  cd ~/work && hearth setup --server https://… --email you@…
 you:   done
-agent: (registers skill search, installs the skill, shows recipe commands for approval,
+agent: (registers hearth MCP, installs the skill, shows recipe commands for approval,
         lists your SSH keys / logins / env vars with a recommendation each: all machines,
         only machines like this, or never; records your answers)
 ```
 
 - The master password and the recovery key never pass through the agent: the one command that needs them runs in the user's own terminal.
-- `hearth setup` installs the skill for Codex and Claude Code; `hearth onboard install-skill` does it explicitly. On a machine without Hearth, point the agent at `https://<server>/onboard/SKILL.md` (served by the server, with its install command filled in).
+- `hearth setup` installs the skill for Codex, Claude Code, AGY and Comate; `hearth onboard install-skill` does it explicitly. On a machine without Hearth, point the agent at `https://<server>/onboard/SKILL.md` (served by the server, with its install command filled in).
 - Built for agents, usable by hand: `hearth onboard status [--json]` (what is set up, ordered next steps, which need the user's terminal), `install.sh --install-only`, and non-interactive learning: `hearth learn --list --json`, then `hearth learn --accept <ids|all> --here <ids> --never <ids> --step '$ cmd' --here-step 'text'`.
-- Verified in `scripts/codex-e2e.sh`: on a logged-in machine, Codex follows the skill and records the SSH key and gh login as secrets, writes the learned recipe and registers skill search.
 
 ## Deploying the server
 
@@ -65,42 +67,36 @@ hearth server backup /backups/hearth-$(date +%F)                   # consistent 
 ## Administration and quotas
 
 ```bash
-hearth server --quota 20GiB ...                  # default quota per account (sessions + library + secrets); default unlimited
-hearth server admin stats                        # users, devices, sessions, bytes, teams
-hearth server admin users                        # every account: status, used / quota, sessions, devices, last seen
+hearth server --quota 20GiB ...                  # default quota per account (library + secrets); default unlimited
+hearth server admin stats                        # users, devices, bytes, teams
+hearth server admin users                        # every account: status, used / quota, devices, last seen
 hearth server admin user alice@example.com       # one account, including teams
 hearth server admin quota alice@example.com 50GiB   # per-account quota (unlimited | default)
 hearth server admin disable alice@example.com    # block login, recovery and every token; data kept (enable to undo)
 hearth server admin revoke-devices alice@example.com
-hearth server admin delete-user alice@example.com --yes   # all sessions, library, secrets; refused while sole team owner
+hearth server admin delete-user alice@example.com --yes   # all library, secrets and data; refused while sole team owner
 hearth server admin invites [revoke <id>]
-hearth server admin gc [--dry-run]               # expiry pass now + delete orphaned blobs (older than --min-age 1h)
+hearth server admin gc [--dry-run]               # delete orphaned blobs (older than --min-age 1h)
 ```
 
 - Admin commands open the server's storage directly (same `--data` / `--db` / `--blobs` or `HEARTH_*` variables as `hearth server`), like `server invite`: whoever can read the storage can administer it, and there is no admin HTTP API or password to protect. They work while the server runs; running instances pick up disabled accounts and revoked devices within 30 s. Pass the server's `--quota` (or set `HEARTH_QUOTA`) so default quotas are displayed correctly.
-- Quotas are checked from an in-memory usage counter per account (re-read every 30 s and before any refusal), so the hot upload path costs the same with and without quotas (~3,100 appends/s either way on SQLite). Over quota, uploads get HTTP 507; the client pauses uploads for 10 minutes instead of resending, and `hearth status` shows `used of quota`. Team packages do not count against personal quotas.
+- Quotas are checked from an in-memory usage counter per account (re-read every 30 s and before any refusal). Over quota, uploads get HTTP 507; the client pauses uploads for 10 minutes instead of resending, and `hearth status` shows `used of quota`. Team packages do not count against personal quotas.
 
 ## Server performance
 
-Design goal: the server must stay fast on the hot paths (daemon polling, listing, restore, team search).
+Design goal: the server must stay fast on the hot paths (daemon polling, team search, SSH relay).
 
-- SQLite in WAL mode with one writer connection and a pool of read-only connections, so reads never queue behind writes; `synchronous=NORMAL` (a power cut can lose the last commits, which the sync protocol recovers from).
+- SQLite in WAL mode with one writer connection and a pool of read-only connections, so reads never queue behind writes; `synchronous=NORMAL`.
 - Validated tokens are cached in memory; token expiry and device last-seen are written at most every 5 minutes instead of on every request. Revoking a device or resetting an account purges the cache.
-- Restore downloads a whole session in one streamed request (`/content`) instead of one request per chunk; uploads use 4 MiB chunks.
 - Team search runs on the server against an in-memory inverted BM25 index per team, rebuilt lazily after a publish. The MCP server queries it per request (1.5 s budget) instead of downloading package lists; git sources reuse a checkout for 10 minutes.
 
-`go test -bench . ./internal/server ./internal/search` on this machine (128 cores, real HTTP, parallel clients; PostgreSQL 16 and MinIO on the same host):
+`go test -bench . ./internal/server ./internal/search` (128 cores, real HTTP, parallel clients; PostgreSQL 16 and MinIO on the same host):
 
 | Path | SQLite + dir | PostgreSQL + dir | PostgreSQL + MinIO |
 |---|---|---|---|
-| list sessions (200 sessions, auth + list) | ~9,400 req/s | ~8,800 req/s | ~9,400 req/s |
 | library poll (304) | ~29,600 req/s | ~23,100 req/s | ~24,800 req/s |
-| append chunk (fsync per chunk) | ~3,100 req/s | ~11,000 req/s | ~4,700 req/s |
-| restore a 64-chunk session (one request) | ~1.0 ms | ~0.95 ms | ~5.4 ms |
 | team search over 5,000 skills (HTTP) | ~15,900 req/s | ~14,400 req/s | ~14,100 req/s |
 | in-process search over 5,000 skills | ~87 µs/query | | |
-
-SQLite serialises writes on one connection, so concurrent appends scale better on PostgreSQL. Restores from S3 fetch up to 32 chunks in parallel; per-request latency still dominates for small chunks (real sessions use 4 MiB chunks).
 
 ## What works
 
@@ -108,33 +104,22 @@ SQLite serialises writes on one connection, so concurrent appends scale better o
 - One-time install commands (the macOS app, `hearth machine install-command`): the client, which holds the vault key, picks a 32-byte secret and stores `XChaCha20-Poly1305(HKDF(secret, "hearth-install-key"), vault key)` and `sha256(HKDF(secret, "hearth-install-auth"))` (`POST /v1/me/install-tokens`, at most 10 unused per user). The command carries `<id>.<secret>`; `POST /v1/auth/install/login` checks the proof, deletes the row and logs the device in. Rows expire after 30 minutes (removed by GC).
 - `hearth login` takes the account from what the machine already knows: a valid existing login first, else `$HEARTH_IDENTITY`, the organisation's SSO token caches (`site/learn.json` `token_files`, JWT `username` claim) and Comate's `login-user` files. `$COMATE_USERNAME` / `$SYS_USER_NAME` are only hints: on a container that several people share they can name whoever started it, so they are used only when they match the workspace. The workspace directory name breaks ties, ambiguous setups are never guessed, `--email` still overrides and `hearth whoami` shows what was found. This only selects the account — the master password is still what unlocks the vault.
 - With a platform identity broker configured on the server (`--identity-broker`, `--identity-broker-key`), being logged in is enough: `hearth login`, `hearth setup` and the daemon start check once and automatically upload the vault key wrapped by a key derived from the account's platform credential. `hearth login` on a new machine then proves possession to the server, which resolves the same credential through the broker, so no password is asked. The platform secret is never sent; the system key stays on the server. Without a matching credential it falls back to the password, and `hearth identity disable` opts out (the automatic check honours it).
-- Incremental, append-only upload of session `.jsonl` files, each agent in its own namespace:
-  - Codex: `$CODEX_HOME/sessions/**`, `archived_sessions/**`
-  - Claude Code: `$CLAUDE_CONFIG_DIR/projects/**` (including subagent transcripts)
-  - Comate: `~/.comate-engine/store/chat_session_*`
-  - Long-term memory notes (`projects/<slug>/memory/*.md` of Claude Code and Comate, symlinked directories included) are synced too and pinned so they never expire.
-- Every chunk is encrypted with XChaCha20-Poly1305, bound by AAD to its session, generation and byte range. Session IDs are HMACs, so the server sees neither paths nor agent names.
-- Crash safety: chunk uploads are idempotent; after a crash or lost local state the client resumes from the server's committed size after verifying the prefix.
-- Rewritten or truncated files start a new generation.
-- Single-writer leases per session; `session take` moves a session to a new machine after the old one died.
-- Expiry: sessions not accessed for 30 days become `expired`, are deleted after a 7-day grace period, and leave a tombstone so old machines do not re-upload them (`session revive` to undo). Pinned and leased sessions never expire.
-- `daemon` uploads new session data every 60 s (`--interval`), syncs the library every 20 min (`--lib-interval`); it flushes everything on SIGTERM, so a graceful stop loses nothing and a kill loses at most the last minute; `daemon start` runs it in the background with a single-instance lock; `push` (alias `flush`) is suitable for a k8s preStop hook.
+- `daemon` syncs the library every 20 min (`--lib-interval`), refreshes SSH/relay connectivity, updates machine health, and checks for client updates; `daemon start` runs it in the background with a single-instance lock.
 - One-line install on a new machine: the server hands out `/install.sh` and client builds for Linux and macOS on amd64 and arm64 (`--public-url`, builds from `scripts/build-dist.sh` in `<data>/dist` or `--dist-dir`; the Docker image includes them), with a self-signed certificate made by `server gencert` and pinned by the one-liner. The installer picks the build for `uname`, verifies its SHA-256 and runs `setup`. `hearth self-update` later replaces the binary with the server's build (checksum verified) and restarts the daemon.
 - macOS: env steps hook into `~/.zshrc` (zsh `precmd`) when the login shell is zsh, `~/.bashrc` (`PROMPT_COMMAND`) otherwise.
-- Verified: `codex exec resume <id>` works from a restored rollout `.jsonl` alone in a fresh `CODEX_HOME`; Codex rebuilds its sqlite state.
 
 ## Cross-agent library (skills, agents, instructions)
 
-One canonical library in `~/.hearth/library` is rendered into every agent:
+One canonical library in `~/.hearth/library` is rendered into every enabled agent:
 
-| Library | Codex | Claude Code |
-|---|---|---|
-| `skills/<name>/SKILL.md` | symlink `~/.codex/skills/<name>` | symlink `~/.claude/skills/<name>` |
-| `agents/<name>.md` (YAML front matter + instructions, optional `x-codex` / `x-claude` fields) | generated `agents/<name>.toml` | generated `agents/<name>.md` |
-| `instructions/AGENTS.md` | symlink `~/.codex/AGENTS.md` | generated `CLAUDE.md` with `@<library>/instructions/AGENTS.md` |
+| Library | Codex | Claude Code | AGY (Antigravity) | Comate |
+|---|---|---|---|---|
+| `skills/<name>/SKILL.md` | symlink `~/.codex/skills/<name>` | symlink `~/.claude/skills/<name>` | symlink `${AGY_HOME:-~/.gemini/antigravity}/skills/<name>` | symlink `~/.comate/skills/<name>` |
+| `agents/<name>.md` (YAML front matter + instructions, optional `x-codex` / `x-claude` fields) | generated `agents/<name>.toml` | generated `agents/<name>.md` | — | — |
+| `instructions/AGENTS.md` | symlink `~/.codex/AGENTS.md` | generated `CLAUDE.md` with `@<library>/instructions/AGENTS.md` | — | — |
 
 ```bash
-hearth lib import codex [--from <project>/.codex]   # or: lib import claude
+hearth lib import codex [--from <project>/.codex]   # or: lib import claude | agy | comate
 hearth lib sync --adopt     # render; existing unmanaged copies are moved to ~/.hearth/backup
 hearth lib push             # upload to your private space (blocked if the secret scan finds credentials)
 hearth lib pull             # on another machine; `setup` and the daemon do this automatically
@@ -144,7 +129,7 @@ hearth lib pull             # on another machine; `setup` and the daemon do this
 - The daemon pushes local library edits and pulls/renders remote ones every 20 minutes (`hearth daemon --lib-interval`). If both sides changed, it merges them file by file against the last synced version: a file changed on one side takes that side (deletions too); a file changed on both keeps this machine's copy, and the server's goes to `<home>/backup/<time>/merge-other-copies`; without a common base (the first merge after an upgrade) the server's copy wins there and this machine's is backed up. `lib pull --force` takes the server copy instead and backs up the local one. Each pass also renders the library again, so agent homes that moved (`hearth agents isolate`) and new residents are picked up.
 - The library is stored on the server in plaintext (owner-only), as the design intends for shareable content. Credential files inside skills (by content: private keys, common token formats, `key = "<literal>"`, `ak`/`sk` lines; by name: `credentials`, `*.pem`, `*.key`, …; or a file only its owner may read) are not in that bundle: they sync as end-to-end encrypted secrets (`lib-<skill>-…`, `hearth secret list`) and are written back into the skill (mode 0600) on the user's other machines, so a skill that ships its own CLI credentials still works everywhere while its shared copy carries none. Elsewhere in the library (config, recipes, agents) a likely secret still blocks the upload; mark documented examples with `hearth:allow-secret`.
 - Skills an agent sees in its own skill list are the resident ones (`[skills] resident`, plus every skill `hearth lib import` or automatic import added since); the others are found on demand through the `hearth` MCP server's skill search.
-- Not yet: companion directories next to agent files (e.g. `agents/notes/`), MCP config rendering, Comate.
+- Coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`) are intentionally never auto-collected or synced across machines.
 
 ## Secrets, tools and account recovery
 
@@ -196,56 +181,25 @@ hearth team stats sglang-team                  # most used skills in the team, l
 - Packages are stored in plaintext on the server, readable by members only.
 - `hearth mcp` also searches linked skills and, from trusted sources only, skills that are not linked yet; `get_skill` downloads those on demand. Untrusted sources never reach an agent without `link --yes`.
 
-## On-demand skills over MCP
+## On-demand skills & multi-machine remote control over MCP
 
-Instead of loading every skill description into each agent's context, agents can search and load skills when needed:
+`hearth mcp` exposes both on-demand skill discovery and multi-machine remote control to any connected agent (Codex, Claude Code, AGY, Comate):
 
 ```bash
-hearth lib mcp-install          # runs `codex mcp add` / `claude mcp add --scope user` for `hearth mcp`
+hearth lib mcp-install          # registers `hearth mcp` in Codex, Claude Code, and AGY (`mcp_config.json`)
 hearth lib search "压测 吞吐 benchmark throughput"   # same ranking as the MCP tool
-echo bench > the `[skills] resident` list in ~/.hearth/library/config.toml && hearth lib sync   # keep only these skills resident
 hearth lib stats                # skills most loaded through get_skill (local only)
 ```
 
-- Tools: `search_skills(query, limit)`, `get_skill(name)` (SKILL.md, directory and file list), `list_skills()`. All are marked read-only, so Codex runs them without an approval prompt.
-- Sources, most local first: the current project's `.agents/skills`, `.codex/skills`, `.claude/skills`, any `--skills-dir`, then the library. The index is rebuilt when a SKILL.md changes.
-- Ranking is BM25 over name, description and the start of the body, with CJK bigrams and light English stemming. On the 62 skills in this workspace, 25 hand-written tasks gave recall@3 of 19/25 for Chinese-only queries and 25/25 (recall@1 24/25) for queries with English keywords added, which the tool description asks agents to include. There are no embeddings yet.
-- Verified end to end: `codex exec` called `search_skills` then `get_skill` through this server and answered from the loaded skill.
+- **Skill tools** (read-only): `search_skills(query, limit)`, `get_skill(name)` (SKILL.md, directory and file list), `list_skills()`. Sources, most local first: the current project's `.agents/skills`, `.codex/skills`, `.claude/skills`, `.gemini/antigravity/skills`, any `--skills-dir`, then the library. The index is rebuilt when a SKILL.md changes. Ranking is BM25 over name, description and the start of the body, with CJK bigrams and light English stemming.
+- **Multi-machine remote control tools**:
+  - `list_machines(include_offline)` — discover your machines (name, alias, online status, OS/arch/GPU, SSH direct/relay reachability, workspace).
+  - `run_on_machine(machine, command, cwd, timeout_sec, env, max_output_bytes)` — run a command over Hearth SSH / relay and return structured JSON (`exit_code`, `stdout`, `stderr`, `duration_ms`, `truncated`).
+  - `remote_job(machine, action, job_id, command, cwd, env, tail_lines, offset_bytes, max_bytes, signal)` — start/list/status/logs/stop detached background jobs on remote machines (persisted under `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/` with `nohup` + metadata/log/exitcode files).
+  - `copy_between_machines(src, dst, parallel, resume)` — copy files or directories between local and remote machines using `machine:/path` syntax over parallel AES-256-GCM TCP streams (or SSH/relay fallback).
+- **Setup recipe tools**: `list_setup_recipes()`, `propose_setup_step(...)`.
 
-## Codex Desktop thread list
-
-Codex rebuilds its thread list (`state_*.sqlite`, `thread_history_*.sqlite`) from the rollout files, so those databases are not synced. What the rollouts do not contain travels in each session's encrypted metadata:
-
-- Thread names (renames in Desktop) and sidebar sections, including Pinned. The client reads them from Codex's state database read-only (falling back to `session_index.jsonl`) and re-sends a session's metadata when they change, without re-uploading content.
-- Recency: restored rollouts get their last-activity time as mtime (from the last `timestamp` line), because Codex orders threads by it.
-- Codex Desktop's sidebar reads Codex's state database, which only learns about rollouts written by another program when a thread is read. After `setup` / `restore`, every restored or rewritten thread is read once through `codex app-server`, so it shows up without opening it by id; `hearth codex-threads` does the same for all local rollouts. A Desktop window that is already open caches its sidebar list and will not show restored threads until it restarts; Search (thread name or id) finds and opens them right away.
-- `hearth session restore <id>` with Codex Desktop running forks the restored thread through Desktop's own backend (its control socket), which announces it to the open window, so it shows up without a restart. The fork references the restored history instead of copying it; the restored original is archived so a restart does not list it twice. Fork parents are restored with the thread and archived, unless they were asked for too; restoring an archived thread by id unarchives it. Codex archive/unarchive moves are tracked as the same session.
-- Agent integrations are modular: the sync/restore/index core is agent-neutral; each agent supplies a file adapter plus an optional `AgentIntegration` (conversation grouping, post-restore UI/index hook, moved/deleted detection, cross-agent import). Codex is the reference implementation; see `docs/agent_integration.md`. `hearth agent list` shows the capability matrix.
-- `hearth agent import codex --from claude [file | session-id ...]` (alias `hearth codex-import`) turns Claude Code sessions into Codex threads with Codex's own importer (`externalAgentConfig/import`), through the Desktop backend when it runs, so they appear in the open window. Codex records what it imported and skips unchanged sessions.
-- Threads are grouped by `cwd`: sessions get this machine's workspace path (see "Paths on machines with a different layout"), including sessions uploaded before their machine had a workspace: every workspace any of the user's machines recorded is mapped to the local one, and machines record their workspace for older sessions on the next pass. Copies restored earlier with the old paths are rewritten on the next `hearth restore` (`remapped`).
-- After `setup` / `restore`, names and sections are applied through `codex app-server` (the API Codex Desktop uses): missing custom sections are created, already-correct threads are left alone. `hearth codex-threads` re-applies them, e.g. if Codex was installed after the restore.
-- Archived threads stay archived (`archived_sessions/` is synced).
-- A thread deleted in Codex (Desktop or `codex delete`: rollout and state row gone, unlike archiving) is marked expired on the server by the next sync (`POST /v1/sessions/{id}/expire`); deleting the Desktop copy of a restored thread expires its archived original too. Expired sessions are not restored and are removed after the grace period (`server --grace-days`, default 7); `hearth session restore <id>` still brings one back. If most synced sessions vanish at once (moved or wiped `CODEX_HOME`), nothing is expired.
-- The server lists sessions by last activity (last appended content), newest first, with the total count (`GET /v1/sessions?limit=&offset=`, header `X-Hearth-Total-Count`). `setup` and `restore` bring back only the 10 most recently active conversations (`restore --last N`, `--all`, `setup --sessions N`); memory notes and other non-conversation entries do not count against the limit.
-- **Backup selection.** What an account uploads is the user's choice, recorded in `config.toml` `[backup] include/exclude` (synced, so every machine follows the same habits). Everything supported is uploaded by default: per agent and kind (`@codex`, `@codex.sessions`, `@claude.memory`, ...), `@workspace` and `@credentials`; agents added later too. `exclude` turns categories or paths off (`@claude.sessions`, `**/*.tmp`, `~/.ssh/id_rsa`); `include` adds files (`${WORKSPACE}/notes/`). Chosen files restore under the next machine's home or workspace. Commands: `hearth backup status|show|edit|enable <cat>|disable <cat>|add <path>|exclude <pattern>`.
-- **Session index.** Content chunks live in the blob store; the small searchable index lives separately in the `sessions` row (size, status, last activity, last writing device) and its encrypted metadata: title, conversation rounds (user requests), last write time, last writing machine (`Writer`), path, cwd, agent. The daemon keeps the index up to date incrementally from appended bytes, without re-reading old history. Titles and counts are encrypted end to end, so search decrypts metadata on the client; content is never downloaded for listing. `hearth session list` shows newest 20 (`-n 0` for all) with title, turns, updated, machine, size, status; `hearth session find <text>` searches title/path/cwd/machine; `hearth session show <id>` prints one full index entry; `-s/--search`, `--host`, `--status`, `--json` filter. Restore chosen entries with `hearth session restore <id> [<id> ...]` (or `hearth restore <id> ...`); any unique id prefix works, and a Codex thread's related rollout files are restored together.
-
-Verified with Codex 0.163 in `scripts/codex-e2e.sh`: a thread renamed and pinned on machine A shows up on machine B with the same name, section and position.
-
-## Paths on machines with a different layout
-
-Transcripts are full of absolute paths (`cwd`, files read and edited, commands). When a session moves to a machine whose home or workspace is elsewhere (`/root/workspace/me` on an H800 box, `/Users/me/work` on a Mac), Hearth rewrites them:
-
-- Each session records its origin machine's home and workspace. On restore, the transcript is rewritten to this machine's: `/root/workspace/me/repo/a.go` becomes `/Users/me/work/repo/a.go`, other paths under the old home move to the new home. Only whole roots on path boundaries are replaced (`/root/ws` never matches `/root/ws2` or `/data/root/ws`).
-- Claude Code files its transcripts by the encoded cwd (`~/.claude/projects/-root-workspace-me-repo/`); they are restored into the directory of the local cwd (`-Users-me-work-repo/`), so `claude --resume` finds them. Codex rollouts get the local `cwd`, so Codex Desktop groups the thread under the local project and `codex resume` works from the local workspace.
-- The server keeps the origin's form. Lines this machine appends are translated back before upload, whole lines at a time (an incomplete last line waits for its newline), so every machine sees its own paths, including turns written by other machines, and the origin gets its exact bytes back.
-- Only Codex and Claude Code JSONL transcripts are translated; memory notes and other files are restored as they are. `HEARTH_NO_PATH_MAP=1` turns translation off. Sessions uploaded before this feature are not translated (they carry no roots).
-
-Verified in `scripts/codex-e2e.sh`: three machines with different workspaces; B resumes A's session with B's paths, and B's new turns reach C with C's paths.
-
-## Continuing in another agent
-
-`hearth session handoff <id>` turns any synced Codex, Claude Code or Comate session into an agent-neutral Markdown hand-off (original request, recent turns, instructions), for when the original agent cannot resume it or you want to switch agents.
+Equivalent CLI commands for shells and scripts: `hearth exec <machine> -- <cmd>`, `hearth ssh job start|list|status|logs|stop <machine> ...`, `hearth cp <src> <dst>`, `hearth machine list`.
 
 ## Restore recipes
 
@@ -280,28 +234,6 @@ hearth agents home codex '${WORKSPACE}/.codex'   # keep this user's Codex config
 
 The `~/.bashrc` hook is one block per workspace and only activates inside that workspace.
 
-## Shared accounts: only your own sessions
-
-On GPU machines several people often share `root`, so `~/.codex` and `~/.claude` hold everybody's conversations. As soon as a workspace is set (`hearth init`, `--workspace`, or a machine profile), only sessions whose working directory is inside it are uploaded; Claude transcripts and memory notes without a `cwd` are judged by their project directory. Everything else stays local.
-
-```bash
-hearth session scope                 # what is uploaded, and the local sessions that are not (by directory)
-hearth session scope add ~/scratch   # also yours: upload sessions run there
-hearth session scope all             # nobody else uses this account: upload everything
-hearth session scope prune [--keep <dir>] [--yes]   # delete sessions uploaded outside the uploading machine's workspace
-```
-
-Sessions restored from your account are always yours, wherever they ran. Without any workspace the home directory is assumed to be yours alone (`hearth onboard status` warns on `/root`), except sessions run inside a workspace made with `hearth init`: that workspace has its own login, usually another person's (`hearth session scope all` takes them too). The scope is per machine; each session records its `cwd`, so `prune` can judge sessions uploaded by any machine.
-
-## Personal files inside the workspace
-
-Many people keep their agent state in the workspace rather than in `$HOME`: the workspace is the Codex / Claude Code / Comate project directory, so it holds `.codex/skills`, `.codex/agents`, `.comate/memory`, `.claude/settings.local.json`, `.comate/mcp.json`, the memory MCP graph (`.memory/`), and a workspace `.ssh/`. `hearth learn` looks there too:
-
-- Skills and agents in `${WORKSPACE}/.codex`, `.claude`, `.comate` that the library lacks: imported into the library (then rendered for every agent, on every machine).
-- Personal files and directories (memory notes, agent settings, MCP configs, known_hosts, tool configs such as `.popo.json`): added to the synced list `library/workspace-files.json`. They sync end-to-end encrypted like sessions, never expire, and are restored into the workspace of the next machine wherever it is (`setup` pulls the library first, then restores). `.hearth/` and `.git/` are never synced.
-- MCP configs of the workspace are also offered for `mcp-config import` (tokens become secrets).
-- SSH keys and other credential files found both in the workspace and in `$HOME` share one secret when identical and get separate ones (`.ws` / `.home`) when they differ.
-
 ## Different kinds of machines
 
 The same user restores differently on an H800 box, a GB200 (aarch64) node, an A30 dev machine or a Mac, and keeps work in different places, but most habits (git identity, SSH keys, agent config, aliases) are the same everywhere. hearth keeps one synced library and scopes only what differs:
@@ -332,7 +264,7 @@ hearth learn             # one checklist with proposals (a / m / n / v per item)
 hearth recipe show learned
 ```
 
-- Discovery looks at the workspace, home and environment: the workspace's private SSH identity (its `ssh/config`, every private key that config references, and the `GIT_SSH_COMMAND` / `sshx` / `scpx` wiring — one item, because a key ssh never points at is not an identity), Codex `auth.json`/`config.toml`, Claude Code login and settings, gh, git credentials, netrc, workspace gitconfig, Comate login tokens and the token files listed in `library/learn.json` (`{"token_files": ["~/.config/sso/token_*"]}`), env conventions (`GIT_CONFIG_GLOBAL`, `GIT_SSH_COMMAND`, proxies, npm registry), agent CLI versions, codex-mixin (capture its config so new machines skip the QR login), MCP servers not yet in `[mcp]`,.
+- Discovery looks at the workspace, home and environment: the workspace's private SSH identity (its `ssh/config`, every private key that config references, and the `GIT_SSH_COMMAND` / `sshx` / `scpx` wiring — one item, because a key ssh never points at is not an identity), Codex `config.toml`, Claude Code `settings.json`, gh, git credentials, netrc, workspace gitconfig, Comate login tokens and the token files listed in `library/learn.json` (`{"token_files": ["~/.config/sso/token_*"]}`), env conventions (`GIT_CONFIG_GLOBAL`, `GIT_SSH_COMMAND`, proxies, npm registry), agent CLI versions, codex-mixin (capture its config so new machines skip the QR login), MCP servers not yet in `[mcp]`. Coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`) are intentionally excluded.
 - Files become encrypted secrets; everything else becomes steps of the synced recipe `learned`. The answers live on the server, so `hearth setup` on any new machine replays them.
 - "never" is remembered (`[learn] ignore` in config.toml, synced). Later runs only ask about new items and credentials whose content changed (`--all` to review everything).
 - Free-form answers: `$ command` becomes a `run` step (approved per machine like any other), plain text a `manual` reminder.
@@ -341,16 +273,17 @@ hearth recipe show learned
 ## MCP servers for every agent
 
 ```bash
-hearth mcp-config import comate     # ~/.comate/mcp.json -> `config.toml` `[mcp]`; tokens become secrets
-hearth mcp-config sync [--adopt]    # Comate mcp.json, Claude ~/.claude.json, Codex via `codex mcp add`
+hearth mcp-config import comate     # or: codex | claude | agy -> `config.toml` `[mcp]`; tokens become secrets
+hearth mcp-config sync [--adopt]    # Comate mcp.json, Claude ~/.claude.json, AGY mcp_config.json, Codex via `codex mcp add`
 ```
 
-``config.toml` `[mcp]`` references credentials as `${secret:NAME}`; they are resolved at render time. Existing servers that hearth did not create are left alone unless `--adopt`.
+`config.toml` `[mcp]` references credentials as `${secret:NAME}`; they are resolved at render time. Existing servers that hearth did not create are left alone unless `--adopt`.
 
 ## Connections between machines
 
 - **SSH.** Every logged-in Linux machine runs a public-key-only sshd for the user's own devices (default port 8022; an sshd already there is used). The device keys are published end to end encrypted and written to `authorized_keys` (a block marked with the account; on a shared account also the key file of the one sshd everyone there shares, each key carrying `HEARTH_USER` / `HEARTH_HOME`); the host keys are published the same way and checked by the clients from Hearth's own `known_hosts`. Details and settings: [usage](usage.md#ssh-between-your-machines).
-- **Copy.** `hearth cp` opens its control channel over SSH and moves the data over parallel TCP connections between the two machines, AES-256-GCM with a key that only travels through SSH. The server is not on the path.
+- **Remote execution & background jobs.** `hearth exec <machine> -- <cmd>` (MCP: `run_on_machine`) runs synchronous commands with configurable timeout, cwd, env, and structured output. `hearth ssh job start|list|status|logs|stop <machine> ...` (MCP: `remote_job`) runs detached `nohup` jobs under `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/` with streaming/offset log inspection.
+- **Copy.** `hearth cp` (MCP: `copy_between_machines`) opens its control channel over SSH and moves the data over parallel TCP connections between the two machines, AES-256-GCM with a key that only travels through SSH. The server is not on the path (unless SSH relay fallback is used).
 - **Relay.** For a machine nobody can connect to, the daemon holds an outbound WebSocket to the server (`GET /v1/relay/agent`). A client asks for a connection (`GET /v1/relay/connect?device=`), the server tells the daemon, the daemon opens a second WebSocket (`GET /v1/relay/accept?id=`) joined to its sshd, and the server copies bytes between the two. SSH runs inside, so the server sees ciphertext and the clients check the same host keys. `ssh`, `scp`, `rsync` and IDEs use it through a `ProxyCommand` (`hearth ssh-proxy`: direct address first, relay after 2 s); the state is in the memory of one server process, at most 64 joined connections per account.
 - **Storage transfers.** `hearth transfer` is a client for a DataTool-compatible service. The service's address, token and path rules are in `<data>/transfer.json` on the Hearth server, served to logged-in users at `GET /v1/transfer/config`; the token is only sent to the service's own URL, and the AFS UGI is read from the user's vault. A `[transfer]` section in the user's `config.toml` overrides the server's values.
 
@@ -388,17 +321,17 @@ curl -fsSL -k https://hearth.example.com:8787/install.sh | sh
 The server prints the exact command at startup. `-k` only covers the first download; the installer then trusts exactly the embedded certificate. `server --pin-install` adds `--pinnedpubkey` to verify the first download too. The script embeds the server certificate as `~/.hearth/ca.pem`, downloads the binary over that trusted channel, checks its SHA-256, installs it to `~/.local/bin/hearth` and runs `hearth setup`, which:
 
 1. logs in (asks for the master password; creates the account first with `--new`, or `--invite <code>` on invite-only servers),
-2. restores every session into `~/.codex` / `~/.claude`,
-3. starts the background daemon (`hearth daemon status|stop|start`).
+2. configures SSH / relay connectivity and starts the background daemon (`hearth daemon status|stop|start`),
+3. syncs your library and credentials on demand or with `--full`.
 
 ### Other commands
 
 ```bash
-hearth session list
-hearth session take <id>     # take over a session whose old machine was killed
-hearth session pin|unpin|touch|rm|revive <id>
+hearth machine list
+hearth exec <machine> -- nvidia-smi
+hearth ssh job list <machine>
 hearth device list|revoke <id>
-hearth flush                 # upload everything now (k8s preStop hook)
+hearth lib pull && hearth lib sync
 ```
 
 `HEARTH_PASSWORD` can supply the password non-interactively; `HEARTH_HOME` (default `~/.hearth`) holds `config.json`, the cached `vault.key` and `state.json`, all mode 0600.
@@ -406,7 +339,7 @@ hearth flush                 # upload everything now (k8s preStop hook)
 ## Security notes
 
 - Registration defaults to `--registration invite`: each account needs a single-use invite code that only someone with access to the server's data directory can create (`hearth server invite`). Only the SHA-256 of the code is stored. `open` (anyone who can reach the server may sign up with `--new`; fine on an internal network) and `closed` are also available. `GET /v1/info` tells clients and the setup skill which mode applies, so nobody is asked for an invite code that is not needed.
-- Plain HTTP is refused except to loopback; use `server gencert`, `--tls-cert/--tls-key` or a reverse proxy. `--ca-cert` on `login`/`register`/`setup` trusts a private CA. All session and device endpoints require a bearer token; auth endpoints are rate limited per IP.
+- Plain HTTP is refused except to loopback; use `server gencert`, `--tls-cert/--tls-key` or a reverse proxy. `--ca-cert` on `login`/`register`/`setup` trusts a private CA. All device, library, secret and relay endpoints require a bearer token; auth endpoints are rate limited per IP.
 - Tokens expire after 30 days without use (sliding).
 - The vault key is cached in `vault.key` so the daemon runs unattended. Root on that machine can read it; this matches the design's threat model (a compromised machine is not defended against).
 - By design any device that logs in with the master password can download and decrypt every secret; there is no approval step by an existing device. Use a strong master password, and after a suspected leak run `device revoke`, `passwd` and rotate the secrets. MFA for login is not implemented yet.
@@ -414,12 +347,10 @@ hearth flush                 # upload everything now (k8s preStop hook)
 
 ## Known gaps
 
-- Comate's agent and instruction formats are not rendered (skills and MCP are).
+- AGY and Comate agent and instruction formats are not rendered (skills and MCP are).
 - Windows is not supported (use WSL). The darwin and linux-arm64 builds are cross-compiled and served by tests, but were not executed on those platforms here.
 - Client side: no systemd unit for the daemon; run `hearth up` after a reboot or container restart.
-- Path translation covers home and workspace only; other absolute paths (e.g. /mnt/data on one machine, /data on another) are kept as they are.
 - The SSH relay keeps its state in the memory of one server process: with several instances, an account's machines and clients have to reach the same one. It still needs the machine's own sshd; an SSH server inside the daemon (no sshd at all) and direct connections between NATed machines (hole punching) are not done.
-- Polling instead of fsnotify. The only agent hooks are the memory hooks of Codex and Claude Code.
 
 Planned work for these and other items: [development roadmap](https://github.com/hearth-project/hearth-cli/issues/1).
 
@@ -432,4 +363,4 @@ HEARTH_TEST_POSTGRES=postgres://postgres@127.0.0.1:5432/postgres?sslmode=disable
 HEARTH_TEST_S3=fake go test -race ./...
 ```
 
-The end-to-end tests in `internal/client` run a real server in-process and cover restore, leases, rewrites, crash recovery, tombstones, expiry, tampering and the absence of plaintext on the server.
+The end-to-end tests in `internal/client`, `internal/mcpserver` and `internal/server` run real in-process servers and cover library sync/merge, multi-agent rendering (Codex/Claude/AGY/Comate), secret encryption, MCP remote control, SSH relay, and team publishing.

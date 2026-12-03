@@ -137,10 +137,27 @@ func (t Target) WithoutInstructions() Target { t.instrFile = ""; return t }
 // instruction formats are not supported yet, so only skills are rendered.
 func ComateTarget(root string) Target { return Target{Name: "comate", Root: root} }
 
+// AGYTarget renders skills into Antigravity's skills directory
+// (~/.gemini/antigravity/skills, or $AGY_HOME/skills / $ANTIGRAVITY_HOME/skills).
+func AGYTarget(root string) Target { return Target{Name: "agy", Root: root} }
+
+// AGYRoot returns Antigravity's config directory ($AGY_HOME, else
+// $ANTIGRAVITY_HOME, else ~/.gemini/antigravity).
+func AGYRoot() string {
+	if d := os.Getenv("AGY_HOME"); d != "" {
+		return d
+	}
+	if d := os.Getenv("ANTIGRAVITY_HOME"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".gemini", "antigravity")
+}
+
 // SkillsOnly reports whether a target only receives skills.
 func (t Target) SkillsOnly() bool { return t.agentExt == "" }
 
-// DefaultTargets uses $CODEX_HOME / $CLAUDE_CONFIG_DIR or their defaults.
+// DefaultTargets uses $CODEX_HOME / $CLAUDE_CONFIG_DIR / $AGY_HOME or their defaults.
 func DefaultTargets() []Target {
 	home, _ := os.UserHomeDir()
 	codex := os.Getenv("CODEX_HOME")
@@ -155,7 +172,7 @@ func DefaultTargets() []Target {
 	if comate == "" {
 		comate = home
 	}
-	return []Target{CodexTarget(codex), ClaudeTarget(claude), ComateTarget(filepath.Join(comate, ".comate"))}
+	return []Target{CodexTarget(codex), ClaudeTarget(claude), AGYTarget(AGYRoot()), ComateTarget(filepath.Join(comate, ".comate"))}
 }
 
 const (

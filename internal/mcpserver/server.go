@@ -1,6 +1,7 @@
-// Package mcpserver exposes skill search over MCP (stdio), so any agent can
-// discover and load skills on demand instead of keeping every skill
-// description in its context (design doc section 9.4).
+// Package mcpserver exposes centralized skill search and multi-machine remote
+// control over MCP (stdio), so any coding agent (Codex, Claude Code, AGY, etc.)
+// can discover/load skills on demand and run commands, background jobs, or file
+// transfers on any machine in the user's Hearth account.
 package mcpserver
 
 import (
@@ -46,14 +47,15 @@ type Service struct {
 	// propose a step it just performed with the user (reviewed later).
 	Recipes func() string
 	Propose func(recipe, stepsTOML, reason string) (string, error)
-	// Long-term memory: Recall searches the local index (no network);
-	// Remember / Forget keep the user's facts.
-	Recall func(query, cwd string, limit int) (string, error)
 	// PrepareCredentials writes the credential files a skill (or a named
 	// file secret) needs and reports their paths, never the values.
 	PrepareCredentials func(names []string) (string, error)
-	Remember           func(text, scope string, replaces []string) (string, error)
-	Forget             func(id string) error
+	// Multi-machine remote control: discover machines, execute commands,
+	// manage detached background jobs, and copy files between machines.
+	ListMachines        func(ctx context.Context, onlineOnly bool) (string, error)
+	RunOnMachine        func(ctx context.Context, req RemoteExecRequest) (RemoteExecResult, error)
+	RemoteJob           func(ctx context.Context, req RemoteJobRequest) (string, error)
+	CopyBetweenMachines func(ctx context.Context, req CopyRequest) (string, error)
 
 	mu        sync.Mutex
 	sig       string
@@ -178,24 +180,57 @@ type getArgs struct {
 
 type listArgs struct{}
 
-type recallArgs struct {
-	Query string `json:"query" jsonschema:"what to look for, in a few words; include English keywords and the user's language, error messages, file or tool names"`
-	Cwd   string `json:"cwd,omitempty" jsonschema:"the current working directory (ranks memories of the same repository higher)"`
-	Limit int    `json:"limit,omitempty" jsonschema:"maximum number of results (default 5)"`
+// RemoteExecRequest describes a synchronous command to run on a remote machine.
+type RemoteExecRequest struct {
+	Machine        string            `json:"machine" jsonschema:"target machine alias, name, short hostname, or device id prefix (from list_machines)"`
+	Command        string            `json:"command" jsonschema:"shell command to execute on the target machine"`
+	Cwd            string            `json:"cwd,omitempty" jsonschema:"working directory on the target machine (default: the machine's Hearth workspace or home directory)"`
+	TimeoutSec     int               `json:"timeout_sec,omitempty" jsonschema:"timeout in seconds (default 60, max 600); use remote_job for longer tasks"`
+	Env            map[string]string `json:"env,omitempty" jsonschema:"extra environment variables to set for the command"`
+	MaxOutputBytes int               `json:"max_output_bytes,omitempty" jsonschema:"max stdout/stderr bytes to return (default 32768)"`
 }
 
-type rememberArgs struct {
-	Text     string   `json:"text" jsonschema:"one fact, habit or decision, written so another agent understands it without this conversation"`
-	Scope    string   `json:"scope,omitempty" jsonschema:"a directory (e.g. the repository root) when it only holds there; empty = everywhere"`
-	Replaces []string `json:"replaces,omitempty" jsonschema:"ids (f:...) of key-memory entries this one corrects or merges; they are forgotten once it is stored"`
+// RemoteExecResult is the structured outcome of RunOnMachine.
+type RemoteExecResult struct {
+	Machine         string `json:"machine"`
+	Route           string `json:"route,omitempty"` // direct, relay, or local
+	Cwd             string `json:"cwd,omitempty"`
+	ExitCode        int    `json:"exit_code"`
+	TimedOut        bool   `json:"timed_out,omitempty"`
+	DurationMs      int64  `json:"duration_ms"`
+	Stdout          string `json:"stdout,omitempty"`
+	Stderr          string `json:"stderr,omitempty"`
+	StdoutTruncated bool   `json:"stdout_truncated,omitempty"`
+	StderrTruncated bool   `json:"stderr_truncated,omitempty"`
+}
+
+// RemoteJobRequest manages detached background jobs on a remote machine.
+type RemoteJobRequest struct {
+	Machine     string            `json:"machine" jsonschema:"target machine alias, name, short hostname, or device id prefix"`
+	Action      string            `json:"action" jsonschema:"one of: start, status, logs, list, stop"`
+	JobID       string            `json:"job_id,omitempty" jsonschema:"job id (required for status, logs, stop; optional custom id for start)"`
+	Command     string            `json:"command,omitempty" jsonschema:"shell command to run in the background (required for action=start)"`
+	Cwd         string            `json:"cwd,omitempty" jsonschema:"working directory for action=start (default: the machine's workspace or home)"`
+	Env         map[string]string `json:"env,omitempty" jsonschema:"extra environment variables for action=start"`
+	TailLines   int               `json:"tail_lines,omitempty" jsonschema:"number of trailing log lines to return for status/logs (default 40 for status, 100 for logs; max 1000)"`
+	OffsetBytes int64             `json:"offset_bytes,omitempty" jsonschema:"byte offset into the job log for incremental reading with action=logs"`
+	Force       bool              `json:"force,omitempty" jsonschema:"send SIGKILL after SIGTERM when action=stop"`
+}
+
+// CopyRequest copies files or directories between machines.
+type CopyRequest struct {
+	Source    string `json:"source" jsonschema:"source path, optionally prefixed with machine: (e.g. ./dist or gpu-a:/data/ckpt)"`
+	Target    string `json:"target" jsonschema:"destination path, optionally prefixed with machine: (e.g. gpu-a:/workspace/ or ./ckpt)"`
+	NoClobber bool   `json:"no_clobber,omitempty" jsonschema:"do not overwrite existing destination files"`
+	Force     bool   `json:"force,omitempty" jsonschema:"overwrite destination files even if size and mtime match"`
+}
+
+type listMachinesArgs struct {
+	OnlineOnly bool `json:"online_only,omitempty" jsonschema:"when true, return only machines that are currently online"`
 }
 
 type prepareArgs struct {
 	Names []string `json:"names" jsonschema:"skills (e.g. the one whose script reported missing credentials) or file secret names (hearth secret list)"`
-}
-
-type forgetArgs struct {
-	ID string `json:"id" jsonschema:"the id of a remembered fact (f:...), from recall"`
 }
 
 type proposeArgs struct {
@@ -211,24 +246,22 @@ func text(s string) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
 }
 
-// New builds the MCP server: skill tools plus optional setup tools.
+// New builds the MCP server: skill tools plus optional multi-machine and setup tools.
 func (s *Service) New(version string) *mcp.Server {
-	instr := "Skill library of the user and their teams: many more skills than the ones installed in this agent. " +
+	instr := "Centralized skill library of the user and their teams: many more skills than the ones installed in this agent. " +
 		"Before starting a specialised task (benchmarking, profiling, deployment, internal tools and platforms, " +
 		"team workflows), call search_skills with the task description; if a result fits, call get_skill and follow its instructions."
+	if s.ListMachines != nil || s.RunOnMachine != nil {
+		instr += " Multi-machine control: when the user wants to inspect, run commands on, transfer files to/from, or monitor long-running " +
+			"tasks on another machine, call list_machines first to discover available hosts, then run_on_machine for short commands, " +
+			"remote_job (start/status/logs/list/stop) for long-running background jobs, and copy_between_machines for file transfers."
+	}
 	if s.Propose != nil {
 		instr += " When you help the user set up this machine (install a tool, log in, configure auth, edit " +
 			"shell or agent config), ask whether every new machine needs it and, if so, record it with " +
 			"propose_setup_step (check list_setup_recipes first to avoid duplicates; never put secret values in steps)."
 	}
-	if s.Recall != nil {
-		instr += " Long-term memory: call recall when you hit an error, start on an unfamiliar repository, or the user refers to " +
-			"earlier work (\"like last time\", \"上次\"); it searches their conversations on every machine and agent. Key memory " +
-			"(given at session start, shared by all their agents and machines) holds only what is worth keeping: call remember when the user " +
-			"asks, or when something is clearly worth keeping for future sessions (a decision or preference of the user, a verified rule, " +
-			"a trap and how to avoid it), and tell the user in one sentence."
-	}
-	srv := mcp.NewServer(&mcp.Implementation{Name: "hearth-skills", Version: version}, &mcp.ServerOptions{Instructions: instr})
+	srv := mcp.NewServer(&mcp.Implementation{Name: "hearth", Version: version}, &mcp.ServerOptions{Instructions: instr})
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "search_skills",
 		Annotations: readOnly,
@@ -333,52 +366,56 @@ func (s *Service) New(version string) *mcp.Server {
 		}
 		return text(b.String()), nil, nil
 	})
-	if s.Recall != nil {
+	if s.ListMachines != nil {
 		mcp.AddTool(srv, &mcp.Tool{
-			Name:        "recall",
+			Name:        "list_machines",
 			Annotations: readOnly,
-			Description: "Search the user's long-term memory (local, milliseconds): earlier conversations on any of their machines " +
-				"and agents (what was asked, how it ended, errors, commands, files), facts and habits they asked to remember, and the " +
-				"agents' own notes. Use it when you hit an error, start on an unfamiliar repository, or the user refers to earlier work.",
-		}, func(_ context.Context, _ *mcp.CallToolRequest, a recallArgs) (*mcp.CallToolResult, any, error) {
-			limit := a.Limit
-			if limit <= 0 || limit > 20 {
-				limit = 5
-			}
-			out, err := s.Recall(a.Query, a.Cwd, limit)
+			Description: "List all machines in the user's Hearth account with their alias, online status, SSH reachability (direct or relay), hardware (OS/arch/GPU), and workspace path.",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, a listMachinesArgs) (*mcp.CallToolResult, any, error) {
+			out, err := s.ListMachines(ctx, a.OnlineOnly)
 			if err != nil {
 				return nil, nil, err
-			}
-			if out == "" {
-				out = "Nothing found in memory."
 			}
 			return text(out), nil, nil
 		})
 	}
-	if s.Remember != nil {
+	if s.RunOnMachine != nil {
 		mcp.AddTool(srv, &mcp.Tool{
-			Name: "remember",
-			Description: "Add an entry to the user's key memory, which every agent on every machine of theirs gets at session start " +
-				"(end-to-end encrypted, 6 KB in all, 1000 bytes an entry). Use it when the user asks you to remember something, or when " +
-				"something is clearly worth keeping for future sessions: a decision or preference of the user, a verified rule, a trap and how " +
-				"to avoid it. Not what the repository or the machine already tells, not the progress of the current task. One line: the " +
-				"conclusion and where it holds; leave details in the conversation (recall finds it). When it corrects or merges entries, pass " +
-				"their ids in replaces. Tell the user in one sentence what you remembered. Never credentials or secrets.",
-		}, func(_ context.Context, _ *mcp.CallToolRequest, a rememberArgs) (*mcp.CallToolResult, any, error) {
-			id, err := s.Remember(a.Text, a.Scope, a.Replaces)
+			Name: "run_on_machine",
+			Description: "Run a shell command synchronously on another Hearth machine over SSH (direct or relay automatically) " +
+				"and return exit code, duration, stdout, and stderr. For long-running tasks (>60s, training, builds, servers), use remote_job instead.",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, a RemoteExecRequest) (*mcp.CallToolResult, any, error) {
+			res, err := s.RunOnMachine(ctx, a)
 			if err != nil {
-				return text("Not remembered: " + err.Error()), nil, nil
+				return nil, nil, err
 			}
-			return text("Remembered as " + id + "; every agent of this user gets it at session start."), nil, nil
+			return text(formatExecResult(res)), nil, nil
 		})
+	}
+	if s.RemoteJob != nil {
 		mcp.AddTool(srv, &mcp.Tool{
-			Name:        "forget",
-			Description: "Forget a remembered fact (id f:... from recall) on all of the user's machines, when the user asks.",
-		}, func(_ context.Context, _ *mcp.CallToolRequest, a forgetArgs) (*mcp.CallToolResult, any, error) {
-			if err := s.Forget(a.ID); err != nil {
-				return text("Not forgotten: " + err.Error()), nil, nil
+			Name: "remote_job",
+			Description: "Start and manage detached background jobs on a remote Hearth machine (survives SSH disconnect). " +
+				"Actions: start (launch command and return job_id), status (running/exited + tail), logs (read log tail or from offset_bytes), list (all jobs on machine), stop (terminate job).",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, a RemoteJobRequest) (*mcp.CallToolResult, any, error) {
+			out, err := s.RemoteJob(ctx, a)
+			if err != nil {
+				return nil, nil, err
 			}
-			return text("Forgotten."), nil, nil
+			return text(out), nil, nil
+		})
+	}
+	if s.CopyBetweenMachines != nil {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name: "copy_between_machines",
+			Description: "Copy files or directories between this machine and another Hearth machine (or between two remote machines) " +
+				"using parallel resumable transfer (same syntax as `hearth cp`: [machine:]source [machine:]target).",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, a CopyRequest) (*mcp.CallToolResult, any, error) {
+			out, err := s.CopyBetweenMachines(ctx, a)
+			if err != nil {
+				return nil, nil, err
+			}
+			return text(out), nil, nil
 		})
 	}
 	if s.PrepareCredentials != nil {
@@ -420,6 +457,47 @@ func (s *Service) New(version string) *mcp.Server {
 		})
 	}
 	return srv
+}
+
+func formatExecResult(r RemoteExecResult) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "machine: %s", r.Machine)
+	if r.Route != "" {
+		fmt.Fprintf(&b, " (route: %s)", r.Route)
+	}
+	b.WriteByte('\n')
+	if r.Cwd != "" {
+		fmt.Fprintf(&b, "cwd: %s\n", r.Cwd)
+	}
+	fmt.Fprintf(&b, "exit_code: %d (duration: %dms)", r.ExitCode, r.DurationMs)
+	if r.TimedOut {
+		b.WriteString(" [timed_out: true]")
+	}
+	b.WriteByte('\n')
+	if r.Stdout != "" {
+		b.WriteString("\n--- stdout ---\n")
+		b.WriteString(r.Stdout)
+		if !strings.HasSuffix(r.Stdout, "\n") {
+			b.WriteByte('\n')
+		}
+		if r.StdoutTruncated {
+			b.WriteString("[stdout truncated]\n")
+		}
+	}
+	if r.Stderr != "" {
+		b.WriteString("\n--- stderr ---\n")
+		b.WriteString(r.Stderr)
+		if !strings.HasSuffix(r.Stderr, "\n") {
+			b.WriteByte('\n')
+		}
+		if r.StderrTruncated {
+			b.WriteString("[stderr truncated]\n")
+		}
+	}
+	if r.Stdout == "" && r.Stderr == "" {
+		b.WriteString("(no output)\n")
+	}
+	return b.String()
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

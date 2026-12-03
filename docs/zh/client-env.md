@@ -1,6 +1,6 @@
 # 客户端软件环境安装指南
 
-新机器上 `hearth setup` 只恢复数据和鉴权：登录、hearth skill、会话、skills / agents、凭证文件（SSH key、agent 登录、token）、shell 配置。**软件不由 Hearth 安装**：装好客户端后，在 agent 里说「用 hearth 恢复这台机器的环境」，agent 按 `hearth recipe plan` 列出的这台机器的恢复流程，参照本指南一步步装、一步步检查，每步完成后 `hearth recipe done <key>`。
+新机器上 `hearth setup` 只恢复数据和鉴权：登录、hearth skill、skills / agents、受管凭证文件（SSH key、git/gh、skill token）与 shell 配置（各 Agent 的订阅 OAuth 登录需在本机独立完成）。**软件不由 Hearth 安装**：装好客户端后，在 agent 里说「用 hearth 恢复这台机器的环境」，agent 按 `hearth recipe plan` 列出的这台机器的恢复流程，参照本指南一步步装、一步步检查，每步完成后 `hearth recipe done <key>`。
 
 本指南是通用版本。组织自己的镜像、代理、网关配置写在服务器的站点补充里，`hearth docs env` 会一起打印。
 
@@ -58,14 +58,14 @@ EOS
 chmod +x ~/.local/bin/codex
 ```
 
-- 检查：`codex --version`；`type -a codex` 第一个应是你装的。登录状态：Hearth 已恢复 `~/.codex/auth.json` 和 `config.toml` 时不用再登录，否则 `codex login`。
+- 检查：`codex --version`；`type -a codex` 第一个应是你装的。登录状态：Hearth 不会跨机同步 Codex 订阅 OAuth 文件（`~/.codex/auth.json`），请在本机直接执行 `codex login`（或配置你自己的模型网关 / `codex-mixin`）。
 - 版本：默认装最新版（`npm view @openai/codex version`）。`config.toml` 的 `[[tools.pin]]` 记录要装哪些 CLI；只有写了 `version` 才固定在那个版本。
 
 ## 4. Claude Code
 
 - 最新版本：`npm view @anthropic-ai/claude-code version`；官方文档 <https://docs.anthropic.com/en/docs/claude-code/setup>。
 - 安装：官方安装脚本 `curl -fsSL https://claude.ai/install.sh | bash`（不依赖 Node），或 `npm install -g @anthropic-ai/claude-code`。
-- 检查：`claude --version`。登录：Hearth 恢复了 `~/.claude/.credentials.json` 时不用再登录，否则运行 `claude` 按提示登录。
+- 检查：`claude --version`。登录：Hearth 不会跨机同步 Claude 订阅 OAuth 文件（`~/.claude/.credentials.json`），请在本机直接运行 `claude` 按提示登录。
 
 ## 5. codex-mixin（可选：给 Codex 接其他模型服务的本地网关）
 
@@ -99,9 +99,9 @@ t=$(mktemp) && hearth secret get codex-mixin-config > "$t" \
 - `api.github.com` 被限流（403 rate limit）时：版本从 `https://github.com/Edward-lyz/codex-mixin/releases.atom` 读，校验值从 release 页面读，或用已登录的 `gh api`。
 - 检查：`codex-mixin doctor --no-tui`（应为 `doctor: ok`）、`codex-mixin provider list --no-tui`（STATUS healthy）、`codex-mixin service status --no-tui`（gateway running）。
 
-## 6. Comate 等其他 agent
+## 6. AGY（Antigravity）、Comate 等其他 agent
 
-按各自官方文档安装。Hearth 恢复它们在 `~/.comate` 等目录下的登录、配置和 skills，装好后不用重新配置。
+按各自官方文档安装。运行 `hearth agents pull agy` / `hearth agents pull comate`（或 `hearth lib mcp-install`）即可同步中心化 skills 并注册 `hearth` MCP 服务（AGY 写入 `${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json`）。各 agent 的订阅账号请在本机独立登录。
 
 ## 7. 最后检查
 

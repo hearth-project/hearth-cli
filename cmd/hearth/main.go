@@ -22,10 +22,10 @@ func main() {
 	client.Version = version
 	root := &cobra.Command{
 		Use:   "hearth",
-		Short: "Hearth: a home for your coding agents (sessions, skills, credentials and setup, end-to-end encrypted)",
-		Long: "Hearth: a home for your coding agents (sessions, skills, credentials and setup, end-to-end encrypted)\n\n" +
-			"  new machine:  hearth setup          everyday:  hearth status · hearth restore\n" +
-			"  or just ask your agent: \"用 hearth 恢复上一台机器的会话\"",
+		Short: "Hearth: centralized skills, multi-machine remote control, credentials and setup (end-to-end encrypted)",
+		Long: "Hearth: centralized skills (Codex / Claude Code / AGY), multi-machine SSH/exec/jobs/cp, credentials and setup (end-to-end encrypted)\n\n" +
+			"  new machine:  hearth setup          everyday:  hearth status · hearth ssh · hearth exec · hearth cp\n" +
+			"  or just ask any coding agent (Codex / Claude / AGY) using the Hearth MCP server",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       version,
@@ -54,9 +54,9 @@ func main() {
 	}
 	root.AddCommand(initCmd(), serverCmd(), registerCmd(), loginCmd(), logoutCmd(), statusCmd(),
 		whoamiCmd(), identityCmd(),
-		pushCmd(), daemonCmd(), appCmd(), cpCmd(), xferCmd(), transferCmd(), restoreCmd(), sessionCmd(), deviceCmd(), setupCmd(), libCmd(), mcpCmd(), secretCmd(), passwdCmd(), recoverCmd(), toolsCmd(),
+		daemonCmd(), appCmd(), cpCmd(), xferCmd(), transferCmd(), deviceCmd(), setupCmd(), libCmd(), mcpCmd(), secretCmd(), passwdCmd(), recoverCmd(), toolsCmd(),
 		recipeCmd(), doctorCmd(), saveCmd(), envCmd(), upCmd(), mcpConfigCmd(), agentsCmd(),
-		teamCmd(), sourceCmd(), findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), learnCmd(), codexThreadsCmd(), codexImportCmd(), agentCmd(), backupSelCmd(), siteCmd(), docsCmd(), selfUpdateCmd(), configCmd(), machineCmd(), onboardCmd(), recoveryKeyCmd(), sshProxyCmd(), relayAgentCmd(), shellCmd(), recallCmd(), memoryCmd(), sshCmd())
+		teamCmd(), sourceCmd(), findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), learnCmd(), siteCmd(), docsCmd(), selfUpdateCmd(), configCmd(), machineCmd(), onboardCmd(), recoveryKeyCmd(), sshProxyCmd(), relayAgentCmd(), shellCmd(), sshCmd(), sshExecCmd("exec"))
 	groupCommands(root)
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -179,7 +179,6 @@ func initCmd() *cobra.Command {
 				if _, err := installSkillMCP(true); err != nil {
 					fmt.Println("skill search:", err)
 				}
-				_, _ = client.SyncMemoryHooks(home, client.MemoryHooksOn(home))
 				if restart {
 					if err := startDaemon(); err != nil {
 						fmt.Println("daemon:", err)
@@ -502,11 +501,11 @@ func groupCommands(root *cobra.Command) {
 		id, title string
 		names     []string
 	}{
-		{"start", "Start here:", []string{"setup", "status", "restore", "config"}},
-		{"sessions", "Conversations:", []string{"session", "push", "agents", "backup"}},
-		{"library", "Skills and agents:", []string{"lib", "team", "mcp-config"}},
-		{"machine", "This machine's setup:", []string{"learn", "recipe", "doctor", "tools", "machine", "secret", "up", "init", "daemon", "self-update"}},
-		{"account", "Account:", []string{"login", "logout", "whoami", "device", "passwd", "recover", "recovery-key"}},
+		{"start", "Start here:", []string{"setup", "status", "config"}},
+		{"machines", "Multi-machine control:", []string{"ssh", "exec", "cp", "machine", "device"}},
+		{"library", "Skills and agents:", []string{"lib", "agents", "team", "mcp-config"}},
+		{"machine", "This machine's setup:", []string{"learn", "recipe", "doctor", "tools", "secret", "up", "init", "daemon", "self-update"}},
+		{"account", "Account:", []string{"login", "logout", "whoami", "passwd", "recover", "recovery-key"}},
 		{"server", "Server (admins):", []string{"server", "site"}},
 	}
 	byName := map[string]*cobra.Command{}
@@ -533,26 +532,19 @@ func groupCommands(root *cobra.Command) {
 			root.AddCommand(c)
 		}
 	}
-	// One home per topic: sharing commands under lib, agent import under
-	// agents. The old top-level names keep working (hidden).
+	// One home per topic: sharing commands under lib.
+	// The old top-level names keep working (hidden).
 	if lib := byName["lib"]; lib != nil {
 		lib.AddCommand(findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), sourceCmd())
 	}
-	if ag := byName["agents"]; ag != nil {
-		for _, sub := range agentCmd().Commands() {
-			if sub.Name() == "import" {
-				ag.AddCommand(sub)
-			}
-		}
-	}
 	// Aliases and plumbing (agents, scripts): hidden from the list,
 	// documented in docs/cli.md.
-	for _, n := range []string{"codex-import", "codex-threads", "mcp", "agent", "find", "link", "unlink", "links", "update", "publish", "source",
+	for _, n := range []string{"mcp", "find", "link", "unlink", "links", "update", "publish", "source",
 		"onboard", "save", "env", "register", "identity"} {
 		if c := byName[n]; c != nil {
 			c.Hidden = true
 			switch n { // agent plumbing without another documented home
-			case "codex-import", "codex-threads", "mcp", "onboard", "save", "env", "register", "identity":
+			case "mcp", "onboard", "save", "env", "register", "identity":
 				c.Annotations = map[string]string{"documented": "yes"}
 			}
 		}

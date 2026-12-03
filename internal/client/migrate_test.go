@@ -1,10 +1,12 @@
 package client
 
 import (
-	"bytes"
 	"io"
 	"log"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,17 +15,18 @@ import (
 )
 
 // Data survives server migrate (to the configured test backends) and a
-// backup into a plain SQLite directory; accounts, tokens, sessions,
-// libraries and secrets all keep working against the new server.
+// backup into a plain SQLite directory; accounts, tokens, libraries and
+// secrets all keep working against the new server.
 func TestServerMigrateAndBackup(t *testing.T) {
 	en := newEnv(t)
 	a := en.machine("a")
-	a.appendLines(t, 50, "migrate")
-	a.push(t)
+	libWrite(t, a, "skills/hello/SKILL.md", "---\nname: hello\ndescription: d\n---\nmigrate body\n")
+	if _, err := a.LibPush(false); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.SetSecret(Secret{Name: "TOKEN", Value: []byte("s3cr3t")}); err != nil {
 		t.Fatal(err)
 	}
-	want := a.read(t)
 
 	dbURL, blobs := servertest.Backends(t)
 	mid := server.Config{DataDir: t.TempDir(), Database: dbURL, Blobs: blobs}
@@ -58,11 +61,12 @@ func TestServerMigrateAndBackup(t *testing.T) {
 		hs := httptest.NewServer(srv)
 		en2 := &env{t: t, url: hs.URL, srv: srv, clock: en.clock}
 		b := en2.machine("b-" + name)
-		if _, err := b.Restore(b.only(t), false); err != nil {
-			t.Fatalf("%s: restore: %v", name, err)
+		if _, err := b.LibPull(false); err != nil {
+			t.Fatalf("%s: lib pull: %v", name, err)
 		}
-		if got := b.read(t); !bytes.Equal(got, want) {
-			t.Fatalf("%s: restored %d bytes, want %d", name, len(got), len(want))
+		got, err := os.ReadFile(filepath.Join(LibraryDir(b.Home), "skills/hello/SKILL.md"))
+		if err != nil || !strings.Contains(string(got), "migrate body") {
+			t.Fatalf("%s: library content %q %v", name, got, err)
 		}
 		if s, err := b.Secret("TOKEN"); err != nil || string(s.Value) != "s3cr3t" {
 			t.Fatalf("%s: secret %q %v", name, s.Value, err)

@@ -338,7 +338,7 @@ func configCmd() *cobra.Command {
 	var edit bool
 	c := &cobra.Command{
 		Use:   "config",
-		Short: "Show the single settings file (skills, agents, backup, tools, MCP, workspaces)",
+		Short: "Show the single settings file (skills, agents, tools, MCP, workspaces)",
 		RunE: func(*cobra.Command, []string) error {
 			home := client.Home()
 			lib := library.Library{Root: client.LibraryDir(home)}

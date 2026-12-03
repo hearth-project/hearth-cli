@@ -42,7 +42,7 @@ func TestChangePasswordAndRecovery(t *testing.T) {
 		t.Fatal("vault key changed with the password")
 	}
 	e2, _ := NewEngine(h2)
-	if _, err := e2.API.Sessions(); err != nil {
+	if _, err := e2.API.Devices(); err != nil {
 		t.Fatalf("other device lost access after password change: %v", err)
 	}
 
@@ -61,7 +61,7 @@ func TestChangePasswordAndRecovery(t *testing.T) {
 	if e4, _ := NewEngine(h4); !bytes.Equal(e4.Vault.Key(), vk) {
 		t.Fatal("recovered a different vault key")
 	}
-	if _, err := e2.API.Sessions(); StatusOf(err) != 401 {
+	if _, err := e2.API.Devices(); StatusOf(err) != 401 {
 		t.Fatalf("old device token survived recovery: %v", err)
 	}
 	if _, err := Login(t.TempDir(), en.url, "carol@example.com", []byte("new password 1"), "x"); err == nil {
@@ -97,7 +97,7 @@ func TestRotateRecoveryKey(t *testing.T) {
 	if err != nil || rk == old {
 		t.Fatalf("%q %v", rk, err)
 	}
-	if _, err := e.API.Sessions(); err != nil {
+	if _, err := e.API.Devices(); err != nil {
 		t.Fatalf("device lost access: %v", err)
 	}
 	if _, err := Recover(t.TempDir(), en.url, "erin@example.com", old, []byte("new password 9"), "x"); err == nil {

@@ -30,7 +30,7 @@ var version = "0.1.0-dev"
 func skillSources(extra []string) []mcpserver.Source {
 	var out []mcpserver.Source
 	if wd, err := os.Getwd(); err == nil {
-		for _, d := range []string{".agents/skills", ".codex/skills", ".claude/skills"} {
+		for _, d := range []string{".agents/skills", ".agent/skills", ".codex/skills", ".claude/skills"} {
 			out = append(out, mcpserver.Source{Name: "project", Dir: filepath.Join(wd, d)})
 		}
 	}
@@ -46,7 +46,7 @@ func mcpCmd() *cobra.Command {
 	var extra []string
 	c := &cobra.Command{
 		Use:   "mcp",
-		Short: "Serve skill search over MCP on stdio (search_skills, get_skill, list_skills)",
+		Short: "Serve centralized skill search and multi-machine remote control over MCP on stdio",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home := client.Home()
 			if wd, err := os.Getwd(); err == nil && client.FoundHome(home) {
@@ -79,27 +79,24 @@ func mcpCmd() *cobra.Command {
 					}
 					return b.String(), err
 				}}
-			if client.MemoryOn(home) {
-				svc.Recall = func(q, cwd string, limit int) (string, error) {
-					hits, err := client.Recall(home, q, cwd, limit)
-					if err != nil || len(hits) == 0 {
-						return "", err
-					}
-					return client.FormatHits(hits, 6000) + "\nDetails of one: `hearth recall --show <id>`.", nil
-				}
-			}
 			if e, err := engine(); err == nil {
-				if client.MemoryOn(home) {
-					svc.Remember = func(t, scope string, replaces []string) (string, error) {
-						f, err := e.Remember(t, scope, "agent", replaces...)
-						return "f:" + f.ID, err
-					}
-					svc.Forget = e.ForgetFact
-				}
-				// Logged in: also search linked and trusted shared skills.
+				// Logged in: also search linked and trusted shared skills,
+				// and enable multi-machine remote control.
 				svc.Remote, svc.Fetch = e.SearchableSkills, e.FetchSkill
 				svc.RemoteSearch = func(q string, limit int) []search.Result { return e.SearchTeams(q, limit, 1500*time.Millisecond) }
 				svc.TeamList = func() []search.Skill { return e.TeamSkills(2 * time.Second) }
+				svc.ListMachines = func(ctx context.Context, onlineOnly bool) (string, error) {
+					return listMachinesSummary(ctx, e, onlineOnly)
+				}
+				svc.RunOnMachine = func(ctx context.Context, req mcpserver.RemoteExecRequest) (mcpserver.RemoteExecResult, error) {
+					return runOnMachine(ctx, e, req)
+				}
+				svc.RemoteJob = func(ctx context.Context, req mcpserver.RemoteJobRequest) (string, error) {
+					return manageRemoteJob(ctx, e, req)
+				}
+				svc.CopyBetweenMachines = func(ctx context.Context, req mcpserver.CopyRequest) (string, error) {
+					return copyBetweenMachines(ctx, e, req)
+				}
 			}
 			return svc.New(version).Run(cmd.Context(), &mcp.StdioTransport{})
 		},
@@ -151,7 +148,7 @@ func libStatsCmd() *cobra.Command {
 	var days int
 	c := &cobra.Command{
 		Use:   "stats",
-		Short: "Most used skills, last 30 days (MCP get_skill + session logs)",
+		Short: "Most used skills, last 30 days (MCP get_skill)",
 		RunE: func(*cobra.Command, []string) error {
 			e, err := engine()
 			if err != nil {
@@ -266,23 +263,23 @@ func libResidentCmd() *cobra.Command {
 func libMCPInstallCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "mcp-install",
-		Short: "Register the skill-search MCP server with Codex and Claude Code",
+		Short: "Register the Hearth MCP server (skills + multi-machine control) with Codex, Claude Code and AGY",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			done, err := installSkillMCP(false)
 			if err != nil {
 				return err
 			}
 			if len(done) == 0 {
-				fmt.Println("no Codex or Claude Code CLI found; nothing to register")
+				fmt.Println("no Codex, Claude Code, or AGY installation found; nothing to register")
 			}
 			return nil
 		},
 	}
 }
 
-// installSkillMCP registers `hearth mcp` with the agents whose CLI exists.
-// Idempotent: an existing "hearth" server is left as it is (the binary may
-// have moved, e.g. after reinstall, so the command is refreshed).
+// installSkillMCP registers `hearth mcp` with Codex, Claude Code, and AGY.
+// Idempotent: an existing "hearth" server is refreshed so the command points
+// at the current binary and HEARTH_HOME.
 func installSkillMCP(quiet bool) ([]string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -290,7 +287,7 @@ func installSkillMCP(quiet bool) ([]string, error) {
 	}
 	// No HEARTH_HOME for ~/.hearth and workspaces: `hearth mcp` finds the
 	// home of the session's directory, so an agent config dir shared by
-	// several people serves each of them their own memories and skills.
+	// several people serves each of them their own skills and machines.
 	codexAdd := []string{"mcp", "add", "hearth", "--", exe, "mcp"}
 	if home := client.Home(); !client.FoundHome(home) {
 		codexAdd = []string{"mcp", "add", "--env", "HEARTH_HOME=" + home, "hearth", "--", exe, "mcp"}
@@ -333,7 +330,65 @@ func installSkillMCP(quiet bool) ([]string, error) {
 			fmt.Printf("%-6s registered MCP server \"hearth\"\n", a.name)
 		}
 	}
+	if ok, err := installAGYMCP(exe, quiet); err != nil {
+		if !quiet {
+			fmt.Printf("%-6s failed: %v\n", "agy", err)
+		}
+	} else if ok {
+		done = append(done, "agy")
+	}
 	return done, nil
+}
+
+// installAGYMCP registers "hearth" in AGY's mcp_config.json when AGY's config
+// directory exists on this machine (or AGY_HOME / ANTIGRAVITY_HOME is set).
+func installAGYMCP(exe string, quiet bool) (bool, error) {
+	agyRoot := library.AGYRoot()
+	if agyRoot == "" {
+		return false, nil
+	}
+	if _, err := os.Stat(agyRoot); err != nil {
+		if os.Getenv("AGY_HOME") == "" && os.Getenv("ANTIGRAVITY_HOME") == "" {
+			if !quiet {
+				fmt.Printf("%-6s not installed (%s absent), skipped\n", "agy", agyRoot)
+			}
+			return false, nil
+		}
+		if err := os.MkdirAll(agyRoot, 0o755); err != nil {
+			return false, err
+		}
+	}
+	path := filepath.Join(agyRoot, "mcp_config.json")
+	doc := map[string]any{}
+	if b, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(b))) > 0 {
+		if err := json.Unmarshal(b, &doc); err != nil {
+			return false, fmt.Errorf("parse %s: %w", path, err)
+		}
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	if servers == nil {
+		servers = map[string]any{}
+	}
+	entry := map[string]any{
+		"command": exe,
+		"args":    []string{"mcp"},
+	}
+	if home := client.Home(); !client.FoundHome(home) {
+		entry["env"] = map[string]string{"HEARTH_HOME": home}
+	}
+	servers["hearth"] = entry
+	doc["mcpServers"] = servers
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return false, err
+	}
+	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
+		return false, err
+	}
+	if !quiet {
+		fmt.Printf("%-6s registered MCP server \"hearth\" (%s)\n", "agy", path)
+	}
+	return true, nil
 }
 
 // libUsageCmd manages the account's skill usage counts on the server.

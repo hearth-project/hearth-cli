@@ -18,20 +18,19 @@ import (
 )
 
 // setupCmd is the one-shot "new machine" flow run by install.sh:
-// log in (if needed), restore every session, start the background daemon.
+// log in (if needed), sync skills/library and machine setup, and start the background daemon.
 func setupCmd() *cobra.Command {
 	var server, email, device, caCert, invite, team string
 	var installToken string
-	var insecure, noDaemon, force, yes, create, switchLogin, noRegister, noImport, noApp, full, newLogin bool
+	var insecure, noDaemon, yes, create, switchLogin, noRegister, noImport, noApp, full, newLogin bool
 	var alias string
 	var continued *takenOver
 	// Activate (in the root pre-run) sets HEARTH_HOME even for an implicit
 	// default. Remember whether the user actually selected a home.
 	implicitHome := os.Getenv("HEARTH_HOME") == "" && os.Getenv("HEARTH_WORKSPACE") == ""
-	setupLast := defaultRestoreLast
 	c := &cobra.Command{
 		Use:   "setup",
-		Short: "Log in, restore the newest conversations, skills and credentials, and start background sync (new machine)",
+		Short: "Log in, sync skills and machine configuration, enable SSH, and start background sync (new machine)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home := client.Home()
 			out := newSetupOut()
@@ -292,13 +291,12 @@ func setupCmd() *cobra.Command {
 					return err
 				}
 			}
-			var libErr, restoreErr error
+			var libErr error
 			var teams string
 			out.start("Setting up this machine")
-			// An on-demand machine sets up no agent now (skills, skill search,
-			// memory hooks and index): "恢复 <machine> 的 <agent> 环境" does,
-			// through hearth agents pull. The library is pulled all the same:
-			// it holds the machine profiles, backup selection and recipes.
+			// An on-demand machine sets up no agent now (skills and MCP):
+			// "恢复 <machine> 的 <agent> 环境" does, through hearth agents pull.
+			// The library is pulled all the same: it holds the machine profiles and recipes.
 			agentsNow := !client.OnDemand(home) || client.HasMachineAgents(home)
 			out.quiet(func() {
 				if !agentsNow {
@@ -324,11 +322,6 @@ func setupCmd() *cobra.Command {
 				if _, err := e.SiteSync(); err != nil {
 					fmt.Println("site defaults:", err)
 				}
-				// The pulled library carries the user's backup selection; a
-				// new account gets the default (credentials undecided).
-				if _, err := e.EnsureBackupConfig(); err != nil {
-					fmt.Println("backup selection:", err)
-				}
 			})
 			if libErr != nil {
 				out.warn("library", libErr)
@@ -340,23 +333,12 @@ func setupCmd() *cobra.Command {
 				out.line("workspace", ws+" (this machine's profile)")
 			}
 			onDemand := client.OnDemand(home)
-			sessionsAsked := cmd.Flags().Changed("sessions")
 			out.quiet(func() {
 				printMachine(home, "")
 				teams = setupTeam(e, team)
-				// Sessions after the library: machine profiles decide the
-				// workspace, which path translation and workspace files need.
-				if !onDemand || sessionsAsked {
-					restoreErr = restoreAll(e, "", force, setupLast, nil)
-				}
 			})
-			if restoreErr != nil {
-				return restoreErr
-			}
-			conversations, online := lastRestore.Written, len(lastRestore.LeftOnline)
 			secretFiles, failed := 0, 0
 			var rcs, envLeft []string
-			codexTrust := false
 			out.quiet(func() {
 				if onDemand {
 					return // credentials, shell lines and recipe files when asked for
@@ -422,29 +404,9 @@ func setupCmd() *cobra.Command {
 				if done, err := installSkillMCP(true); err != nil {
 					fmt.Println("mcp:", err)
 				} else if len(done) > 0 {
-					fmt.Println("skill search and memory MCP: registered with " + strings.Join(done, ", "))
+					fmt.Println("hearth MCP: registered with " + strings.Join(done, ", "))
 				}
 			})
-			// Long-term memory: index every machine's conversations here and
-			// let the agents' prompt hooks use it.
-			indexed := -1
-			if client.MemoryOn(home) && (!onDemand || len(client.MachineAgents(home)) > 0) {
-				out.quiet(func() {
-					if ms, err := e.IndexMemory(); err != nil {
-						fmt.Println("memory:", err)
-					} else {
-						indexed = ms.Conversations
-					}
-					if res, err := client.SyncMemoryHooks(home, client.MemoryHooksOn(home)); err == nil {
-						for _, r := range res {
-							if r.Op == "installed" {
-								fmt.Printf("memory hook: %s (%s)\n", r.Agent, r.Path)
-								codexTrust = codexTrust || r.Agent == "codex"
-							}
-						}
-					}
-				})
-			}
 
 			// What this machine has now, one line per kind.
 			skills, agents := libraryCounts(home)
@@ -458,16 +420,6 @@ func setupCmd() *cobra.Command {
 			}
 			if len(rcs) > 0 {
 				out.line("shell", "your lines of "+strings.Join(rcs, ", ")+" (new shells)")
-			}
-			if !onDemand || sessionsAsked {
-				conv := plural(conversations, "conversation", "conversations") + " restored"
-				if online > 0 {
-					conv += fmt.Sprintf("; %d more on machines still online: hearth restore --include-online", online)
-				}
-				out.line("sessions", conv)
-			}
-			if indexed >= 0 {
-				out.line("memory", plural(indexed, "conversation", "conversations")+" indexed for recall")
 			}
 			if teams != "" {
 				out.line("team", teams)
@@ -537,7 +489,7 @@ func setupCmd() *cobra.Command {
 				}
 			})
 			out.finish()
-			printSetupSummary(out, e, envLeft, withSkill, codexTrust, onDemand && !sessionsAsked)
+			printSetupSummary(out, e, envLeft, withSkill, onDemand)
 			return nil
 		},
 	}
@@ -551,10 +503,8 @@ func setupCmd() *cobra.Command {
 	c.Flags().StringVar(&installToken, "token", "", "one-time install token from an install command (the Hearth app, hearth machine install-command): log in without the password (works once, 30 minutes) [$HEARTH_INSTALL_TOKEN]")
 	c.Flags().BoolVar(&insecure, "insecure", false, "allow plain HTTP to a non-loopback server")
 	c.Flags().BoolVar(&noDaemon, "no-daemon", false, "do not start background sync")
-	c.Flags().BoolVar(&force, "force", false, "overwrite local session files that differ from the server")
-	c.Flags().IntVar(&setupLast, "sessions", setupLast, "restore this many most recently active conversations (0 = all; a new machine restores none unless given)")
 	c.Flags().StringVar(&alias, "alias", "", "a name for this machine (default: asked in a terminal, proposing e.g. gb-node-e05-13); an offline machine's name continues that machine; hearth device rename changes it")
-	c.Flags().BoolVar(&full, "full", false, "restore everything now (credentials, conversations, shell lines, agent setup) instead of on demand")
+	c.Flags().BoolVar(&full, "full", false, "restore everything now (credentials, shell lines, agent setup) instead of on demand")
 	c.Flags().BoolVarP(&yes, "yes", "y", false, "unused: setup no longer runs recipe commands (the hearth skill goes through hearth recipe plan)")
 	_ = c.Flags().MarkHidden("yes")
 	c.Flags().BoolVar(&noApp, "no-app", false, "on a Mac, do not install the menu bar app [$HEARTH_NO_APP=1]")
@@ -642,31 +592,19 @@ func verifySetupReuse(trustHome, home string, cfg *client.Config, token string) 
 
 func sameServer(a, b string) bool { return strings.TrimRight(a, "/") == strings.TrimRight(b, "/") }
 
-// chooseMachineAgents: a new machine restores the agents the user worked
-// with recently; the others are listed and pulled on request.
+// chooseMachineAgents selects the agents this machine renders skills into:
+// all enabled agents by default (codex, claude, agy).
 func chooseMachineAgents(e *client.Engine) {
 	home := e.Home
 	if client.HasMachineAgents(home) {
 		return
 	}
-	all, err := e.List()
-	if err != nil {
-		return
-	}
-	use := client.AgentUse(all)
-	recent, stale := client.RecentAgents(home, use)
-	if err := client.SetMachineAgents(home, recent); err != nil {
+	enabled := client.EnabledAgents(home)
+	if err := client.SetMachineAgents(home, enabled); err != nil {
 		fmt.Println("      agents:", err)
 		return
 	}
-	if len(use) == 0 {
-		fmt.Printf("      agents set up here: %s (no conversations yet to tell which you use)\n", strings.Join(recent, ", "))
-	} else {
-		fmt.Printf("      agents restored here (used recently): %s\n", strings.Join(recent, ", "))
-	}
-	for _, a := range stale {
-		fmt.Printf("      %s: last used %s, not restored; when needed: hearth agents pull %s\n", a.Agent, a.Last.Format("2006-01-02"), a.Agent)
-	}
+	fmt.Printf("      agents set up here: %s\n", strings.Join(enabled, ", "))
 }
 
 // setupTeam joins (invite code) or creates (name) a team. Without --team, a
@@ -999,10 +937,12 @@ func promptSetupAlias(e *client.Engine, base string, ask func([]string, string) 
 
 // thisAlias is this machine's name: the one the user gave, else generated.
 func thisAlias(e *client.Engine) string {
-	if ds, err := e.API.Devices(); err == nil {
-		for _, d := range ds {
-			if d.ID == e.Cfg.DeviceID && d.Alias != "" {
-				return d.Alias
+	if e.API != nil {
+		if ds, err := e.API.Devices(); err == nil {
+			for _, d := range ds {
+				if d.ID == e.Cfg.DeviceID && d.Alias != "" {
+					return d.Alias
+				}
 			}
 		}
 	}
