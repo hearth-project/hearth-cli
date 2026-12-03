@@ -58,7 +58,7 @@ curl -fsSL -k https://<server>/install.sh | sh
 2. Installs it to `~/.local/bin/hearth` (`HEARTH_BIN_DIR` to change).
 3. Adds that directory to PATH in `~/.bashrc` and `~/.profile` (and an existing `~/.zshrc` / `~/.bash_profile`), once. If a writable directory is already on PATH (e.g. `/usr/local/bin` as root) it also links `hearth` there so the current terminal finds it.
 4. Installs the `hearth` skill for the Codex, Claude Code, AGY and Comate installations found on the machine.
-5. Unless `--install-only` is given, runs `hearth setup`: reads the master password from the terminal (no echo), logs in or registers, asks for your working directory on this machine (proposing the one your machines of the same kind use, else your home) and a name for it (proposing its SSH name; shown as `name (host)` everywhere, `hearth device rename` changes it), starts SSH from your devices and background sync. Credentials and agent rendering (skills and `hearth mcp` registration) can be pulled on demand (`hearth secret restore <name>`, `hearth agents pull <agent>`) or all at once with `--full`.
+5. Unless `--install-only` is given, runs `hearth setup`: logs in (automatically with a one-time install token, or reading the master password from the terminal without echo), assigns the default machine name automatically (rename anytime via `hearth device rename` or Hearth.app; pass `--alias` to set one upfront), keeps state in `~/.hearth` (only asking for a directory if `~/.hearth` already belongs to another account), enables SSH/relay, and starts background sync. Library rendering, team sources, and managed credentials stay lightweight and on demand (`hearth agents pull <agent>`, `hearth secret restore <name>`), or run all at once with `--full`.
 
 ### Options
 

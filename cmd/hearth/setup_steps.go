@@ -26,7 +26,7 @@ func setupHeader() string {
 	if f.GPU != "" {
 		hw += fmt.Sprintf(", %d x %s", f.GPUCount, f.GPUName)
 	}
-	return fmt.Sprintf("\nWelcome to Hearth %s\n\nThis sets up %s (%s) from your other machines.\n", version, shortHost(f.Hostname), hw)
+	return fmt.Sprintf("\nWelcome to Hearth %s\n\nSetting up %s (%s).\n", version, shortHost(f.Hostname), hw)
 }
 
 func printRecoveryKey(email, rk string) {
@@ -53,24 +53,17 @@ func libraryCounts(home string) (skills, agents int) {
 	return
 }
 
-// printSetupSummary ends setup: the next steps that apply, numbered, the
-// one that matters most first, with the command to type on its own line;
-// then where the rest is.
-func printSetupSummary(out *setupOut, e *client.Engine, envLeft, withSkill []string, onDemand bool) {
+// printSetupSummary ends setup with concise next steps.
+func printSetupSummary(out *setupOut, e *client.Engine, withSkill []string, onDemand bool) {
 	type step struct{ text, cmd string }
 	var next []step
-	if len(envLeft) > 0 {
-		agent := map[string]string{"codex": "Codex", "claude": "Claude Code", "agy": "AGY", "comate": "Comate"}[restoreAgent(e)]
-		next = append(next, step{fmt.Sprintf("Set up the software (%s).\nOn any machine with Hearth, tell its agent:", joinMax(envLeft, 3)),
-			fmt.Sprintf("恢复 %s 的 %s 环境", thisAlias(e), agent)})
-	}
 	if exe, err := os.Executable(); err == nil {
 		if p, err := exec.LookPath("hearth"); err != nil || !sameFile(p, exe) {
-			// Installed in a directory this terminal's PATH does not have yet.
 			next = append(next, step{"Open a new terminal (this one does not find hearth yet), or run:", fmt.Sprintf("export PATH=\"%s:$PATH\"", filepath.Dir(exe))})
 		}
 	}
-	fmt.Printf("\nHearth is ready on %s.\n", thisAlias(e))
+	name := thisAlias(e)
+	fmt.Printf("\nHearth is ready on %s.\n", name)
 	if len(next) > 0 {
 		fmt.Println("\nNext steps:")
 		for i, n := range next {
@@ -82,9 +75,11 @@ func printSetupSummary(out *setupOut, e *client.Engine, envLeft, withSkill []str
 	}
 	fmt.Println()
 	if onDemand {
-		fmt.Println("Your agents' skills, MCP integration, credentials and shell lines are set up when")
-		fmt.Println("you restore this machine's environment; everything now: hearth setup --full.")
+		fmt.Println("Skills, MCP integration and managed credentials are kept on demand:")
+		fmt.Println("  hearth agents pull <codex|claude|agy>   # link skills for an agent")
+		fmt.Println("  hearth setup --full                     # sync library and credentials now")
 	}
+	fmt.Printf("Rename this machine anytime: hearth device rename <new-name> (or in Hearth.app).\n")
 	where := "your coding agent"
 	if len(withSkill) > 0 {
 		where = strings.Join(withSkill, " / ")
@@ -93,24 +88,6 @@ func printSetupSummary(out *setupOut, e *client.Engine, envLeft, withSkill []str
 	if out.logPath != "" {
 		fmt.Println("Log: " + strings.TrimPrefix(out.logHint(), "details: "))
 	}
-}
-
-// restoreAgent is the agent whose environment the next step restores: the
-// one set up here, else the first enabled agent installed here, else codex.
-func restoreAgent(e *client.Engine) string {
-	if ma := client.MachineAgents(e.Home); len(ma) > 0 {
-		return ma[0]
-	}
-	enabled := client.EnabledAgents(e.Home)
-	for _, a := range enabled {
-		if client.AgentInstalledHere(a) {
-			return a
-		}
-	}
-	if len(enabled) > 0 {
-		return enabled[0]
-	}
-	return "codex"
 }
 
 // inContainer guesses whether this runs in a container (Docker, Kubernetes).

@@ -4,7 +4,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 
 | Command | Description |
 |---|---|
-| [`hearth setup`](#hearth-setup) | Log in, sync skills and machine configuration, enable SSH, and start background sync (new machine) |
+| [`hearth setup`](#hearth-setup) | Log in, enable SSH, and start background sync (new machine; --full also syncs skills and credentials) |
 | [`hearth status`](#hearth-status) | Everything at a glance: login, background sync, storage, agents, library and what to do next |
 | [`hearth config`](#hearth-config) | Show the single settings file (skills, agents, tools, MCP, workspaces) |
 | [`hearth ssh`](#hearth-ssh) | SSH to your machines with Hearth managing the keys (no machine: list them) |
@@ -173,27 +173,27 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 
 ## hearth setup
 
-Log in, sync skills and machine configuration, enable SSH, and start background sync (new machine)
+Log in, enable SSH, and start background sync (new machine; --full also syncs skills and credentials)
 
 ```text
 hearth setup [flags]
 
 Flags:
-      --alias string               a name for this machine (default: asked in a terminal, proposing e.g. gb-node-e05-13); an offline machine's name continues that machine; hearth device rename changes it
+      --alias string               optional name for this machine (default: auto-generated; rename later with hearth device rename or the Hearth app)
       --ca-cert string             PEM certificate to trust for a self-signed server
       --device string              device name (default: hostname)
       --email string               account email (default: this machine's local identity, as hearth login)
-      --full[=true|false]          restore everything now (credentials and agent setup) instead of on demand
+      --full[=true|false]          sync library, skills, team sources and managed credentials now instead of lightweight on-demand setup
       --insecure[=true|false]      allow plain HTTP to a non-loopback server
       --invite string              invite code: create the account first (first machine only)
       --new[=true|false]           create the account first (first machine only; servers in invite mode also need --invite)
       --no-app[=true|false]        on a Mac, do not install the menu bar app [$HEARTH_NO_APP=1]
       --no-daemon[=true|false]     do not start background sync
-      --no-import[=true|false]     do not auto-import this machine's skills and agents into the library
+      --no-import[=true|false]     with --full, do not auto-import this machine's skills and agents into the library
       --no-register[=true|false]   never create the account; fail when the login does not exist
       --server string              server URL (default: this login's, $HEARTH_SERVER, or the server hearth was installed from)
       --switch[=true|false]        replace an existing login to another account or server
-      --team string                join a team with this invite code, or create a team of this name (asked in a terminal when you have none)
+      --team string                join a team with this invite code, or create a team of this name
       --token string               one-time install token from an install command (the Hearth app, hearth machine install-command): log in without the password (works once, 30 minutes) [$HEARTH_INSTALL_TOKEN]
 ```
 

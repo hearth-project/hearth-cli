@@ -29,7 +29,7 @@ func setupCmd() *cobra.Command {
 	implicitHome := os.Getenv("HEARTH_HOME") == "" && os.Getenv("HEARTH_WORKSPACE") == ""
 	c := &cobra.Command{
 		Use:   "setup",
-		Short: "Log in, sync skills and machine configuration, enable SSH, and start background sync (new machine)",
+		Short: "Log in, enable SSH, and start background sync (new machine; --full also syncs skills and credentials)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home := client.Home()
 			out := newSetupOut()
@@ -269,20 +269,18 @@ func setupCmd() *cobra.Command {
 			var libErr error
 			var teams string
 			out.start("Setting up this machine")
-			// An on-demand machine sets up no agent now (skills and MCP):
-			// "恢复 <machine> 的 <agent> 环境" does, through hearth agents pull.
-			// The library is pulled all the same: it holds the machine profiles and recipes.
-			agentsNow := !client.OnDemand(home) || client.HasMachineAgents(home)
+			// Default setup is intentionally lightweight: log in, assign the default
+			// machine name, enable SSH/relay, and start background sync without
+			// pulling credentials, auto-importing local files, or rendering agents
+			// until requested (`hearth agents pull <agent>` or `hearth setup --full`).
+			onDemand := client.OnDemand(home)
+			agentsNow := !onDemand || client.HasMachineAgents(home)
 			out.quiet(func() {
 				if !agentsNow {
-					// An empty selection, not none: none means every agent.
+					// Record an explicit empty agent selection so skills/MCP stay
+					// on demand until the user pulls an agent or runs --full.
 					if err := client.SetMachineAgents(home, nil); err != nil {
 						fmt.Println("agents:", err)
-					}
-					if r, err := e.LibPull(false); err != nil {
-						libErr = err
-					} else {
-						fmt.Printf("library %s (version %d); agents set up when their environment is restored\n", r.Op, r.Version)
 					}
 					return
 				}
@@ -296,22 +294,15 @@ func setupCmd() *cobra.Command {
 			if libErr != nil {
 				out.warn("library", libErr)
 			}
-			// The pulled library may define this kind of machine and its workspace.
-			if ws, err := client.EnsureProfileWorkspace(home); err != nil {
-				out.warn("workspace", err)
-			} else if ws != "" {
-				out.line("workspace", ws+" (this machine's profile)")
+			if !onDemand || team != "" {
+				out.quiet(func() {
+					teams = setupTeam(e, team)
+				})
 			}
-			onDemand := client.OnDemand(home)
-			out.quiet(func() {
-				printMachine(home, "")
-				teams = setupTeam(e, team)
-			})
 			secretFiles, failed := 0, 0
-			var rcs, envLeft []string
 			out.quiet(func() {
 				if onDemand {
-					return // credentials, shell lines and recipe files when asked for
+					return // managed credentials are only written on demand or with --full
 				}
 				rs, err := e.RestoreSecretFiles(false)
 				for _, r := range rs {
@@ -337,17 +328,14 @@ func setupCmd() *cobra.Command {
 			})
 
 			// What this machine has now, one line per kind.
-			skills, agents := libraryCounts(home)
 			if ma := client.MachineAgents(home); len(ma) > 0 {
+				skills, agents := libraryCounts(home)
 				out.line("library", fmt.Sprintf("%s and %s, linked into %s", plural(skills, "skill", "skills"), plural(agents, "agent", "agents"), strings.Join(ma, ", ")))
 			} else {
-				out.line("library", fmt.Sprintf("%s and %s, set up for an agent when you restore its environment", plural(skills, "skill", "skills"), plural(agents, "agent", "agents")))
+				out.line("library", "on demand (pull skills anytime: hearth agents pull <agent> or hearth setup --full)")
 			}
 			if secretFiles > 0 {
 				out.line("files", plural(secretFiles, "credential or config file", "credential and config files")+" written")
-			}
-			if len(rcs) > 0 {
-				out.line("shell", "your lines of "+strings.Join(rcs, ", ")+" (new shells)")
 			}
 			if teams != "" {
 				out.line("team", teams)
@@ -356,9 +344,9 @@ func setupCmd() *cobra.Command {
 				out.line("problems", plural(failed, "step", "steps")+" failed: "+orDefault(out.logHint(), "see above"))
 			}
 
-			// Record this machine for the next one: its skills and agents,
-			// new findings, shell lines.
-			if !noImport {
+			// Only scan and upload local skills during an explicit --full setup;
+			// lightweight new-machine onboarding avoids pushing files automatically.
+			if !onDemand && !noImport {
 				out.quiet(func() { autoRecord(e, func(f string, a ...any) { fmt.Printf(f+"\n", a...) }) })
 			}
 			if noDaemon {
@@ -417,7 +405,7 @@ func setupCmd() *cobra.Command {
 				}
 			})
 			out.finish()
-			printSetupSummary(out, e, envLeft, withSkill, onDemand)
+			printSetupSummary(out, e, withSkill, onDemand)
 			return nil
 		},
 	}
@@ -431,14 +419,14 @@ func setupCmd() *cobra.Command {
 	c.Flags().StringVar(&installToken, "token", "", "one-time install token from an install command (the Hearth app, hearth machine install-command): log in without the password (works once, 30 minutes) [$HEARTH_INSTALL_TOKEN]")
 	c.Flags().BoolVar(&insecure, "insecure", false, "allow plain HTTP to a non-loopback server")
 	c.Flags().BoolVar(&noDaemon, "no-daemon", false, "do not start background sync")
-	c.Flags().StringVar(&alias, "alias", "", "a name for this machine (default: asked in a terminal, proposing e.g. gb-node-e05-13); an offline machine's name continues that machine; hearth device rename changes it")
-	c.Flags().BoolVar(&full, "full", false, "restore everything now (credentials and agent setup) instead of on demand")
+	c.Flags().StringVar(&alias, "alias", "", "optional name for this machine (default: auto-generated; rename later with hearth device rename or the Hearth app)")
+	c.Flags().BoolVar(&full, "full", false, "sync library, skills, team sources and managed credentials now instead of lightweight on-demand setup")
 	c.Flags().BoolVarP(&yes, "yes", "y", false, "non-interactive (kept for compatibility)")
 	_ = c.Flags().MarkHidden("yes")
 	c.Flags().BoolVar(&noApp, "no-app", false, "on a Mac, do not install the menu bar app [$HEARTH_NO_APP=1]")
-	c.Flags().BoolVar(&noImport, "no-import", false, "do not auto-import this machine's skills and agents into the library")
+	c.Flags().BoolVar(&noImport, "no-import", false, "with --full, do not auto-import this machine's skills and agents into the library")
 	c.Flags().BoolVar(&noRegister, "no-register", false, "never create the account; fail when the login does not exist")
-	c.Flags().StringVar(&team, "team", "", "join a team with this invite code, or create a team of this name (asked in a terminal when you have none)")
+	c.Flags().StringVar(&team, "team", "", "join a team with this invite code, or create a team of this name")
 	return c
 }
 
@@ -535,21 +523,13 @@ func chooseMachineAgents(e *client.Engine) {
 	fmt.Printf("      agents set up here: %s\n", strings.Join(enabled, ", "))
 }
 
-// setupTeam joins (invite code) or creates (name) a team. Without --team, a
-// terminal user who is in no team yet is asked once; Enter skips.
+// setupTeam joins (invite code) or creates (name) a team when --team is given,
+// and syncs existing team sources without interactive prompts.
 func setupTeam(e *client.Engine, team string) string {
 	teams, _, err := e.SyncTeamSources()
 	if err != nil {
 		fmt.Println("      teams:", err)
 		return ""
-	}
-	if team == "" && len(teams) == 0 && isTTY() {
-		a, ok := askSetup("Join a team?", []string{"A team shares skills and agents among its members; you are in none yet."},
-			[]string{"Press ENTER to skip for now", "Or paste an invite code to join one", "Or type a name to create one"}, "skip")
-		if !ok {
-			return ""
-		}
-		team = a
 	}
 	if team == "" {
 		if len(teams) > 0 {
@@ -558,7 +538,6 @@ func setupTeam(e *client.Engine, team string) string {
 				names = append(names, t.Name+" ("+t.Role+")")
 			}
 			fmt.Println("      teams: " + strings.Join(names, ", "))
-			applyTeamTop(e, "      ")
 			return strings.Join(names, ", ")
 		}
 		return ""
@@ -591,42 +570,15 @@ func factsMap() map[string]any {
 	return m
 }
 
-// chooseSetupWorkspace asks, on a fresh login in ~/.hearth, for this
-// machine's working directory: the one the user's machines of the same
-// kind use, else their home. Another directory than the home moves the
-// new login there (<dir>/.hearth, or <dir>/.hearth/hosts/<host> when the
-// directory is on a disk another machine logged in to). Returns the home
-// to continue with.
-// mustMove: the login is in a temporary home (~/.hearth holds another
-// person's login), so it has to move into a directory other than the home.
+// chooseSetupWorkspace keeps ~/.hearth on ordinary machines without prompting.
+// It only prompts when mustMove is true (shared Unix account where ~/.hearth
+// already holds another user's login), or reuses the surviving workspace of a
+// continued previous device.
 func chooseSetupWorkspace(out *setupOut, home string, cfg *client.Config, prev *takenOver, mustMove bool) (string, error) {
 	if client.WorkspaceOf(home) != "" || (!mustMove && os.Getenv("HEARTH_WORKSPACE") != "" && os.Getenv("HEARTH_WORKSPACE_FROM_PROFILE") == "") {
 		return home, nil // chosen already (hearth init, --workspace)
 	}
 	h, _ := os.UserHomeDir()
-	sug := client.WorkspaceSuggestion{}
-	if e, err := client.NewEngine(home); err == nil {
-		if ds, err := e.API.Devices(); err == nil {
-			sug = client.SuggestWorkspace(ds, cfg.DeviceID, client.Facts(), client.WorkspaceUsable)
-		}
-	}
-	def := h
-	about := []string{"Hearth keeps this machine's state and your agents' homes there."}
-	if mustMove {
-		about = append(about, "~/.hearth holds another login on this account, so pick a directory of your own (not the home).")
-	}
-	if sug.Path != "" && (!mustMove || filepath.Clean(sug.Path) != filepath.Clean(h)) {
-		def = sug.Path
-		about = append(about, fmt.Sprintf("The directory below is where %s (%s) works.", shortHost(sug.Machine), sug.Kind))
-	} else if mustMove {
-		def = filepath.Join(h, setupUserName(cfg.Email))
-	} else {
-		about = append(about, "None of your machines is like this one; the directory below is your home.")
-	}
-	if sug.Missing != "" {
-		// The most alike machine works on a disk this one does not have.
-		about = append(about, fmt.Sprintf("%s works in %s, which this machine does not have.", shortHost(sug.MissingMachine), sug.Missing))
-	}
 	replacedID := ""
 	if prev != nil {
 		replacedID = prev.old.ID
@@ -636,30 +588,28 @@ func chooseSetupWorkspace(out *setupOut, home string, cfg *client.Config, prev *
 			return moveSetupHome(out, home, h, ws, replacedID)
 		}
 	}
-	if !isTTY() {
-		if mustMove {
-			return "", errors.New("~/.hearth holds another login: run setup again with --workspace <your directory>")
-		}
-		if sug.Path != "" {
-			out.line("workspace", fmt.Sprintf("your home for now; %s works in %s: hearth init --move-login %s", shortHost(sug.Machine), sug.Path, sug.Path))
-		}
+	if !mustMove {
 		return home, nil
+	}
+	if !isTTY() {
+		return "", errors.New("~/.hearth holds another login: run setup again with --workspace <your directory>")
+	}
+	def := filepath.Join(h, setupUserName(cfg.Email))
+	about := []string{
+		"~/.hearth holds another login on this account, so pick a directory of your own (not the home).",
 	}
 	choice := ""
 	for choice == "" {
-		ans, ok := out.ask("Where do you work on this machine?", about,
+		ans, ok := out.ask("Where should your Hearth state live on this shared account?", about,
 			[]string{"Press ENTER to use the directory below", "Or type another directory"}, def)
 		if !ok {
-			if mustMove {
-				return "", errors.New("no directory chosen: run setup again (or pass --workspace <your directory>)")
-			}
-			return home, nil
+			return "", errors.New("no directory chosen: run setup again (or pass --workspace <your directory>)")
 		}
 		choice = def
 		if ans != "" {
 			choice = client.ExpandUserDir(ans)
 		}
-		if mustMove && filepath.Clean(choice) == filepath.Clean(h) {
+		if filepath.Clean(choice) == filepath.Clean(h) {
 			about = []string{"Your home keeps its state in ~/.hearth, which holds another login here. Type another directory."}
 			choice = ""
 		}
@@ -751,25 +701,19 @@ func continuedLine(e *client.Engine, t *takenOver) string {
 	if strings.EqualFold(t.old.Name, e.Cfg.DeviceName) {
 		what = "this machine as it was"
 	}
-	return fmt.Sprintf("%s, continues %s (last seen %s): its conversations and workspace", name, what, agoUnix(t.old.LastSeen))
+	return fmt.Sprintf("%s, continues %s (last seen %s)", name, what, agoUnix(t.old.LastSeen))
 }
 
-// chooseSetupAlias names this machine: --alias, else asked in a terminal
-// with the generated SSH name as the default; without a terminal the
-// generated name stays (nothing stored). An offline machine's name
-// continues that machine (returned).
+// chooseSetupAlias names this machine automatically without prompting:
+// explicit --alias takes precedence; otherwise the first unused generated
+// default name is assigned and can be renamed anytime via CLI or Hearth.app.
 func chooseSetupAlias(out *setupOut, e *client.Engine, alias string) (*takenOver, error) {
 	var old *api.Device
 	var err error
 	if alias != "" {
 		old, err = e.NameMachine(e.Cfg.DeviceID, alias)
-	} else if isTTY() {
-		alias, old, err = promptSetupAlias(e, client.MachineAlias(e.Cfg.DeviceName, factsMap()), func(about []string, def string) (string, bool) {
-			return out.ask("What should this machine be called?", about,
-				[]string{"Press ENTER to keep the name below", "Or type another"}, def)
-		})
 	} else {
-		return nil, nil
+		alias, err = assignDefaultSetupAlias(e, client.MachineAlias(e.Cfg.DeviceName, factsMap()))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("could not name this machine: %w; finish setup with hearth setup --alias <unused-name>", err)
@@ -779,7 +723,7 @@ func chooseSetupAlias(out *setupOut, e *client.Engine, alias string) (*takenOver
 		out.line("name", continuedLine(e, t))
 		return t, nil
 	}
-	out.line("name", client.LabelOf(alias, e.Cfg.DeviceName))
+	out.line("name", client.LabelOf(alias, e.Cfg.DeviceName)+" (rename: hearth device rename or Hearth.app)")
 	return nil, nil
 }
 
@@ -810,57 +754,33 @@ func setupAliasDefault(base string, ds []api.Device, self string, rejected map[s
 	}
 }
 
-func promptSetupAlias(e *client.Engine, base string, ask func([]string, string) (string, bool)) (string, *api.Device, error) {
-	about := []string{"The name is shown in your machine list and is its SSH host name.",
-		"Give it the name of an offline machine to continue that one (its conversations and workspace)."}
+// assignDefaultSetupAlias reserves the first unused generated name for this
+// machine without prompting. Retries with numeric suffixes on 409 conflicts.
+func assignDefaultSetupAlias(e *client.Engine, base string) (string, error) {
 	rejected := map[string]bool{}
-	for {
+	for attempt := 0; attempt < 16; attempt++ {
 		ds, err := e.API.Devices()
 		if err != nil {
-			return "", nil, err
+			return "", err
 		}
-		def := setupAliasDefault(base, ds, e.Cfg.DeviceID, rejected)
-		a, ok := ask(about, def)
-		if !ok {
-			return "", nil, errors.New("no name confirmed")
-		}
-		alias := strings.TrimSpace(a)
-		var old *api.Device
-		if alias == "" {
-			alias = def
-			// The user may have left the prompt open for a while. Include
-			// generated SSH names only the client knows in the fresh check.
-			ds, err = e.API.Devices()
-			if err != nil {
-				return "", nil, err
+		alias := setupAliasDefault(base, ds, e.Cfg.DeviceID, rejected)
+		err = e.API.SetUnusedDeviceAlias(e.Cfg.DeviceID, alias)
+		var he *client.HTTPError
+		if errors.As(err, &he) && he.Status == 400 && he.Body.Error == "invalid JSON body" {
+			// Servers before only_if_unused reject the field. The original
+			// generated name also works without any server-side write there.
+			if alias == base {
+				return alias, nil
 			}
-			if setupAliasDefault(base, ds, e.Cfg.DeviceID, rejected) != def {
-				about = []string{"Your machine list changed. Choose the suggested name or type another."}
-				continue
-			}
-			err = e.API.SetUnusedDeviceAlias(e.Cfg.DeviceID, alias)
-			var he *client.HTTPError
-			if errors.As(err, &he) && he.Status == 400 && he.Body.Error == "invalid JSON body" {
-				// Servers before only_if_unused reject the field. The original
-				// generated name also works without any server-side write there.
-				if alias == base {
-					return alias, nil, nil
-				}
-				return "", nil, errors.New("server cannot reserve the suggested name; update the server or pass an unused --alias explicitly")
-			}
-		} else {
-			old, err = e.NameMachine(e.Cfg.DeviceID, alias)
+			return "", errors.New("server cannot reserve the default name; update the server or pass an unused --alias explicitly")
 		}
-		switch client.StatusOf(err) {
-		case 400:
-			about = []string{"Use a name starting with a letter or digit; up to 63 letters, digits, '.', '_' or '-'."}
-		case 409:
-			about = []string{alias + " is already in use. Choose the suggested name or type another."}
-		default:
-			return alias, old, err
+		if client.StatusOf(err) == 409 {
+			rejected[strings.ToLower(alias)] = true
+			continue
 		}
-		rejected[strings.ToLower(alias)] = true // also avoid stale server listings on a retry
+		return alias, err
 	}
+	return "", errors.New("could not reserve a free default machine name; pass --alias explicitly")
 }
 
 // thisAlias is this machine's name: the one the user gave, else generated.
