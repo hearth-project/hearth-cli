@@ -67,7 +67,7 @@ Keep the curl options exactly as given (a self-signed server's command has `-k`,
    cd <workspace> && hearth setup --invite <code>   # new account on an invite-only server
    ```
 
-   `setup` logs in, sets up SSH keys + relay connectivity, syncs the skills library, registers the Hearth MCP server for Codex, Claude Code, and AGY, and starts the background daemon. Pass `--full` to restore credentials and agent setup immediately instead of on demand. Wait until the user says it finished.
+   `setup` logs in, assigns the default machine name automatically (no interactive name/workspace prompt; rename anytime with `hearth device rename` or Hearth.app), enables SSH + relay connectivity, and starts the background daemon. Skills, MCP registration, and managed credentials stay lightweight and on demand (`hearth agents pull <agent>`, or pass `--full` to sync everything immediately). Wait until the user says it finished.
 4. Finish following `next` in `onboard status`:
    - MCP integration: if an agent was installed after setup, run `hearth lib mcp-install` (registers `hearth mcp` for Codex, Claude Code, and AGY's `mcp_config.json`).
    - `hearth daemon start` if the daemon is not running.

@@ -305,7 +305,6 @@ fi
 if [ "${1:-}" = "--install-only" ]; then
   [ -n "${linked:-}" ] || echo "note: open a new terminal, or run now:  export PATH=\"$BIN_DIR:\$PATH\""
   echo "next: hearth setup --server $URL   (account from this machine's identity; --email to choose)"
-  echo "then: on any other machine with Hearth, tell its agent \"恢复 <this machine> 的 Codex 环境\" to set up this machine's software"
   exit 0
 fi
 

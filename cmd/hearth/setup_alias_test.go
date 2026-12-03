@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -30,61 +29,69 @@ func TestSetupAliasDefault(t *testing.T) {
 	}
 }
 
-// Exercise the actual prompt and HTTP writes, including devices coming online
-// after the prompt and a conflict not (yet) reflected in the listing.
-func TestSetupAliasEnter(t *testing.T) {
+// Exercise automatic default alias assignment (no interactive prompt), including
+// existing collisions and a 409 conflict on submit that retries with the next suffix.
+func TestAssignDefaultSetupAlias(t *testing.T) {
 	for _, tc := range []struct {
-		name                           string
-		duringPrompt, firstPUTConflict bool
-		want                           []string
+		name             string
+		occupied         []api.Device
+		firstPUTConflict bool
+		want             string
+		wantPuts         int
 	}{
-		{"already taken", false, false, []string{"cpu-node-2"}},
-		{"taken while reading", true, false, []string{"cpu-node", "cpu-node-2"}},
-		{"conflict on submit", false, true, []string{"cpu-node-2", "cpu-node-3"}},
+		{
+			name:     "free base",
+			occupied: nil,
+			want:     "cpu-node",
+			wantPuts: 1,
+		},
+		{
+			name:     "already taken",
+			occupied: []api.Device{{ID: "other", Alias: "cpu-node", Online: true}},
+			want:     "cpu-node-2",
+			wantPuts: 1,
+		},
+		{
+			name:             "conflict on submit retries next suffix",
+			occupied:         []api.Device{{ID: "other", Alias: "cpu-node", Online: true}},
+			firstPUTConflict: true,
+			want:             "cpu-node-3",
+			wantPuts:         2,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			occupied := api.Device{ID: "other", Alias: "cpu-node", Online: true}
-			var prompts []string
-			gets, puts := 0, 0
+			puts := 0
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
 				case "GET /v1/devices":
-					gets++
-					ds := []api.Device{occupied}
-					if tc.duringPrompt && gets == 1 {
-						ds = nil
-					}
-					json.NewEncoder(w).Encode(ds)
+					json.NewEncoder(w).Encode(tc.occupied)
 				case "PUT /v1/devices/self/alias":
 					puts++
 					var req struct {
 						Alias        string `json:"alias"`
 						OnlyIfUnused bool   `json:"only_if_unused"`
 					}
-					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.OnlyIfUnused || req.Alias == occupied.Alias {
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !req.OnlyIfUnused {
 						t.Errorf("unexpected alias write: %+v %v", req, err)
 					}
 					if tc.firstPUTConflict && puts == 1 {
-						w.WriteHeader(409)
+						w.WriteHeader(http.StatusConflict)
 						return
 					}
-					if req.Alias != tc.want[len(tc.want)-1] {
-						t.Errorf("wrote alias %q", req.Alias)
+					if req.Alias != tc.want {
+						t.Errorf("wrote alias %q, want %q", req.Alias, tc.want)
 					}
-					w.WriteHeader(204)
+					w.WriteHeader(http.StatusNoContent)
 				default:
 					t.Errorf("unexpected request: %s %s", r.Method, r.URL)
-					w.WriteHeader(500)
+					w.WriteHeader(http.StatusInternalServerError)
 				}
 			}))
 			defer srv.Close()
 			e := &client.Engine{Cfg: &client.Config{DeviceID: "self"}, API: client.NewAPI(srv.URL, "", srv.Client())}
-			alias, old, err := promptSetupAlias(e, "cpu-node", func(_ []string, def string) (string, bool) {
-				prompts = append(prompts, def)
-				return "", len(prompts) <= len(tc.want)
-			})
-			if !reflect.DeepEqual(prompts, tc.want) || err != nil || alias != tc.want[len(tc.want)-1] || old != nil {
-				t.Fatalf("prompts %v; result %q %+v %v", prompts, alias, old, err)
+			got, err := assignDefaultSetupAlias(e, "cpu-node")
+			if err != nil || got != tc.want || puts != tc.wantPuts {
+				t.Fatalf("got %q (puts %d, err %v), want %q (puts %d)", got, puts, err, tc.want, tc.wantPuts)
 			}
 		})
 	}
@@ -92,7 +99,7 @@ func TestSetupAliasEnter(t *testing.T) {
 
 // An older server disallows the extra safeguard. Never retry with an
 // unguarded PUT: the base is usable as an implicit SSH name, a suffix is not.
-func TestSetupAliasOldServer(t *testing.T) {
+func TestAssignDefaultSetupAliasOldServer(t *testing.T) {
 	for _, conflict := range []bool{false, true} {
 		writes := 0
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -109,14 +116,7 @@ func TestSetupAliasOldServer(t *testing.T) {
 			json.NewEncoder(w).Encode(api.Error{Error: "invalid JSON body"})
 		}))
 		e := &client.Engine{Cfg: &client.Config{DeviceID: "self"}, API: client.NewAPI(srv.URL, "", srv.Client())}
-		asked := false
-		a, _, err := promptSetupAlias(e, "cpu-node", func(_ []string, _ string) (string, bool) {
-			if asked {
-				return "", false
-			}
-			asked = true
-			return "", true
-		})
+		a, err := assignDefaultSetupAlias(e, "cpu-node")
 		srv.Close()
 		if writes != 1 || (conflict && (err == nil || !strings.Contains(err.Error(), "--alias"))) || (!conflict && (err != nil || a != "cpu-node")) {
 			t.Fatalf("conflict %t: alias %q writes %d err %v", conflict, a, writes, err)

@@ -58,7 +58,7 @@ curl -fsSL -k https://<server>/install.sh | sh
 2. 安装到 `~/.local/bin/hearth`（`HEARTH_BIN_DIR` 可改）。
 3. 把该目录写入 `~/.bashrc`、`~/.profile`（以及已存在的 `~/.zshrc`、`~/.bash_profile`），只写一次；PATH 中已有可写目录（如以 root 运行时的 `/usr/local/bin`）时，再建一个软链接，当前终端也能直接用。
 4. 给本机已有的 Codex、Claude Code、AGY、Comate 安装 `hearth` skill。
-5. 除非指定 `--install-only`，运行 `hearth setup`：在终端读取主密码（不回显），登录或注册，询问这台机器的工作目录（推荐你同类型机器用的目录，没有就推荐用户目录）和别名（默认是它的 SSH 名字；之后各处显示为 别名(机器名)，可用 `hearth device rename` 修改），启动 SSH 和后台同步。凭证与 agent 渲染（skills 与 `hearth mcp` 注册）可按需拉取（`hearth secret restore <名字>`、`hearth agents pull <agent>`），加 `--full` 则立即全部完成。
+5. 除非指定 `--install-only`，运行 `hearth setup`：完成登录（使用一次性安装命令时免密自动登录，否则在终端无回显输入主密码），自动分配默认机器名（不再交互询问，之后随时可用 `hearth device rename` 或 Hearth.app 修改，也可通过 `--alias` 指定），默认使用 `~/.hearth`（仅在共享账号冲突时询问目录），开启 SSH/中继并启动后台同步。资料库渲染、团队源与受管凭证默认按需拉取（`hearth agents pull <agent>`、`hearth secret restore <名字>`），加 `--full` 则立即全部同步。
 
 ### 安装选项
 
