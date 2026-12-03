@@ -24,9 +24,6 @@ struct AdminStats: Decodable {
     var DisabledUsers: Int?
     var ActiveUsers30d: Int?
     var Devices: Int?
-    var Sessions: Int?
-    var ExpiredSessions: Int?
-    var SessionBytes: Int64?
     var LibraryBytes: Int64?
     var Teams: Int?
     var Packages: Int?
@@ -83,7 +80,6 @@ struct AdminUser: Decodable, Hashable, Identifiable {
     var created_at: String?
     var last_seen: String?
     var devices: Int?
-    var sessions: Int?
     var quota_bytes: Int64?
     var quota_source: String?
     var used_bytes: Int64?

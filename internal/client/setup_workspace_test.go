@@ -4,8 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/hearth-project/hearth-cli/internal/recipe"
 )
 
 func TestSetupWorkspaces(t *testing.T) {
@@ -38,7 +36,7 @@ func TestSetupWorkspaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, home := range []string{base, own} {
-		if _, err := recipe.InstallRC(rc, identityScript(home)); err != nil {
+		if _, err := installRC(rc, identityScript(home)); err != nil {
 			t.Fatal(err)
 		}
 	}

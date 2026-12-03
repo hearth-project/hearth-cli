@@ -3,9 +3,6 @@
 package api
 
 import (
-	"strconv"
-	"strings"
-
 	"github.com/hearth-project/hearth-cli/internal/crypto"
 )
 
@@ -111,33 +108,6 @@ type LoginResponse struct {
 	EncVaultKey []byte `json:"enc_vault_key"`
 }
 
-// Platform identity login: a server-side broker (the platform's delegated
-// trust service) resolves the account's platform secret, and the client
-// proves possession of the same secret without sending it.
-type IdentityEnableRequest struct {
-	EncVaultKeyIdentity []byte `json:"enc_vault_key_identity"`
-	Force               bool   `json:"force,omitempty"` // undo an explicit disable
-}
-
-type IdentityLoginRequest struct {
-	Email      string `json:"email"`
-	Timestamp  int64  `json:"timestamp"`
-	Proof      []byte `json:"proof"`
-	DeviceName string `json:"device_name"`
-}
-
-type IdentityLoginResponse struct {
-	Token               string `json:"token"`
-	DeviceID            string `json:"device_id"`
-	ExpiresAt           int64  `json:"expires_at"`
-	EncVaultKeyIdentity []byte `json:"enc_vault_key_identity"`
-}
-
-type IdentityStatusResponse struct {
-	Enabled  bool `json:"enabled"`
-	Disabled bool `json:"disabled"` // the user opted out; automatic enrollment stops
-}
-
 // One-time install commands (made by the Hearth app or `hearth machine install-command`). The token in the command
 // is "<id>.<secret>" (secret: 32 random bytes, base64url without padding).
 type InstallLoginRequest struct {
@@ -166,12 +136,6 @@ type InstallLoginResponse struct {
 	DeviceID           string `json:"device_id"`
 	ExpiresAt          int64  `json:"expires_at"`
 	EncVaultKeyInstall []byte `json:"enc_vault_key_install"`
-}
-
-// IdentityLoginMessage is the message an identity proof signs. Client and
-// server must build it identically.
-func IdentityLoginMessage(email string, ts int64) string {
-	return "hearth-identity-login:" + strings.ToLower(strings.TrimSpace(email)) + ":" + strconv.FormatInt(ts, 10)
 }
 
 // TransferConfig is what an admin keeps in <data>/transfer.json for
@@ -231,42 +195,6 @@ type DeviceHeartbeat struct {
 type HeartbeatResponse struct {
 	Intents      int    `json:"intents"`
 	TeamRevision string `json:"team_revision,omitempty"`
-}
-
-type PutSessionRequest struct {
-	EncMeta []byte `json:"enc_meta"`
-}
-
-type Session struct {
-	ID             string `json:"id"`
-	EncMeta        []byte `json:"enc_meta"`
-	Generation     int64  `json:"generation"`
-	Size           int64  `json:"size"`
-	Status         string `json:"status"`
-	Pinned         bool   `json:"pinned"`
-	LastAccessedAt int64  `json:"last_accessed_at"`
-	ExpiredAt      *int64 `json:"expired_at,omitempty"`
-	LeaseDevice    string `json:"lease_device,omitempty"`
-	LeaseExpiresAt int64  `json:"lease_expires_at,omitempty"`
-	// ActiveAt is when content was last appended (newest first in lists).
-	ActiveAt int64 `json:"active_at,omitempty"`
-	// UpdatedBy is the device id that last wrote the session.
-	UpdatedBy string `json:"updated_by,omitempty"`
-}
-
-type Chunk struct {
-	Generation int64 `json:"generation"`
-	Offset     int64 `json:"offset"`
-	Length     int64 `json:"length"`
-}
-
-type LeaseRequest struct {
-	TTLSeconds int64 `json:"ttl_seconds"`
-	Force      bool  `json:"force"`
-}
-
-type PinRequest struct {
-	Pinned bool `json:"pinned"`
 }
 
 // Error is the body of every non-2xx response. Generation/Size are set on
@@ -403,8 +331,6 @@ type SearchHit struct {
 type AccountUsage struct {
 	Used         int64 `json:"used"`
 	Quota        int64 `json:"quota"` // 0 = unlimited
-	Sessions     int64 `json:"sessions"`
-	SessionBytes int64 `json:"session_bytes"`
 	LibraryBytes int64 `json:"library_bytes"`
 	SecretBytes  int64 `json:"secret_bytes"`
 	Devices      int64 `json:"devices"`

@@ -6,11 +6,9 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -181,32 +179,7 @@ func newDist(d *Distribution) (*distState, error) {
 	return ds, nil
 }
 
-// siteProxies are the proxies the organisation lists in the site defaults
-// (<site>/net.json {"proxies": [...]}), for machines that reach the server
-// only through one.
-func (s *Server) siteProxies() []string {
-	var n struct {
-		Proxies []string `json:"proxies"`
-	}
-	if s.cfg.SiteDir == "" {
-		return nil
-	}
-	b, err := os.ReadFile(filepath.Join(s.cfg.SiteDir, "net.json"))
-	if err != nil || json.Unmarshal(b, &n) != nil {
-		return nil
-	}
-	var out []string
-	for _, p := range n.Proxies {
-		if u, err := url.Parse(p); err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && !strings.ContainsAny(p, "'\" \\$`;|&") {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
-// InstallCommand is the one-liner to run on a new machine. With site
-// proxies it falls back to the first one when the server does not answer
-// directly within a few seconds.
+// InstallCommand is the one-liner to run on a new machine.
 func (s *Server) InstallCommand() string {
 	gets := s.installerDownloads(false)
 	switch len(gets) {
@@ -231,11 +204,7 @@ func (s *Server) installerDownloads(pin bool) []string {
 			flags += " --pinnedpubkey '" + d.pin + "'"
 		}
 	}
-	suffix := flags + " " + d.PublicURL + "/install.sh"
-	if ps := s.siteProxies(); len(ps) > 0 {
-		return []string{"curl -fsSL --connect-timeout 5" + suffix, "curl -fsSL -x " + ps[0] + suffix}
-	}
-	return []string{"curl -fsSL" + suffix}
+	return []string{"curl -fsSL" + flags + " " + d.PublicURL + "/install.sh"}
 }
 
 const installTemplate = `#!/bin/sh
@@ -272,19 +241,6 @@ mkdir -p "$BIN_DIR" "$AS_HOME"
 chmod 700 "$AS_HOME"
 CURL="curl -fsSL"
 @CA_BLOCK@
-# No direct route to the server (a proxy missing in this shell): try the
-# organisation's proxies; the first that reaches it is used from here on.
-PROXIES='@PROXIES@'
-if [ -n "$PROXIES" ] && [ -z "${https_proxy:-}${HTTPS_PROXY:-}" ] && ! $CURL --connect-timeout 5 -o /dev/null "$URL/healthz" 2>/dev/null; then
-  for p in $PROXIES; do
-    if $CURL --connect-timeout 5 -x "$p" -o /dev/null "$URL/healthz" 2>/dev/null; then
-      https_proxy="$p"; http_proxy="$p"; no_proxy="${no_proxy:+$no_proxy,}127.0.0.1,localhost,::1"
-      export https_proxy http_proxy no_proxy
-      echo "The server is not reachable directly; using the proxy $p"
-      break
-    fi
-  done
-fi
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
 printf 'Downloading hearth for %s-%s ...' "$os" "$arch"
@@ -334,10 +290,6 @@ if [ "${HEARTH_NO_PATH:-}" != "1" ]; then
   done
 fi
 
-# Organisation defaults published on this server (recipes, files, login-token
-# locations), fetched before login so they apply from the first step.
-"$BIN_DIR/hearth" site pull --server "$URL" --quiet || true
-
 # The hearth skill for every coding agent on this
 # machine, so the user can just ask their agent. HEARTH_NO_SKILLS=1 skips.
 if [ "${HEARTH_NO_SKILLS:-}" != "1" ]; then
@@ -371,10 +323,10 @@ func (s *Server) handleInstall(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	io.WriteString(w, d.installer(s.siteProxies(), `$CURL -o "$tmp" "$URL/download/$BIN"`))
+	io.WriteString(w, d.installer(`$CURL -o "$tmp" "$URL/download/$BIN"`))
 }
 
-func (d *distState) installer(proxies []string, fetch string) string {
+func (d *distState) installer(fetch string) string {
 	caBlock := ""
 	if len(d.CertPEM) > 0 {
 		caBlock = "umask 077\ncat > \"$AS_HOME/ca.pem\" <<'HEARTH_CA'\n" + strings.TrimSpace(string(d.CertPEM)) +
@@ -385,7 +337,7 @@ func (d *distState) installer(proxies []string, fetch string) string {
 		fmt.Fprintf(&cases, "  %s) SHA256='%s' ;;\n", n, d.bins[n].sha256)
 	}
 	return strings.NewReplacer("@URL@", d.PublicURL, "@CASES@", strings.TrimRight(cases.String(), "\n"),
-		"@NAMES@", strings.Join(d.names(), " "), "@CA_BLOCK@", caBlock, "@PROXIES@", strings.Join(proxies, " "), "@FETCH@", fetch).Replace(installTemplate)
+		"@NAMES@", strings.Join(d.names(), " "), "@CA_BLOCK@", caBlock, "@FETCH@", fetch).Replace(installTemplate)
 }
 
 func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request) {

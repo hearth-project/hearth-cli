@@ -102,6 +102,9 @@ type SSHConfig struct {
 	// Aliases names machines by hand (device id -> alias); the others get
 	// [family]-[host]-[hardware]-[node], e.g. gb-johor-edge-gpu-e05-13.
 	Aliases map[string]string `toml:"aliases,omitempty"`
+	// Tags assigns arbitrary labels to machines (device id -> tags), e.g.
+	// ["gpu", "train"], for filtering with `hearth exec --tag` or MCP tools.
+	Tags map[string][]string `toml:"tags,omitempty"`
 }
 
 // MemoryConfig: long-term memory (conversation cards, remembered facts,
@@ -309,50 +312,12 @@ const Template = `# Hearth settings — the only file you need to edit. It syncs
 # resident = ["benchmark", "lint"]
 
 [agents]
-# Agents Hearth integrates with on all your machines. Default: codex, claude.
-# enabled = ["codex", "claude"]
+# Agents Hearth integrates with on all your machines. Default: codex, claude, agy.
+# enabled = ["codex", "claude", "agy"]
 # Per-user agent config dirs (same as "hearth agents home").
 # [agents.homes]
 # codex = "${WORKSPACE}/.codex"
 # claude = "${WORKSPACE}/.claude"
-
-[backup]
-# Everything Hearth can upload is listed here; set false to stop uploading
-# that kind. Remove a line to use the default (on).
-[backup.categories]
-"codex" = true
-"codex.sessions" = true
-"codex.memory" = true
-"claude" = true
-"claude.sessions" = true
-"claude.memory" = true
-"comate" = true
-"comate.sessions" = true
-"comate.memory" = true
-"workspace" = true
-"credentials" = true
-# Extra files/directories (~/, ${WORKSPACE}/, * ** ?; trailing / = dir).
-# include = ["${WORKSPACE}/notes/", "~/.gitconfig"]
-# Exclusions win over categories and includes.
-# exclude = ["**/*.tmp", "~/.ssh/id_rsa"]
-
-[learn]
-# Findings you never want to be asked about again.
-# ignore = ["tool:dumate"]
-# The background sync records new findings by itself (credentials only
-# while @credentials is on in [backup]); false = only with "hearth learn".
-# auto = true
-# Also SSH keys, agent / git logins, token files and the files skills
-# declare (encrypted); on by default, false = only with "hearth learn".
-# auto_credentials = true
-
-[memory]
-# Long-term memory: cards of your conversations on every machine, facts you
-# asked agents to remember and the agents' own notes, searched locally in
-# milliseconds. Hooks add the most relevant ones to each prompt of Codex and
-# Claude Code (Codex asks once to trust the hook).
-# enabled = true
-# hooks = true
 
 [ssh]
 # Your Linux machines accept SSH from your own devices: the keys of your
@@ -368,31 +333,9 @@ const Template = `# Hearth settings — the only file you need to edit. It syncs
 # share_keys = true   # also accept each device's ~/.ssh/id_*.pub
 # config = true       # Host entries in ~/.ssh/config (default on a Mac)
 # [ssh.aliases]       # names in ~/.ssh/config: default [family]-[host]-[hardware]-[node]
-# "<device id>" = "gb-johor-edge-gpu-e05-13"
-
-[shell]
-# Your own lines of ~/.bashrc / ~/.zshrc (and ~/.bash_aliases) are kept
-# encrypted and sourced on new machines (lines of the distribution's default
-# rc and Hearth's own blocks are left out). false = do not keep them.
-# sync = true
-# files = ["~/.bashrc", "~/.zshrc", "~/.bash_aliases"]
-
-[tools]
-# Agent CLIs new machines install; without a version they get the latest
-# (add version = "x.y.z" only to hold one back on purpose).
-# [[tools.pin]]
-# name = "codex"
-# Custom tools run install/check commands only after approval on each machine.
-# [[tools.custom]]
-# name = "dumate"
-# check = "dumate --version"
-# install = "pip install dumate==${VERSION}"
-
-[recipes]
-# A command of a restore recipe approved on one machine runs on your other
-# machines without asking again (approvals are end-to-end encrypted; a
-# changed command is asked about again). false = approve on every machine.
-# share_approvals = true
+# "<device id>" = "gpu-a"
+# [ssh.tags]          # labels for multi-machine filtering ("hearth exec --tag")
+# "<device id>" = ["gpu", "train"]
 
 [teams]
 # Your 5 most used skills and 5 most used agents (all your machines, last 30

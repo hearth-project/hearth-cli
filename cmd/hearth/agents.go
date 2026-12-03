@@ -49,13 +49,10 @@ func agentsCmd() *cobra.Command {
 				if err := client.SetAgentHome(client.Home(), a[0], a[1]); err != nil {
 					return err
 				}
-				fmt.Printf("%s now uses %s; recipe agent-homes exports it in your shells (hearth recipe apply)\n", a[0], a[1])
+				fmt.Printf("%s now uses %s\n", a[0], a[1])
 				return nil
 			}},
 		agentsPullCmd(),
-		agentsIsolateCmd(),
-		agentsWhereCmd(),
-		agentsRestartAppServerCmd(),
 		&cobra.Command{Use: "disable <agent>", Short: "Disable an agent", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {
 			return report(client.SetAgentEnabled(client.Home(), a[0], false), "disabled "+a[0]+"; now: "+strings.Join(client.EnabledAgents(client.Home()), ", "))
 		}},
@@ -63,8 +60,8 @@ func agentsCmd() *cobra.Command {
 	return c
 }
 
-// agentsPullCmd sets up an agent on this machine: links its skills/agents,
-// registers Hearth's MCP server, and reports any missing CLI steps.
+// agentsPullCmd sets up an agent on this machine: links its skills/agents
+// and registers Hearth's MCP server.
 func agentsPullCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "pull <agent>",
@@ -96,13 +93,6 @@ func agentsPullCmd() *cobra.Command {
 			}
 			if _, err := installSkillMCP(true); err != nil {
 				fmt.Println("mcp:", err)
-			}
-			if plan, err := e.Plan(); err == nil {
-				for _, p := range plan {
-					if p.Status == "todo" && p.Name == name {
-						fmt.Printf("%s CLI: %s (or ask your agent \"用 hearth 恢复这台机器的环境\"; guide: hearth docs env)\n", name, p.Do)
-					}
-				}
 			}
 			return nil
 		},

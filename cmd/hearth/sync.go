@@ -20,7 +20,6 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/client"
 	"github.com/hearth-project/hearth-cli/internal/library"
-	"github.com/hearth-project/hearth-cli/internal/recipe"
 )
 
 func statusCmd() *cobra.Command {
@@ -107,6 +106,9 @@ func printStatus() error {
 			line = "not running: " + truncW(ss.Err, termWidth()-30)
 		}
 		t.add("ssh", line)
+	}
+	if res := client.FormatResources(client.SampleResources(home)); res != "" {
+		t.add("resources", res)
 	}
 	if hb := client.LoadDaemonStatus(home); hb.LastError != "" && st.DaemonRunning {
 		t.add("", "last error "+agoUnix(hb.ErrorAt)+": "+truncW(hb.LastError, termWidth()-30))
@@ -248,18 +250,7 @@ func printNext(next []nextStep) {
 	}
 	fmt.Println("\nnext:")
 	for i, n := range next {
-		who := ""
-		if n.UserTerminal {
-			who = ""
-		}
-		cmd := n.Command
-		switch n.ID { // the agent-facing commands have interactive forms
-		case "learn":
-			cmd = "hearth learn   # one checklist, Enter keeps the proposals; not now: hearth learn --later"
-		case "recipes":
-			cmd = "ask your agent \"用 hearth 恢复这台机器的环境\"   # or yourself: hearth recipe plan, then hearth recipe done <key>"
-		}
-		fmt.Printf("  %d. %s%s\n     %s\n", i+1, n.Why, who, cmd)
+		fmt.Printf("  %d. %s\n     %s\n", i+1, n.Why, n.Command)
 	}
 }
 
@@ -287,9 +278,6 @@ func daemonCmd() *cobra.Command {
 			if client.RelayOn(e.Home) {
 				go e.RunRelayAgent(ctx, nil, log.Printf)
 			}
-			if err := client.AutoEnableIdentityLogin(e.Home); err != nil {
-				log.Printf("identity login: %v", err)
-			}
 			var lastLib, lastUsage, lastSSHConfig, lastRepos, lastPrune time.Time
 			var lastTeamRevision string
 			var lastLibMsg, lastLocalOnly string
@@ -298,7 +286,6 @@ func daemonCmd() *cobra.Command {
 				log.Printf("ssh key: %v", err)
 			}
 			var lastSSH string
-			lastStale := 0
 			skillTargetsSeen := fmt.Sprint(len(skillTargets()), skillTargets()) // setup installed it for these
 			var lastHealth time.Time
 			proxySaved := false
@@ -358,14 +345,6 @@ func daemonCmd() *cobra.Command {
 					} else if len(ch) > 0 {
 						log.Printf("identity block placed at the end of %s", strings.Join(ch, ", "))
 					}
-					// Codex app-servers started before a switch keep the old home;
-					// reported once per change (the environment check lists them).
-					if n := len(client.StaleAppServers(e.Home, e.Cfg.Email)); n != lastStale {
-						if n > 0 {
-							log.Printf("%d codex app-server process(es) of yours still use an old CODEX_HOME: hearth agents restart-app-server", n)
-						}
-						lastStale = n
-					}
 				}
 				// Team repositories this machine syncs (every 2 min: a member's
 				// "sync now" is picked up quickly; each binding syncs daily).
@@ -379,14 +358,15 @@ func daemonCmd() *cobra.Command {
 						log.Printf("ssh config: %v", err)
 					}
 				}
-				// Publish this machine's architecture and agent readiness so another
-				// logged-in machine can inspect or control it.
+				// Publish this machine's architecture, agent readiness, and live resource snapshot.
 				if time.Since(lastHealth) >= 5*time.Minute || lastHealth.IsZero() {
 					health = e.MachineHealth()
 					lastHealth = time.Now()
+				} else {
+					health.Resources = client.SampleResources(e.Home)
 				}
 				h := health
-				if _, err := e.API.HeartbeatReport(map[string]any{"facts": h.Machine, "profiles": h.Profiles, "workspace": h.Workspace}, map[string]any{"status": h.Status, "client": h.Client, "agents": h.Agents, "tools": h.Tools, "recipe_todo": h.RecipeTodo, "recipe_manual": h.RecipeManual, "todo_steps": h.TodoSteps, "issues": h.Issues, "ssh": h.SSH, "checked_at": h.CheckedAt}); err != nil {
+				if _, err := e.API.HeartbeatReport(map[string]any{"facts": h.Machine, "profiles": h.Profiles, "workspace": h.Workspace}, map[string]any{"status": h.Status, "client": h.Client, "agents": h.Agents, "tools": h.Tools, "issues": h.Issues, "ssh": h.SSH, "resources": h.Resources, "checked_at": h.CheckedAt}); err != nil {
 					if client.IsDeviceRemoved(err) {
 						return daemonDecommission(e, lock)
 					}
@@ -426,11 +406,6 @@ func daemonCmd() *cobra.Command {
 						} else if len(got) > 0 {
 							log.Printf("hearth skill installed for %s", strings.Join(got, ", "))
 						}
-					}
-					if r, err := e.SiteSync(); err != nil {
-						log.Printf("site defaults: %v", err)
-					} else if r.Op == "pulled" || r.Op == "removed" {
-						log.Printf("site defaults %s", r.Op)
 					}
 					// Teams joined or left elsewhere become (or stop being)
 					// skill sources; the library push below carries it.
@@ -490,15 +465,6 @@ func daemonCmd() *cobra.Command {
 								log.Printf("team %s: %s %s %s v%d %s", r.Team, r.Op, r.Type, r.Name, r.Version, r.Detail)
 							}
 							shareSeen[k] = r.Op + r.Detail
-						}
-					}
-					// Due capture steps (already approved on this machine) keep
-					// exported state such as login tokens fresh.
-					if res, err := e.RunRecipes(nil, recipe.Options{Mode: recipe.Save, OnlyDue: true}); err == nil {
-						for _, x := range res {
-							if x.Op == "applied" || x.Op == "failed" {
-								log.Printf("capture %s %s: %s %s", x.Recipe, x.Step, x.Op, x.Detail)
-							}
 						}
 					}
 				}

@@ -42,9 +42,9 @@
 ## library 与凭证
 
 **`library: refusing to upload: N likely secret(s) in the library`。**
-library（skills、agents、配置）在服务器上明文保存。skill 里的凭证文件会自动加密同步；其他位置（配置、recipes、agent 文件）发现疑似凭证会拒绝上传，后续 library 同步都会停住。把真实值移到本地认证文件，用 `hearth secret set <名字> --file <文件> --restore-to <路径>` 加密备份，skill 从文件读取；确实是文档示例的行加注释 `hearth:allow-secret`。
+library（skills、agents、配置）在服务器上明文保存。skill 里的凭证文件会自动加密同步；其他位置（配置、agent 文件）发现疑似凭证会拒绝上传，后续 library 同步都会停住。把真实值移到本地认证文件，用 `hearth secret set <名字> --file <文件> --restore-to <路径>` 加密备份，skill 从文件读取；确实是文档示例的行加注释 `hearth:allow-secret`。
 
-**新机器上缺少某个认证文件。** `hearth secret list` 确认已保存，`hearth secret restore` 写回；没有保存过就在原机器 `hearth learn` 或 `hearth secret set --file`。注意：Codex / Claude Code / AGY 的订阅 OAuth 登录文件不会自动跨机同步，请在新机器直接登录对应 CLI。
+**新机器上缺少某个认证文件。** `hearth secret list` 确认已保存，`hearth secret restore` 写回；没有保存过就在原机器运行 `hearth secret set --file`。注意：Codex / Claude Code / AGY 的订阅 OAuth 登录文件不会自动跨机同步，请在新机器直接登录对应 CLI。
 
 ## 机器之间的 SSH
 

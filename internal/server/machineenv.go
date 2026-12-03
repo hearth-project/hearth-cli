@@ -66,7 +66,7 @@ func sshAnswers(hostport string) bool {
 // EnvProblem is one finding. Code says what it is; the console words it.
 type EnvProblem struct {
 	Level  string   `json:"level"` // error, warn
-	Code   string   `json:"code"`  // missing, outdated, doctor, integration, node, steps, hearth, bypass, unreachable, shared_home, no_login, stale_app_server, ssh_down, ssh_hostkey, ssh_blocked, ssh_nat
+	Code   string   `json:"code"`  // missing, outdated, doctor, integration, node, steps, hearth, ssh_down, ssh_hostkey, ssh_blocked, ssh_nat
 	Tool   string   `json:"tool,omitempty"`
 	Have   string   `json:"have,omitempty"`
 	Latest string   `json:"latest,omitempty"`
@@ -113,21 +113,6 @@ type reportedHealth struct {
 		Version             string
 		OK                  *bool
 		Detail              string
-		Route               *struct {
-			Home     string   `json:"home"`
-			SetBy    string   `json:"set_by"`
-			Provider string   `json:"provider"`
-			BaseURL  string   `json:"base_url"`
-			Gateway  bool     `json:"gateway"`
-			Reach    *bool    `json:"reach"`
-			Detail   string   `json:"detail"`
-			Shared   bool     `json:"shared"`
-			Missing  []string `json:"missing"`
-		} `json:"route"`
-		StaleAppServers []struct {
-			PID       int    `json:"pid"`
-			CodexHome string `json:"codex_home"`
-		} `json:"stale_app_servers"`
 	} `json:"tools"`
 	SSH *struct {
 		On        bool     `json:"on"`
@@ -139,17 +124,15 @@ type reportedHealth struct {
 		KeyOK     bool     `json:"key_ok"`
 		Detail    string   `json:"detail"`
 	} `json:"ssh"`
-	Client     string   `json:"client"` // Hearth build that made the report (newer than the stored one right after an update)
-	RecipeTodo int      `json:"recipe_todo"`
-	TodoSteps  []string `json:"todo_steps"`
-	CheckedAt  int64    `json:"checked_at"`
+	Client    string `json:"client"` // Hearth build that made the report (newer than the stored one right after an update)
+	CheckedAt int64  `json:"checked_at"`
 }
 
-var envToolOrder = []string{"codex", "codex-mixin", "claude", "node"}
+var envToolOrder = []string{"codex", "claude", "node"}
 
-// toolAgent names the agent a tool belongs to; its version and doctor are
+// toolAgent names the agent a tool belongs to; its version is
 // only judged when the user works with that agent.
-var toolAgent = map[string]string{"codex": "codex", "codex-mixin": "codex", "claude": "claude"}
+var toolAgent = map[string]string{"codex": "codex", "claude": "claude"}
 
 // machineEnv judges a machine. clientVersion is the Hearth build it runs,
 // lastIP the address its requests come from, device its device id (to see
@@ -196,46 +179,10 @@ func (s *Server) machineEnv(healthJSON, clientVersion, lastIP, device string) *M
 			}
 		}
 	}
-	// Codex sessions that do not reach their model: another config wins
-	// (a colleague's CODEX_HOME on a shared account), or its endpoint is
-	// unreachable from here.
-	if c, ok := h.Tools["codex"]; ok && c.Route != nil {
-		ro := c.Route
-		mixin := h.Tools["codex-mixin"]
-		switch {
-		case len(ro.Missing) > 0:
-			// No login where its sessions look: Codex Desktop asks to log in.
-			d := "CODEX_HOME=" + ro.Home
-			if ro.SetBy != "" {
-				d += ", set by " + ro.SetBy
-			}
-			add(EnvProblem{Level: "error", Code: "no_login", Tool: "codex", Have: strings.Join(ro.Missing, ", "), Detail: d})
-		case mixin.Installed && !ro.Gateway:
-			d := "CODEX_HOME=" + ro.Home + " (" + ro.Provider + ")"
-			if ro.SetBy != "" {
-				d += ", set by " + ro.SetBy
-			}
-			add(EnvProblem{Level: "error", Code: "bypass", Tool: "codex", Detail: d})
-		case ro.Reach != nil && !*ro.Reach:
-			add(EnvProblem{Level: "error", Code: "unreachable", Tool: "codex", Have: ro.BaseURL, Detail: ro.Detail})
-		}
-		// The gateway login sits in the account-wide default: everybody on
-		// this account whose shell does not set CODEX_HOME uses it.
-		if ro.Shared && ro.Gateway {
-			add(EnvProblem{Level: "warn", Code: "shared_home", Tool: "codex", Detail: ro.Home})
-		}
-	}
-	// Codex app-servers started before the agent home changed keep the old one.
-	if st := h.Tools["codex"].StaleAppServers; len(st) > 0 {
-		add(EnvProblem{Level: "warn", Code: "stale_app_server", Tool: "codex", Behind: len(st), Detail: st[0].CodexHome})
-	}
 	for _, name := range []string{"codex", "claude"} {
 		if a, ok := h.Agents[name]; ok && a.Enabled && a.Installed && !a.Ready && (a.Used == nil || *a.Used) {
 			add(EnvProblem{Level: "warn", Code: "integration", Tool: name})
 		}
-	}
-	if h.RecipeTodo > 0 {
-		add(EnvProblem{Level: "warn", Code: "steps", Behind: h.RecipeTodo, Steps: h.TodoSteps})
 	}
 	if x := h.SSH; x != nil {
 		es := &EnvSSH{Address: x.Address, Port: x.Port, Detail: x.Detail}

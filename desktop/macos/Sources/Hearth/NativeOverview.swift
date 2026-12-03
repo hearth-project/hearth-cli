@@ -193,7 +193,6 @@ struct OverviewPage: View {
         }
         LazyVGrid(columns: cols, spacing: Columns.spacing) {
             KPI(title: "在线机器", value: "\(online.count) / \(all.filter { $0.status == "active" }.count)", icon: "desktopcomputer", tint: Theme.ok)
-            KPI(title: "会话", value: "\(me.account.sessions ?? 0)", icon: "bubble.left.and.bubble.right", tint: Theme.blue)
             KPI(title: "Skills", value: "\(lib.filter { $0.type == "skill" }.count)", icon: "books.vertical", tint: Theme.accent)
             KPI(title: "Agents", value: "\(lib.filter { $0.type == "agent" }.count)", icon: "sparkles", tint: Color(red: 0.55, green: 0.40, blue: 0.85))
             KPI(title: "团队", value: "\(portal.teams.count)", icon: "person.2", tint: Theme.slate)
@@ -241,7 +240,7 @@ struct OverviewPage: View {
                 }
             }
         }
-        Text("会话和凭证是端到端加密的，这里看不到它们的标题和内容。").font(.system(size: 11)).foregroundStyle(.tertiary)
+        Text("个人资料库和凭证是端到端加密的，服务器看不到它们的内容。").font(.system(size: 11)).foregroundStyle(.tertiary)
     }
 }
 

@@ -9,8 +9,74 @@ import (
 	"strings"
 
 	"github.com/hearth-project/hearth-cli/internal/paths"
-	"github.com/hearth-project/hearth-cli/internal/recipe"
 )
+
+func shellDir(home string) string { return filepath.Join(home, "shell") }
+
+func rcBegin(script string) string {
+	return "# >>> hearth env " + script + " (managed; remove with `hearth env uninstall`) >>>"
+}
+func rcEnd(script string) string { return "# <<< hearth env " + script + " <<<" }
+
+func rcBlock(script string) string {
+	return rcBegin(script) + "\n[ -f " + shq(script) + " ] && . " + shq(script) + "\n" + rcEnd(script) + "\n"
+}
+
+func stripRCBlock(s, script string) string {
+	begin, endMark := rcBegin(script), rcEnd(script)
+	for {
+		i := strings.Index(s, begin)
+		if i < 0 {
+			return s
+		}
+		j := strings.Index(s[i:], endMark)
+		if j < 0 {
+			return s
+		}
+		end := i + j + len(endMark)
+		if end < len(s) && s[end] == '\n' {
+			end++
+		}
+		s = s[:i] + s[end:]
+	}
+}
+
+func installRC(rc, script string) (bool, error) {
+	old, err := os.ReadFile(rc)
+	if err != nil && !os.IsNotExist(err) {
+		return false, err
+	}
+	stripped := stripRCBlock(string(old), script)
+	next := stripped
+	if next != "" && !strings.HasSuffix(next, "\n") {
+		next += "\n"
+	}
+	next += rcBlock(script)
+	if next == string(old) {
+		return false, nil
+	}
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(rc); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	return true, writeFileAtomic(rc, []byte(next), mode)
+}
+
+func uninstallRC(rc, script string) (bool, error) {
+	old, err := os.ReadFile(rc)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	next := stripRCBlock(string(old), script)
+	if next == string(old) {
+		return false, nil
+	}
+	fi, _ := os.Stat(rc)
+	return true, writeFileAtomic(rc, []byte(next), fi.Mode().Perm())
+}
 
 // On an account several people share, everyone's lines end up in the same
 // ~/.bashrc / ~/.zshrc, and a colleague's `export CODEX_HOME=...` decides
@@ -140,7 +206,7 @@ func EnsureIdentityRC(home, email string) ([]string, error) {
 	var changed []string
 	if WorkspaceOf(home) == "" || email == "" {
 		for _, rc := range rcs {
-			if c, err := recipe.UninstallRC(rc, script); err != nil {
+			if c, err := uninstallRC(rc, script); err != nil {
 				return changed, err
 			} else if c {
 				changed = append(changed, rc)
@@ -162,7 +228,7 @@ func EnsureIdentityRC(home, email string) ([]string, error) {
 		}
 	}
 	for _, rc := range rcs {
-		c, err := recipe.InstallRC(rc, script) // appended last; moved back to the end if lines follow it
+		c, err := installRC(rc, script) // appended last; moved back to the end if lines follow it
 		if err != nil {
 			return changed, err
 		}

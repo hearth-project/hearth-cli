@@ -16,9 +16,9 @@ import (
 )
 
 // Latest releases of the tools of the client setup guide (Codex CLI, Claude
-// Code, codex-mixin), so the console and `hearth machine list` can say how
+// Code), so the console and `hearth machine list` can say how
 // far behind a machine is. The server looks them up itself every few hours
-// (npm registry, GitHub release feed); clients only report what they have.
+// (npm registry); clients only report what they have.
 // Off unless Config.VersionCheck is set (servers without internet access:
 // the machines then show missing tools and failed checks only).
 
@@ -31,7 +31,6 @@ type toolSource struct {
 var toolSources = []toolSource{
 	{tool: "codex", npm: "@openai/codex"},
 	{tool: "claude", npm: "@anthropic-ai/claude-code"},
-	{tool: "codex-mixin", gh: "Edward-lyz/codex-mixin"},
 }
 
 const (

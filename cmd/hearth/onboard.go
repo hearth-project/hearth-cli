@@ -60,9 +60,6 @@ type onboardStatus struct {
 	Agents          map[string]agentState `json:"agents"`
 	DaemonRunning   bool                  `json:"daemon_running"`
 	Teams           []api.Team            `json:"teams,omitempty"` // teams the user is in or can read
-	LearnNew        *int                  `json:"learn_new_or_changed,omitempty"`
-	RecipeTodo      int                   `json:"recipe_steps_todo"`
-	RecipeManual    int                   `json:"recipe_manual_pending"`
 	Next            []nextStep            `json:"next"`
 }
 
@@ -245,51 +242,13 @@ func collectOnboard() onboardStatus {
 			break
 		}
 	}
-	// Software and commands of the restore recipes: the agent goes
-	// through them with the user (hearth recipe plan).
-	if plan, err := e.Plan(); err == nil {
-		var names []string
-		for _, p := range plan {
-			if p.Status != "todo" || (p.Type == "check" && p.Why == "optional") {
-				continue
-			}
-			st.RecipeTodo++
-			if p.Type == "manual" {
-				st.RecipeManual++
-			}
-			names = append(names, planLabel(p))
-		}
-		if st.RecipeTodo > 0 {
-			add(nextStep{ID: "recipes", Why: fmt.Sprintf("%d step(s) to set up this machine's software (%s)", st.RecipeTodo, joinMax(names, 4)),
-				AskUser: "go through them together: show each step, run its check, install or run it with the user's ok, then mark it done",
-				Command: "hearth recipe plan --json   # per step: check, do (hearth docs env explains each tool), hearth recipe done <key>"})
-		}
-	}
 	if !st.DaemonRunning {
 		add(nextStep{ID: "daemon", Why: "background sync is not running", Command: "hearth daemon start"})
-	}
-	// Shared account: the Codex config everybody falls back to is this person's.
-	if client.SharedDefaultHome(home, "codex") && st.Agents["codex"].Enabled {
-		add(nextStep{ID: "isolate-codex", Why: "Codex uses the shared ~/.codex: if your codex-mixin login is there, everyone on this account whose shell does not set CODEX_HOME uses it",
-			AskUser: "Move your Codex config and conversations from ~/.codex into your workspace?", Command: "hearth agents isolate codex --yes"})
 	}
 	// Machines this one can SSH to but that the user's apps do not list.
 	if missing := sshConfigMissing(e); len(missing) > 0 {
 		add(nextStep{ID: "ssh-config", Why: fmt.Sprintf("%d of your machines are not in ~/.ssh/config, so Codex Desktop / VS Code / Cursor do not list them (%s)", len(missing), joinMax(missing, 3)),
 			Command: "hearth ssh config   # then in Codex Desktop: Connections > SSH, add them once"})
-	}
-	// The daemon records new items by itself; what is left needs a choice
-	// (changed copies, credentials while not automatic).
-	n := len(e.LearnPending())
-	st.LearnNew = &n
-	if n > 0 && !client.LearnSnoozed(home) {
-		why := fmt.Sprintf("%d item(s) on this machine need your choice (changed since recorded, or credentials)", n)
-		if !client.AutoLearnOn(home) {
-			why = fmt.Sprintf("%d credential(s), config(s) or setup item(s) on this machine are not recorded yet", n)
-		}
-		add(nextStep{ID: "learn", Why: why,
-			AskUser: "for each: all machines / only machines like this / never; and any other step they always do",
-			Command: "hearth learn --list --json   # then: hearth learn --accept <ids> --here <ids> --never <ids> [--step '$ cmd']"})
 	}
 	return st
 }

@@ -60,42 +60,9 @@ Every release publishes the image `ghcr.io/hearth-project/hearth` (`latest`, `<v
 
 The installer is served once `HEARTH_PUBLIC_URL` is set and TLS is provided (`hearth server gencert` into the volume, or an HTTPS reverse proxy).
 
-## Site defaults (your organisation's recipes and files)
+## Storage transfer service configuration
 
-Company-specific setup (internal git hosts, proxies, model-gateway install recipes, where the company SSO token lives) does not belong in the open-source code; put it in the server's site directory. Default `<data>/site` (`--site` or `$HEARTH_SITE`), laid out like a personal library:
-
-```text
-<data>/site/
-  recipes/*.toml     restore recipes for every user (install tools, write configs, checks, manual steps)
-  files/...          files those recipes install (e.g. an ssh config template)
-  files/client-env.md   your notes for the client software guide (mirrors, proxies, gateway presets); `hearth docs env` prints them after the guide
-  learn.json         {"token_files": ["~/.config/sso/token_*"], "identity": {"email_domain": "example.com"}}: login-token globs and local-identity settings
-  net.json           {"proxies": ["http://proxy.example.com:3128"]}: proxies for machines without a direct route to the server
-```
-
-- **The installer fetches it before login** (`hearth site pull --server <url>`); `hearth setup`, `hearth recipe apply` and the background library sync (20 min) refresh it. `GET /v1/site` needs no login by default (304 when unchanged); the copy lives in `<hearth home>/site`. `--site-auth` restricts it to logged-in users (then it applies only after login). Edits apply within 10 s without restarting the server.
-- A recipe or file of the same name in the user's own library wins; `hearth site disable <recipe>` opts a user out (synced with the account). `hearth site status` lists what this machine has.
-- Steps that run commands need the user's approval on each machine (`--yes`), as with personal recipes.
-- Site recipes are for everyone: do not assume a user's secret names; guard such steps with `when_secret = "<name>"`.
-- Site content is served in plaintext to everyone who can reach the server (every logged-in user with `--site-auth`): **no credentials** there; users keep theirs with `hearth secret`.
-- Settings that carry a shared credential go in `<data>/transfer.json` instead, served only to logged-in users: the address, token and path rules of a DataTool-compatible transfer service for `hearth transfer` (format and details: [usage](usage.md#copying-large-data-between-storages)). Keep the file mode 0600; the token is visible to every user who can log in.
-- `learn.json` `token_files` are also where `hearth login` / `hearth whoami` look for a local identity. `identity.email_domain` turns a user name found in one of those tokens into the account email, and `identity.username_claim` names the JWT claim to read (default `username`). Without a domain, the mail domain of the user's git email is used. Set it: a new machine then takes the account from its Comate login or SSO token without asking.
-- `net.json` `proxies`: machines that reach the server only through a proxy. The install command shown on the download page falls back to the first one (`{ curl --connect-timeout 5 … || curl -x <proxy> …; } | sh`), `install.sh` tries each when the server does not answer directly, and every client does the same when its shell has no proxy set; the proxy that worked is remembered (`<home>/net.json`). `HEARTH_NO_AUTO_PROXY=1` turns the client side off.
-
-### Passwordless login through a platform broker
-
-On a platform that injects a per-user credential into each job container, the server can delegate identity checks to its broker:
-
-```bash
-hearth server start ... \
-  --identity-broker https://identity.example.com \
-  --identity-broker-key <system key>          # or $HEARTH_IDENTITY_BROKER_URL / _KEY
-```
-
-- The server calls `GET <broker>/v3/user/userAuth?userName=<erp>` with `Authorization: Bearer <unix-ts>/<hex HMAC-SHA256(key, ts)>` and reads `data.sk`. The system key never reaches clients.
-- No user command: while logged in, `hearth login`, `hearth setup` and the daemon start check the account once and upload the vault key wrapped by a key derived from the platform secret when the container has it. `hearth login` on a new machine signs a timestamped proof with the same secret; the server resolves the secret through the broker and verifies it. No password is asked. `hearth identity enable` only forces the upload again (for example to debug).
-- `hearth identity disable` removes the passwordless path and is sticky: the automatic check will not re-enable it. Login still works with the master password.
-- **Security:** whoever holds the platform secret can unlock that account's vault, and the broker key can fetch any user's secret — protect it like a root credential. Accounts created before a broker is configured are unaffected until they run `identity enable`.
+Settings that carry a shared credential for cluster-to-cluster big-data transfers go in `<data>/transfer.json`, served only to logged-in users (`GET /v1/transfer/config`): the address, token and path rules of a DataTool-compatible transfer service for `hearth transfer` (format and details: [usage](usage.md#copying-large-data-between-storages)). Keep the file mode `0600`; the token is visible to every user who can log in.
 
 ## Users and quotas
 

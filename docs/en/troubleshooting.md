@@ -42,9 +42,9 @@ Job metadata and logs live under `${XDG_RUNTIME_DIR:-/tmp}/hearth-jobs-$(id -u)/
 ## Library and credentials
 
 **`library: refusing to upload: N likely secret(s) in the library`.**
-The library (skills, agents, settings) is stored in plaintext. Credential files inside skills sync encrypted by themselves; a likely secret elsewhere (config, recipes, agent files) refuses the upload, and library sync stops until it is fixed. Move the real values into local auth files, back them up with `hearth secret set <name> --file <file> --restore-to <path>`, and have the skill read the file; mark lines that really are documented examples with a `hearth:allow-secret` comment.
+The library (skills, agents, settings) is stored in plaintext. Credential files inside skills sync encrypted by themselves; a likely secret elsewhere (config, agent files) refuses the upload, and library sync stops until it is fixed. Move the real values into local auth files, back them up with `hearth secret set <name> --file <file> --restore-to <path>`, and have the skill read the file; mark lines that really are documented examples with a `hearth:allow-secret` comment.
 
-**An auth file is missing on the new machine.** `hearth secret list` shows whether it was stored, `hearth secret restore` writes it back; if it never was, run `hearth learn` or `hearth secret set --file` on the original machine. Note: coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`) are intentionally not synced across machines — sign in directly on each machine.
+**An auth file is missing on the new machine.** `hearth secret list` shows whether it was stored, `hearth secret restore` writes it back; if it never was, run `hearth secret set --file` on the original machine. Note: coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`) are intentionally not synced across machines — sign in directly on each machine.
 
 ## SSH between machines
 

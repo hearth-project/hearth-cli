@@ -3,7 +3,6 @@ package server
 import (
 	"net"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 )
@@ -24,14 +23,11 @@ func TestBehind(t *testing.T) {
 func TestMachineEnv(t *testing.T) {
 	s := &Server{versions: newToolVersions()}
 	s.versions.set("codex", []string{"0.165.0", "0.164.0", "0.163.0"})
-	s.versions.set("codex-mixin", []string{"0.7.5", "0.7.4", "0.7.3"})
 	health := `{"checked_at":1,"agents":{"codex":{"enabled":true,"installed":true,"ready":true}},
 	 "tools":{"codex":{"expected":true,"installed":true,"version":"0.163.0"},
-	          "codex-mixin":{"expected":true,"installed":true,"version":"0.7.3","ok":false,"detail":"provider not logged in"},
-	          "claude":{"expected":true,"installed":false},"node":{"expected":false,"installed":true,"version":"24.4.1"}},
-	 "recipe_todo":2,"todo_steps":["codex-mixin-import","gateway"]}`
+	          "claude":{"expected":true,"installed":false},"node":{"expected":false,"installed":true,"version":"24.4.1"}}}`
 	env := s.machineEnv(health, "", "", "")
-	if env.Status != "error" {
+	if env.Status != "warn" {
 		t.Fatalf("status %s", env.Status)
 	}
 	codes := map[string]EnvProblem{}
@@ -41,13 +37,8 @@ func TestMachineEnv(t *testing.T) {
 	if p := codes["outdated:codex"]; p.Behind != 2 || p.Latest != "0.165.0" {
 		t.Fatalf("codex outdated: %+v", p)
 	}
-	if p := codes["outdated:codex-mixin"]; p.Behind != 2 {
-		t.Fatalf("mixin outdated: %+v", p)
-	}
-	for _, k := range []string{"doctor:codex-mixin", "missing:claude", "steps:"} {
-		if _, ok := codes[k]; !ok {
-			t.Fatalf("missing %s in %+v", k, env.Problems)
-		}
+	if _, ok := codes["missing:claude"]; !ok {
+		t.Fatalf("missing missing:claude in %+v", env.Problems)
 	}
 	if s.machineEnv("{}", "", "", "").Status != "unknown" {
 		t.Fatal("no report is unknown")
@@ -73,50 +64,6 @@ func TestMachineEnvUnusedAgents(t *testing.T) {
 	}
 	if len(env.Problems) != 1 || env.Problems[0].Code != "outdated" || env.Problems[0].Tool != "codex" {
 		t.Fatalf("%+v", env.Problems)
-	}
-}
-
-func TestMachineEnvCodexBypass(t *testing.T) {
-	s := &Server{versions: newToolVersions()}
-	health := `{"checked_at":1,"tools":{"codex":{"expected":true,"installed":true,"version":"0.1.0",
-	  "route":{"home":"/shared/x/codex_home","set_by":"/shared/x/bashrc:15 (sourced from /root/.bashrc:483)","provider":"openai","base_url":"https://api.openai.com/v1","gateway":false,"reach":false,"detail":"timeout"}},
-	  "codex-mixin":{"expected":true,"installed":true,"version":"0.7.3","ok":true}}}`
-	env := s.machineEnv(health, "", "", "")
-	found := false
-	for _, p := range env.Problems {
-		if p.Code == "bypass" && p.Level == "error" && strings.Contains(p.Detail, "/root/.bashrc:483") {
-			found = true
-		}
-	}
-	if !found || env.Status != "error" {
-		t.Fatalf("%+v", env)
-	}
-}
-
-// Codex's home has no login (Codex Desktop asks to log in): an error ahead
-// of the gateway check; app-servers left on an old home are a warning.
-func TestMachineEnvCodexNoLogin(t *testing.T) {
-	s := &Server{versions: newToolVersions()}
-	health := `{"checked_at":1,"tools":{"codex":{"expected":true,"installed":true,"version":"0.1.0",
-	  "route":{"home":"/root/.codex","provider":"openai","base_url":"https://api.openai.com/v1","gateway":false,"missing":["auth.json","config.toml"]},
-	  "stale_app_servers":[{"pid":7,"codex_home":"/root/.codex"},{"pid":8,"codex_home":"/root/.codex"}]},
-	  "codex-mixin":{"expected":true,"installed":true,"version":"0.7.3","ok":true}}}`
-	env := s.machineEnv(health, "", "", "")
-	codes := map[string]EnvProblem{}
-	for _, p := range env.Problems {
-		codes[p.Code] = p
-	}
-	if p, ok := codes["no_login"]; !ok || p.Level != "error" || p.Have != "auth.json, config.toml" {
-		t.Fatalf("no_login: %+v", env.Problems)
-	}
-	if _, ok := codes["bypass"]; ok {
-		t.Fatalf("bypass reported for a home without config: %+v", env.Problems)
-	}
-	if p, ok := codes["stale_app_server"]; !ok || p.Behind != 2 || p.Detail != "/root/.codex" {
-		t.Fatalf("stale_app_server: %+v", env.Problems)
-	}
-	if env.Status != "error" {
-		t.Fatalf("status %s", env.Status)
 	}
 }
 

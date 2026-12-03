@@ -76,7 +76,7 @@ struct AdminMaintenancePage: View {
     var body: some View {
         PageScroll(title: "维护", trailing: nil) {
             Panel(title: "清理") {
-                Text("清理过期会话和没有引用的文件。先预览，确认后再执行。")
+                Text("清理没有引用的文件。先预览，确认后再执行。")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     Button("预览") { Task { await run(dry: true) } }.buttonStyle(.bordered)
@@ -88,8 +88,6 @@ struct AdminMaintenancePage: View {
                 if let r = result {
                     Divider().opacity(0.5)
                     Text(wasDry ? "预览结果（未改动任何数据）" : "清理完成").font(.system(size: 12, weight: .medium))
-                    line("过期会话", r.expired ?? 0)
-                    line(wasDry ? "待删除的会话" : "已删除的会话", r.deleted ?? 0)
                     line("无引用文件", r.orphans ?? 0, extra: Fmt.bytes(r.orphan_bytes ?? 0))
                     if !wasDry { line("已删除的文件", r.orphans_deleted ?? 0) }
                 }
@@ -97,7 +95,7 @@ struct AdminMaintenancePage: View {
         }
         .confirmationDialog("执行清理？", isPresented: $confirm, titleVisibility: .visible) {
             Button("执行清理", role: .destructive) { Task { await run(dry: false) } }
-        } message: { Text("会删除过期会话和无引用文件，不能恢复。") }
+        } message: { Text("会删除无引用文件，不能恢复。") }
     }
 
     private func line(_ t: String, _ n: Int, extra: String? = nil) -> some View {

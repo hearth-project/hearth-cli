@@ -111,7 +111,8 @@ func machineCmd() *cobra.Command {
 	add.Flags().StringVar(&desc, "description", "", "description")
 	add.Flags().BoolVar(&here, "here", false, "match machines like this one (by GPU model, else OS and architecture)")
 	var listAll, listJSON bool
-	list := &cobra.Command{Use: "list", Short: "List your machines, architecture and agent readiness", RunE: func(*cobra.Command, []string) error {
+	var listTag string
+	list := &cobra.Command{Use: "list", Short: "List your machines, tags, live resources and agent readiness", RunE: func(*cobra.Command, []string) error {
 		e, err := engine()
 		if err != nil {
 			return err
@@ -120,11 +121,20 @@ func machineCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
+		if listTag != "" {
+			var filtered []api.Device
+			for _, d := range ds {
+				if client.HasTag(e.Home, d, listTag) {
+					filtered = append(filtered, d)
+				}
+			}
+			ds = filtered
+		}
 		if listJSON {
 			return printJSON(machineRows(e, ds, listAll))
 		}
 		t := &table{}
-		t.add("MACHINE", "STATE", "FACTS", "ENVIRONMENT", "CHECKED", "SSH HOST")
+		t.add("MACHINE", "STATE", "FACTS", "RESOURCES", "TAGS", "ENVIRONMENT", "SSH HOST")
 		aliases := deviceAliases(e, ds)
 		hidden := 0
 		for _, d := range ds {
@@ -146,27 +156,32 @@ func machineCmd() *cobra.Command {
 					fact += " " + g
 				}
 			}
+			res := client.FormatResourceMap(d.Health["resources"])
+			if res == "" {
+				res = "-"
+			}
+			tags := strings.Join(client.DeviceTags(e.Home, d), ",")
+			if tags == "" {
+				tags = "-"
+			}
 			ag := envSummary(d.Env)
 			restore := aliases[d.ID]
 			if d.Status != "active" {
 				ag, restore = "-", "-"
 			}
-			checked := "-"
-			if at, _ := d.Env["checked_at"].(float64); at > 0 {
-				checked = agoUnix(int64(at))
-			}
-			t.add(client.DeviceLabel(d), state, fact, ag, checked, restore)
+			t.add(client.DeviceLabel(d), state, fact, res, tags, ag, restore)
 		}
 		t.fit()
 		t.print()
 		if hidden > 0 {
 			fmt.Printf("%d revoked machine(s) hidden (--all)\n", hidden)
 		}
-		fmt.Println("details: hearth machine inspect <machine>; fix from here: ask your agent \"恢复 <machine> 的 Codex 环境\"")
+		fmt.Println("details: hearth machine inspect <machine>; tags: hearth machine tag <machine> <tag...>")
 		return nil
 	}}
 	list.Flags().BoolVar(&listAll, "all", false, "also revoked machines")
 	list.Flags().BoolVar(&listJSON, "json", false, "machine-readable (the macOS menu bar app reads it)")
+	list.Flags().StringVar(&listTag, "tag", "", "only show machines with this tag")
 	inspect := &cobra.Command{Use: "inspect <machine>", Short: "Show a machine's public health report", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {
 		e, err := engine()
 		if err != nil {
@@ -194,12 +209,12 @@ func machineCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		for _, name := range []string{"codex", "codex-mixin", "claude", "node"} {
+		for _, name := range []string{"codex", "claude", "node"} {
 			th, ok := h.Tools[name]
 			if !ok {
 				continue
 			}
-			where := "not found (PATH, login shell PATH, ~/.local/bin, nvm, Homebrew, ChatGPT / Codex / Codex Mixin apps, running processes, launchd agents)"
+			where := "not found (PATH, login shell PATH, ~/.local/bin, nvm, Homebrew, ChatGPT / Codex / Claude apps, running processes, launchd agents)"
 			if th.Installed {
 				where = th.Version + "  " + th.Path
 			}
@@ -249,7 +264,72 @@ func machineCmd() *cobra.Command {
 		return nil
 	}}
 	installCmd.Flags().BoolVar(&cmdJSON, "json", false, "machine-readable (the macOS menu bar app reads it)")
-	c.AddCommand(list, inspect, check, add, installCmd,
+	var tagSet, tagRemove, tagClear bool
+	tagCmd := &cobra.Command{
+		Use:   "tag <machine> [tag...]",
+		Short: "View or update tags on a machine (synced via config.toml [ssh.tags])",
+		Long: "Assign arbitrary labels (e.g. gpu, train, prod, dev) to any machine in your account.\n" +
+			"Tags sync across machines with your library and can be used with `hearth exec --tag`,\n" +
+			"`hearth machine list --tag`, and MCP tools (`list_machines`, `run_on_machines`).\n\n" +
+			"  hearth machine tag gpu-a                show tags on gpu-a\n" +
+			"  hearth machine tag gpu-a gpu train      add tags\n" +
+			"  hearth machine tag --set gpu-a prod     replace tags\n" +
+			"  hearth machine tag --rm gpu-a train     remove tags\n" +
+			"  hearth machine tag --clear gpu-a        remove all configured tags",
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(_ *cobra.Command, a []string) error {
+			e, err := engine()
+			if err != nil {
+				return err
+			}
+			ds, err := e.API.Devices()
+			if err != nil {
+				return err
+			}
+			d, err := client.FindDevice(ds, a[0])
+			if err != nil {
+				return err
+			}
+			tags := a[1:]
+			if len(tags) == 0 && !tagClear && !tagSet {
+				cur := client.DeviceTags(e.Home, d)
+				if len(cur) == 0 {
+					fmt.Printf("%s: (no tags)\n", client.DeviceLabel(d))
+				} else {
+					fmt.Printf("%s: %s\n", client.DeviceLabel(d), strings.Join(cur, ", "))
+				}
+				return nil
+			}
+			var updated []string
+			switch {
+			case tagClear:
+				updated, err = client.SetDeviceTags(e.Home, d.ID, nil)
+			case tagRemove:
+				updated, err = client.RemoveDeviceTags(e.Home, d.ID, tags)
+			case tagSet:
+				updated, err = client.SetDeviceTags(e.Home, d.ID, tags)
+			default:
+				updated, err = client.AddDeviceTags(e.Home, d.ID, tags)
+			}
+			if err != nil {
+				return err
+			}
+			if _, pushErr := e.LibPush(false); pushErr != nil {
+				fmt.Fprintf(os.Stderr, "note: saved locally (library push: %v)\n", pushErr)
+			}
+			if len(updated) == 0 {
+				fmt.Printf("%s: tags cleared\n", client.DeviceLabel(d))
+			} else {
+				fmt.Printf("%s: %s\n", client.DeviceLabel(d), strings.Join(updated, ", "))
+			}
+			return nil
+		},
+	}
+	tagCmd.Flags().BoolVar(&tagSet, "set", false, "replace existing tags instead of adding")
+	tagCmd.Flags().BoolVar(&tagRemove, "rm", false, "remove the given tags")
+	tagCmd.Flags().BoolVar(&tagClear, "clear", false, "clear all configured tags on the machine")
+
+	c.AddCommand(list, inspect, check, add, tagCmd, installCmd,
 		&cobra.Command{Use: "rm <name>", Short: "Remove a profile", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {
 			home := client.Home()
 			m, err := client.Machine(home)
@@ -350,14 +430,6 @@ func envProblemText(p map[string]any) string {
 		return fmt.Sprintf("%d restore step(s) left", int(n))
 	case "hearth":
 		return "hearth " + s("have") + " → " + s("latest")
-	case "bypass":
-		return "codex does not go through codex-mixin: " + s("detail")
-	case "unreachable":
-		return "codex cannot reach " + s("have") + ": " + s("detail")
-	case "no_login":
-		return "codex has no login: " + s("detail") + " has no " + s("have") + " (Codex Desktop asks to log in)"
-	case "stale_app_server":
-		return fmt.Sprintf("%d codex app-server process(es) still use CODEX_HOME=%s from before the switch: hearth agents restart-app-server", int(n), s("detail"))
 	case "ssh_down":
 		return "remote ssh does not work: " + s("detail")
 	case "ssh_hostkey":
@@ -366,8 +438,6 @@ func envProblemText(p map[string]any) string {
 		return "sshd works here, but the server cannot reach " + s("have")
 	case "ssh_nat":
 		return "the server cannot reach " + s("have") + ": the machine's requests come from " + s("detail") + ", an address sshd does not listen on (NAT or a proxy): set [ssh] address there, or map a port"
-	case "shared_home":
-		return "your codex-mixin login is in the shared " + s("detail") + ", everyone on this account falls back to it: hearth agents isolate codex"
 	}
 	return s("code")
 }
@@ -378,8 +448,8 @@ func reportHealth(e *client.Engine) error { _, err := reportHealthOf(e); return 
 func reportHealthOf(e *client.Engine) (client.HealthReport, error) {
 	h := e.MachineHealth()
 	_, err := e.API.HeartbeatReport(map[string]any{"facts": h.Machine, "profiles": h.Profiles, "workspace": h.Workspace},
-		map[string]any{"status": h.Status, "client": h.Client, "agents": h.Agents, "tools": h.Tools, "recipe_todo": h.RecipeTodo,
-			"recipe_manual": h.RecipeManual, "todo_steps": h.TodoSteps, "issues": h.Issues, "ssh": h.SSH, "checked_at": h.CheckedAt})
+		map[string]any{"status": h.Status, "client": h.Client, "agents": h.Agents, "tools": h.Tools,
+			"issues": h.Issues, "ssh": h.SSH, "resources": h.Resources, "checked_at": h.CheckedAt})
 	return h, err
 }
 
@@ -397,25 +467,27 @@ type machinesJSON struct {
 }
 
 type machineJSON struct {
-	ID        string        `json:"id"`
-	Name      string        `json:"name"`            // device (host) name
-	Alias     string        `json:"alias,omitempty"` // the name the user gave it
-	Label     string        `json:"label"`           // "alias (host)"
-	Host      string        `json:"host"`            // SSH host name; sentences about the machine use it
-	This      bool          `json:"this,omitempty"`  // the machine this command runs on
-	Status    string        `json:"status"`          // active, revoked
-	Online    bool          `json:"online"`
-	LastSeen  int64         `json:"last_seen"`
-	IP        string        `json:"ip,omitempty"`
-	OS        string        `json:"os,omitempty"`
-	Arch      string        `json:"arch,omitempty"`
-	GPU       string        `json:"gpu,omitempty"`
-	Version   string        `json:"version,omitempty"` // Hearth client version
-	Env       string        `json:"env"`               // ok, warn, error, unknown
-	Problems  []problemJSON `json:"problems"`
-	SSH       string        `json:"ssh,omitempty"` // ok, blocked, down, off, checking, stale
-	SSHAddr   string        `json:"ssh_addr,omitempty"`
-	CheckedAt int64         `json:"checked_at,omitempty"`
+	ID        string         `json:"id"`
+	Name      string         `json:"name"`            // device (host) name
+	Alias     string         `json:"alias,omitempty"` // the name the user gave it
+	Label     string         `json:"label"`           // "alias (host)"
+	Host      string         `json:"host"`            // SSH host name; sentences about the machine use it
+	This      bool           `json:"this,omitempty"`  // the machine this command runs on
+	Status    string         `json:"status"`          // active, revoked
+	Online    bool           `json:"online"`
+	LastSeen  int64          `json:"last_seen"`
+	IP        string         `json:"ip,omitempty"`
+	OS        string         `json:"os,omitempty"`
+	Arch      string         `json:"arch,omitempty"`
+	GPU       string         `json:"gpu,omitempty"`
+	Tags      []string       `json:"tags,omitempty"`
+	Resources map[string]any `json:"resources,omitempty"`
+	Version   string         `json:"version,omitempty"` // Hearth client version
+	Env       string         `json:"env"`               // ok, warn, error, unknown
+	Problems  []problemJSON  `json:"problems"`
+	SSH       string         `json:"ssh,omitempty"` // ok, blocked, down, off, checking, stale
+	SSHAddr   string         `json:"ssh_addr,omitempty"`
+	CheckedAt int64          `json:"checked_at,omitempty"`
 }
 
 type problemJSON struct {
@@ -445,6 +517,10 @@ func machineRows(e *client.Engine, ds []api.Device, all bool) machinesJSON {
 			m.OS, _ = f["os"].(string)
 			m.Arch, _ = f["arch"].(string)
 			m.GPU, _ = f["gpu"].(string)
+		}
+		m.Tags = client.DeviceTags(e.Home, d)
+		if res, _ := d.Health["resources"].(map[string]any); len(res) > 0 {
+			m.Resources = res
 		}
 		m.Version, _ = d.Health["client"].(string)
 		if st, _ := d.Env["status"].(string); st != "" {

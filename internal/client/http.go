@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -97,7 +96,6 @@ func HTTPClient(home string) (*http.Client, error) {
 		pemData = append(append(pemData, b...), '\n')
 	}
 	useRememberedProxy(home)
-	autoProxyFor(home)
 	if len(pemData) == 0 {
 		return &http.Client{Timeout: 60 * time.Second, Transport: fastTransport()}, nil
 	}
@@ -345,8 +343,6 @@ func (a *API) getCounted(path string, onRead func(int64)) ([]byte, error) {
 	}
 }
 
-func sp(sid string) string { return "/v1/sessions/" + url.PathEscape(sid) }
-
 func (a *API) Prelogin(email string) (api.PreloginResponse, error) {
 	var r api.PreloginResponse
 	_, err := a.do("POST", "/v1/auth/prelogin", api.PreloginRequest{Email: email}, nil, nil, &r)
@@ -361,28 +357,6 @@ func (a *API) Register(req api.RegisterRequest) error {
 func (a *API) Login(req api.LoginRequest) (api.LoginResponse, error) {
 	var r api.LoginResponse
 	_, err := a.do("POST", "/v1/auth/login", req, nil, nil, &r)
-	return r, err
-}
-
-func (a *API) EnableIdentity(req api.IdentityEnableRequest) error {
-	_, err := a.do("POST", "/v1/auth/identity/enable", req, nil, nil, nil)
-	return err
-}
-
-func (a *API) DisableIdentity() error {
-	_, err := a.do("DELETE", "/v1/auth/identity", nil, nil, nil, nil)
-	return err
-}
-
-func (a *API) IdentityStatus() (api.IdentityStatusResponse, error) {
-	var r api.IdentityStatusResponse
-	_, err := a.do("GET", "/v1/auth/identity", nil, nil, nil, &r)
-	return r, err
-}
-
-func (a *API) IdentityLogin(req api.IdentityLoginRequest) (api.IdentityLoginResponse, error) {
-	var r api.IdentityLoginResponse
-	_, err := a.do("POST", "/v1/auth/identity/login", req, nil, nil, &r)
 	return r, err
 }
 
@@ -453,80 +427,6 @@ func (a *API) Usage() (api.AccountUsage, error) {
 func (a *API) RevokeDevice(id string) error {
 	_, err := a.do("DELETE", "/v1/devices/"+url.PathEscape(id), nil, nil, nil, nil)
 	return err
-}
-
-func (a *API) Sessions() ([]api.Session, error) {
-	var r []api.Session
-	_, err := a.do("GET", "/v1/sessions", nil, nil, nil, &r)
-	return r, err
-}
-
-func (a *API) Session(sid string) (api.Session, error) {
-	var r api.Session
-	_, err := a.do("GET", sp(sid), nil, nil, nil, &r)
-	return r, err
-}
-
-func (a *API) PutSession(sid string, encMeta []byte) (api.Session, error) {
-	var r api.Session
-	_, err := a.do("PUT", sp(sid), api.PutSessionRequest{EncMeta: encMeta}, nil, nil, &r)
-	return r, err
-}
-
-func (a *API) DeleteSession(sid string) error {
-	_, err := a.do("DELETE", sp(sid), nil, nil, nil, nil)
-	return err
-}
-
-func (a *API) post(sid, action string, in any) (api.Session, error) {
-	var r api.Session
-	if in == nil {
-		in = struct{}{}
-	}
-	_, err := a.do("POST", sp(sid)+"/"+action, in, nil, nil, &r)
-	return r, err
-}
-
-func (a *API) Touch(sid string) (api.Session, error)  { return a.post(sid, "touch", nil) }
-func (a *API) Expire(sid string) (api.Session, error) { return a.post(sid, "expire", nil) }
-func (a *API) Reset(sid string) (api.Session, error)  { return a.post(sid, "reset", nil) }
-func (a *API) Pin(sid string, pinned bool) (api.Session, error) {
-	return a.post(sid, "pin", api.PinRequest{Pinned: pinned})
-}
-
-func (a *API) Revive(sid string) error {
-	_, err := a.do("POST", sp(sid)+"/revive", struct{}{}, nil, nil, nil)
-	return err
-}
-
-func (a *API) Lease(sid string, ttl time.Duration, force bool) (api.Session, error) {
-	return a.post(sid, "lease", api.LeaseRequest{TTLSeconds: int64(ttl.Seconds()), Force: force})
-}
-
-func (a *API) ReleaseLease(sid string) error {
-	_, err := a.do("DELETE", sp(sid)+"/lease", nil, nil, nil, nil)
-	return err
-}
-
-func (a *API) Chunks(sid string) ([]api.Chunk, error) {
-	var r []api.Chunk
-	_, err := a.do("GET", sp(sid)+"/chunks", nil, nil, nil, &r)
-	return r, err
-}
-
-func (a *API) AppendChunk(sid string, gen, offset int64, plainLen int, ct []byte) (api.Session, error) {
-	var r api.Session
-	_, err := a.do("PUT", fmt.Sprintf("%s/chunks/%d", sp(sid), offset), nil, ct, map[string]string{
-		api.HeaderGeneration:  strconv.FormatInt(gen, 10),
-		api.HeaderPlainLength: strconv.Itoa(plainLen),
-	}, &r)
-	return r, err
-}
-
-func (a *API) GetChunk(sid string, gen, offset int64) ([]byte, error) {
-	var b []byte
-	_, err := a.do("GET", fmt.Sprintf("%s/chunks/%d?generation=%d", sp(sid), offset, gen), nil, nil, nil, &b)
-	return b, err
 }
 
 // NetError says in plain words why the server could not be reached and

@@ -31,16 +31,10 @@ func moveEnv(t *testing.T, name string) (home, ws string) {
 	return home, ws
 }
 
-func comateLogin(t *testing.T, user string) {
-	p := filepath.Join(os.Getenv("HOME"), ".comate", "login-user", user)
-	os.MkdirAll(filepath.Dir(p), 0o700)
-	os.WriteFile(p, []byte("Bearer-x"), 0o600)
-}
-
 // The workspace's identity is ~/.hearth's account: move, do not log in again.
 func TestMoveLoginStepSameUser(t *testing.T) {
 	home, ws := moveEnv(t, "alice")
-	comateLogin(t, "alice")
+	t.Setenv("HEARTH_IDENTITY", "alice@example.com")
 	n, ok := moveLoginStep(home, ws)
 	if !ok || !n.mine || n.login != "alice@example.com" || !strings.HasPrefix(n.step.Command, "hearth init --move-login "+ws) {
 		t.Fatalf("step %+v ok=%v", n, ok)
@@ -50,8 +44,7 @@ func TestMoveLoginStepSameUser(t *testing.T) {
 // Another person's workspace on the shared account: never offer their login.
 func TestMoveLoginStepOtherUser(t *testing.T) {
 	home, ws := moveEnv(t, "bob")
-	comateLogin(t, "alice")
-	comateLogin(t, "bob")
+	t.Setenv("HEARTH_IDENTITY", "bob@example.com")
 	if n, ok := moveLoginStep(home, ws); ok {
 		t.Fatalf("offered alice's login to bob: %+v", n)
 	}

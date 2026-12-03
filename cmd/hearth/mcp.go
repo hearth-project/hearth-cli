@@ -57,8 +57,6 @@ func mcpCmd() *cobra.Command {
 			}
 			os.MkdirAll(home, 0o700)
 			svc := &mcpserver.Service{Sources: skillSources(extra), UsageLog: usageLog(),
-				Recipes: func() string { return client.RecipesSummary(home) },
-				Propose: func(r, steps, reason string) (string, error) { return client.Propose(home, r, steps, reason) },
 				PrepareCredentials: func(names []string) (string, error) {
 					e, err := client.NewEngine(home)
 					if err != nil {
@@ -85,14 +83,23 @@ func mcpCmd() *cobra.Command {
 				svc.Remote, svc.Fetch = e.SearchableSkills, e.FetchSkill
 				svc.RemoteSearch = func(q string, limit int) []search.Result { return e.SearchTeams(q, limit, 1500*time.Millisecond) }
 				svc.TeamList = func() []search.Skill { return e.TeamSkills(2 * time.Second) }
-				svc.ListMachines = func(ctx context.Context, onlineOnly bool) (string, error) {
-					return listMachinesSummary(ctx, e, onlineOnly)
+				svc.ListMachines = func(ctx context.Context, onlineOnly bool, tag string) (string, error) {
+					return listMachinesSummary(ctx, e, onlineOnly, tag)
 				}
 				svc.RunOnMachine = func(ctx context.Context, req mcpserver.RemoteExecRequest) (mcpserver.RemoteExecResult, error) {
 					return runOnMachine(ctx, e, req)
 				}
+				svc.RunOnMachines = func(ctx context.Context, req mcpserver.BatchExecRequest) (mcpserver.BatchExecResult, error) {
+					return runOnMachines(ctx, e, req)
+				}
 				svc.RemoteJob = func(ctx context.Context, req mcpserver.RemoteJobRequest) (string, error) {
 					return manageRemoteJob(ctx, e, req)
+				}
+				svc.ReadRemoteFile = func(ctx context.Context, req mcpserver.ReadRemoteFileRequest) (string, error) {
+					return readRemoteFile(ctx, e, req)
+				}
+				svc.ListRemoteDir = func(ctx context.Context, req mcpserver.ListRemoteDirRequest) (string, error) {
+					return listRemoteDir(ctx, e, req)
 				}
 				svc.CopyBetweenMachines = func(ctx context.Context, req mcpserver.CopyRequest) (string, error) {
 					return copyBetweenMachines(ctx, e, req)

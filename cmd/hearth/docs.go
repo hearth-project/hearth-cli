@@ -3,14 +3,11 @@ package main
 import (
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	hdocs "github.com/hearth-project/hearth-cli/docs"
-	"github.com/hearth-project/hearth-cli/internal/client"
 )
 
 // docsCmd prints the command reference as Markdown (docs/cli.md is
@@ -20,7 +17,7 @@ func docsCmd() *cobra.Command {
 	var en bool
 	env := &cobra.Command{
 		Use:   "env",
-		Short: "How to install and check Node, Codex CLI, Claude Code and codex-mixin, plus your organisation's notes from the server",
+		Short: "How to install and check Node, Codex CLI and Claude Code",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			guide := hdocs.ClientEnvZH
@@ -28,18 +25,6 @@ func docsCmd() *cobra.Command {
 				guide = hdocs.ClientEnvEN
 			}
 			fmt.Fprint(out, guide)
-			// The organisation's part (mirrors, proxies, gateway presets),
-			// published in the server's site directory.
-			home := client.Home()
-			_, _ = client.SiteSyncFrom(home, client.DefaultServer(home))
-			for _, name := range []string{"client-env.md", "client-env.en.md"} {
-				if (name == "client-env.en.md") != en {
-					continue
-				}
-				if b, err := os.ReadFile(filepath.Join(client.SiteDir(home), "files", name)); err == nil {
-					fmt.Fprintf(out, "\n\n---\n\n%s", b)
-				}
-			}
 			return nil
 		},
 	}

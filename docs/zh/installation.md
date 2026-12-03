@@ -57,8 +57,8 @@ curl -fsSL -k https://<server>/install.sh | sh
 1. 用 `uname` 判断系统和架构，下载对应安装包并校验 SHA-256。
 2. 安装到 `~/.local/bin/hearth`（`HEARTH_BIN_DIR` 可改）。
 3. 把该目录写入 `~/.bashrc`、`~/.profile`（以及已存在的 `~/.zshrc`、`~/.bash_profile`），只写一次；PATH 中已有可写目录（如以 root 运行时的 `/usr/local/bin`）时，再建一个软链接，当前终端也能直接用。
-4. 从服务器获取组织默认配置（站点配方、登录 token 位置等，不需要登录），给本机已有的 Codex、Claude Code、AGY、Comate 安装 `hearth` skill。
-5. 除非指定 `--install-only`，运行 `hearth setup`：在终端读取主密码（不回显），登录或注册，询问这台机器的工作目录（推荐你同类型机器用的目录，没有就推荐用户目录）和别名（默认是它的 SSH 名字；之后各处显示为 别名(机器名)，可用 `hearth device rename` 修改），启动 SSH 和后台同步。凭证、shell 配置与 agent 渲染（skills 与 `hearth mcp` 注册）可按需拉取（`hearth secret restore <名字>`、`hearth shell restore`、`hearth agents pull <agent>`），加 `--full` 则立即全部完成。最后打印一句话（「恢复 <机器> 的 Codex 环境」），在另一台已登录 Hearth 的机器上告诉 agent，它会通过远程执行给这台机器装好软件。
+4. 给本机已有的 Codex、Claude Code、AGY、Comate 安装 `hearth` skill。
+5. 除非指定 `--install-only`，运行 `hearth setup`：在终端读取主密码（不回显），登录或注册，询问这台机器的工作目录（推荐你同类型机器用的目录，没有就推荐用户目录）和别名（默认是它的 SSH 名字；之后各处显示为 别名(机器名)，可用 `hearth device rename` 修改），启动 SSH 和后台同步。凭证与 agent 渲染（skills 与 `hearth mcp` 注册）可按需拉取（`hearth secret restore <名字>`、`hearth agents pull <agent>`），加 `--full` 则立即全部完成。
 
 ### 安装选项
 
@@ -91,9 +91,7 @@ hearth setup --server https://<server> --email you@example.com
 
 如果之前已经在没有工作目录的情况下登录过（`~/.hearth`），请把这份登录移进工作目录，而不是再登录一次（那样会多出一台设备）：`hearth init --move-login <目录> && cd <目录> && hearth daemon start`。`~/.hearth` 的账号与工作目录的身份一致时，`hearth onboard status` 会给出这一步；`hearth setup` 不会在同一台机器上把同一账号再登录一次。
 
-大家的配置都在同一个 `~/.bashrc` 里，同事的一行 `export CODEX_HOME=…` 就会决定你的终端用哪份 Codex 配置。有工作目录时，同一账号上所有从工作目录使用 Hearth 的人共用一个 sshd（这种情况下不接管手动启动的 sshd）。每个人的设备公钥会给自己的 SSH 连接打上标记（该 sshd 公钥文件里的 `environment="HEARTH_USER=…"`，由 `PermitUserEnvironment HEARTH_USER,HEARTH_HOME` 放行；OpenSSH 低于 7.8 时仍是每人一个 sshd，用 `SetEnv HEARTH_USER` 标记）；rc 文件最末尾有一段由 Hearth 维护的配置，只对这些连接重新设置你的 `HEARTH_HOME`、`CODEX_HOME` 等 agent 目录，同事的环境不受影响。请通过它连接：`hearth ssh <机器>`，或 Hearth 写进 `~/.ssh/config` 的主机（Codex Desktop、VS Code、Cursor）。Codex 没走你的 codex-mixin 网关时，环境检查会报出来，并指出是哪个文件哪一行设置了 `CODEX_HOME`。
-
-在这种账号上，你的 Codex 配置不应该放在 `~/.codex`：它是所有 Codex 的默认配置，你的 codex-mixin 网关和 client key 放在那里，凡是 shell 没设置 `CODEX_HOME` 的人都会用到你的账户。在工作目录里新登录时，Hearth 会给你单独的 Codex 目录 `<工作目录>/.hearth/agent-homes/codex`（按机器区分，也不和工作目录里项目自己的 `.codex`（项目 skills、agents）混在一起）。如果 `~/.codex` 里已经是你的配置，运行 `hearth agents isolate codex` 迁移：它把配置（skills、rules、插件、MCP、模型设置）复制到这个目录，让 codex-mixin 给新目录单独签发一个 client key，再把 `~/.codex` 交还给 codex-mixin（`uninstall-codex`；做不了时删掉网关 provider 和 key），清理前先备份到你的 Hearth 目录。这个选择按机器生效。之后 Hearth 命令和 daemon 不管 shell 继承了什么 `CODEX_HOME`，都用你自己的目录；`hearth agents where codex` 会打印它，例如 `CODEX_HOME="$(hearth agents where codex)" codex-mixin setup …`。你的网关登录还在共用的 `~/.codex` 时，环境检查会提醒。同一个账号下的人仍然能读到你的文件：这只能防误用，防不了有意为之。要真正隔离，只能用不同的 Unix 用户或容器。
+有工作目录时，同一账号上所有从工作目录使用 Hearth 的人共用一个 sshd（这种情况下不接管手动启动的 sshd）。每个人的设备公钥会给自己的 SSH 连接打上标记（该 sshd 公钥文件里的 `environment="HEARTH_USER=…"`，由 `PermitUserEnvironment HEARTH_USER,HEARTH_HOME` 放行；OpenSSH 低于 7.8 时仍是每人一个 sshd，用 `SetEnv HEARTH_USER` 标记）；rc 文件末尾有一段由 Hearth 维护的配置，只对这些连接重新设置你的 `HEARTH_HOME` 和工作目录内各 agent 配置目录，同事的环境不受影响。请通过它连接：`hearth ssh <机器>`，或 Hearth 写进 `~/.ssh/config` 的主机（Codex Desktop、VS Code、Cursor）。同一 Unix 账号下的人仍然能读到彼此的文件；真正隔离需要使用不同的 Unix 用户或容器。
 
 **工作目录在多台机器共同挂载的盘上**（集群存储）：同一个工作目录在集群每台机器上都一样，但 Hearth 目录属于一台机器（它的设备登录、daemon、sshd）。`<工作目录>/.hearth` 归第一台在那里登录的机器，其他机器各用 `<工作目录>/.hearth/hosts/<主机名>`，在工作目录里任何位置运行 hearth 都会找到自己的那份。setup 遇到这种情况会说明，不需要额外操作。
 

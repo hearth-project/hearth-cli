@@ -121,14 +121,9 @@ enum Words {
         case "node": return "Node 版本太旧"
         case "steps": return "还有 \(p.behind ?? 0) 个环境恢复步骤"
         case "hearth": return "Hearth 可升级到 \(p.latest ?? "新版本")"
-        case "bypass": return "Codex 没有经过 codex-mixin"
-        case "unreachable": return "Codex 连不上模型服务"
-        case "no_login": return "Codex 未登录"
-        case "stale_app_server": return "有旧的 Codex app-server 在运行"
         case "ssh_down": return "SSH 连不上"
         case "ssh_hostkey": return "SSH 主机密钥变了"
         case "ssh_blocked": return "服务器连不到它的 SSH"
-        case "shared_home": return "codex-mixin 登录在共享目录里"
         default: return p.text
         }
     }

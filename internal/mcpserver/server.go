@@ -43,18 +43,18 @@ type Service struct {
 	// TeamList lists the teams' shared skills for list_skills (cached for
 	// RemoteTTL); the ones not here are fetched on get_skill.
 	TeamList func() []search.Skill
-	// Setup learning: show the user's restore recipes and let the agent
-	// propose a step it just performed with the user (reviewed later).
-	Recipes func() string
-	Propose func(recipe, stepsTOML, reason string) (string, error)
 	// PrepareCredentials writes the credential files a skill (or a named
 	// file secret) needs and reports their paths, never the values.
 	PrepareCredentials func(names []string) (string, error)
-	// Multi-machine remote control: discover machines, execute commands,
-	// manage detached background jobs, and copy files between machines.
-	ListMachines        func(ctx context.Context, onlineOnly bool) (string, error)
+	// Multi-machine remote control: discover machines, execute commands
+	// (single or batch), manage detached background jobs, inspect remote
+	// files/directories, and copy files between machines.
+	ListMachines        func(ctx context.Context, onlineOnly bool, tag string) (string, error)
 	RunOnMachine        func(ctx context.Context, req RemoteExecRequest) (RemoteExecResult, error)
+	RunOnMachines       func(ctx context.Context, req BatchExecRequest) (BatchExecResult, error)
 	RemoteJob           func(ctx context.Context, req RemoteJobRequest) (string, error)
+	ReadRemoteFile      func(ctx context.Context, req ReadRemoteFileRequest) (string, error)
+	ListRemoteDir       func(ctx context.Context, req ListRemoteDirRequest) (string, error)
 	CopyBetweenMachines func(ctx context.Context, req CopyRequest) (string, error)
 
 	mu        sync.Mutex
@@ -225,18 +225,57 @@ type CopyRequest struct {
 	Force     bool   `json:"force,omitempty" jsonschema:"overwrite destination files even if size and mtime match"`
 }
 
+// BatchExecRequest runs one shell command concurrently across multiple machines.
+type BatchExecRequest struct {
+	Machines       []string          `json:"machines,omitempty" jsonschema:"list of target machine aliases, names, or 'local'; omit when using all=true or tag"`
+	Tag            string            `json:"tag,omitempty" jsonschema:"run on all online machines carrying this tag (see hearth machine tag)"`
+	All            bool              `json:"all,omitempty" jsonschema:"when true, run on all currently online machines in the account"`
+	Command        string            `json:"command" jsonschema:"shell command to run on every selected machine"`
+	Cwd            string            `json:"cwd,omitempty" jsonschema:"working directory on target machines (default: each machine's workspace or home)"`
+	TimeoutSec     int               `json:"timeout_sec,omitempty" jsonschema:"per-machine timeout in seconds (default 60, max 600)"`
+	Env            map[string]string `json:"env,omitempty" jsonschema:"extra environment variables to set for the command"`
+	Concurrency    int               `json:"concurrency,omitempty" jsonschema:"max parallel executions (default 5, max 20)"`
+	MaxOutputBytes int               `json:"max_output_bytes,omitempty" jsonschema:"max stdout/stderr bytes per machine (default 16384)"`
+}
+
+// BatchExecItem holds one machine's outcome inside a BatchExecResult.
+type BatchExecItem struct {
+	Target string           `json:"target"`
+	Result RemoteExecResult `json:"result,omitempty"`
+	Error  string           `json:"error,omitempty"`
+}
+
+// BatchExecResult aggregates concurrent command outcomes across machines.
+type BatchExecResult struct {
+	Total      int             `json:"total"`
+	Succeeded  int             `json:"succeeded"`
+	Failed     int             `json:"failed"`
+	DurationMs int64           `json:"duration_ms"`
+	Results    []BatchExecItem `json:"results"`
+}
+
+// ReadRemoteFileRequest reads a slice of lines from a text file on a machine.
+type ReadRemoteFileRequest struct {
+	Machine   string `json:"machine" jsonschema:"target machine alias, name, short hostname, or 'local'"`
+	Path      string `json:"path" jsonschema:"file path on the target machine (absolute or relative to workspace/home; ~ is expanded)"`
+	StartLine int    `json:"start_line,omitempty" jsonschema:"1-based starting line number (default 1)"`
+	Limit     int    `json:"limit,omitempty" jsonschema:"maximum number of lines to return (default 200, max 1000)"`
+}
+
+// ListRemoteDirRequest lists entries in a directory on a machine.
+type ListRemoteDirRequest struct {
+	Machine string `json:"machine" jsonschema:"target machine alias, name, short hostname, or 'local'"`
+	Path    string `json:"path,omitempty" jsonschema:"directory path on the target machine (default: the machine's workspace or home; ~ is expanded)"`
+	Limit   int    `json:"limit,omitempty" jsonschema:"maximum number of entries to return (default 200, max 1000)"`
+}
+
 type listMachinesArgs struct {
-	OnlineOnly bool `json:"online_only,omitempty" jsonschema:"when true, return only machines that are currently online"`
+	OnlineOnly bool   `json:"online_only,omitempty" jsonschema:"when true, return only machines that are currently online"`
+	Tag        string `json:"tag,omitempty" jsonschema:"optional tag filter (only show machines carrying this tag)"`
 }
 
 type prepareArgs struct {
 	Names []string `json:"names" jsonschema:"skills (e.g. the one whose script reported missing credentials) or file secret names (hearth secret list)"`
-}
-
-type proposeArgs struct {
-	Recipe string `json:"recipe,omitempty" jsonschema:"recipe to extend (default: learned)"`
-	Steps  string `json:"steps" jsonschema:"TOML with one or more [[step]] tables, e.g. [[step]] type = \"manual\" text = \"...\"; types: tool, file, env, run, service, check, capture, manual; reference credentials by secret name, never inline them; add when = { profile = \"<name>\" } (or gpu / arch / os) to steps that only some kinds of machines need, see list_setup_recipes"`
-	Reason string `json:"reason" jsonschema:"why this step is part of the user's setup"`
 }
 
 // All tools only read local skill files.
@@ -253,13 +292,9 @@ func (s *Service) New(version string) *mcp.Server {
 		"team workflows), call search_skills with the task description; if a result fits, call get_skill and follow its instructions."
 	if s.ListMachines != nil || s.RunOnMachine != nil {
 		instr += " Multi-machine control: when the user wants to inspect, run commands on, transfer files to/from, or monitor long-running " +
-			"tasks on another machine, call list_machines first to discover available hosts, then run_on_machine for short commands, " +
+			"tasks on another machine, call list_machines first to discover available hosts, tags, and live GPU/CPU/RAM/disk resources; " +
+			"use read_remote_file / list_remote_dir for read-only inspection, run_on_machine for a single host, run_on_machines for concurrent batch commands, " +
 			"remote_job (start/status/logs/list/stop) for long-running background jobs, and copy_between_machines for file transfers."
-	}
-	if s.Propose != nil {
-		instr += " When you help the user set up this machine (install a tool, log in, configure auth, edit " +
-			"shell or agent config), ask whether every new machine needs it and, if so, record it with " +
-			"propose_setup_step (check list_setup_recipes first to avoid duplicates; never put secret values in steps)."
 	}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "hearth", Version: version}, &mcp.ServerOptions{Instructions: instr})
 	mcp.AddTool(srv, &mcp.Tool{
@@ -370,9 +405,9 @@ func (s *Service) New(version string) *mcp.Server {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name:        "list_machines",
 			Annotations: readOnly,
-			Description: "List all machines in the user's Hearth account with their alias, online status, SSH reachability (direct or relay), hardware (OS/arch/GPU), and workspace path.",
+			Description: "List machines in the user's Hearth account with their alias, online status, tags, live GPU/CPU/RAM/disk resources, SSH reachability (direct or relay), hardware (OS/arch/GPU), and workspace path.",
 		}, func(ctx context.Context, _ *mcp.CallToolRequest, a listMachinesArgs) (*mcp.CallToolResult, any, error) {
-			out, err := s.ListMachines(ctx, a.OnlineOnly)
+			out, err := s.ListMachines(ctx, a.OnlineOnly, a.Tag)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -390,6 +425,45 @@ func (s *Service) New(version string) *mcp.Server {
 				return nil, nil, err
 			}
 			return text(formatExecResult(res)), nil, nil
+		})
+	}
+	if s.RunOnMachines != nil {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name: "run_on_machines",
+			Description: "Run one shell command concurrently across multiple Hearth machines (selected by machines list, tag, or all=true) " +
+				"with bounded concurrency and aggregated per-machine exit codes and output.",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, a BatchExecRequest) (*mcp.CallToolResult, any, error) {
+			res, err := s.RunOnMachines(ctx, a)
+			if err != nil {
+				return nil, nil, err
+			}
+			return text(formatBatchExecResult(res)), nil, nil
+		})
+	}
+	if s.ReadRemoteFile != nil {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name:        "read_remote_file",
+			Annotations: readOnly,
+			Description: "Read a line range from a text file on a remote (or local) Hearth machine without running arbitrary shell commands. Returns numbered lines and total line count.",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, a ReadRemoteFileRequest) (*mcp.CallToolResult, any, error) {
+			out, err := s.ReadRemoteFile(ctx, a)
+			if err != nil {
+				return nil, nil, err
+			}
+			return text(out), nil, nil
+		})
+	}
+	if s.ListRemoteDir != nil {
+		mcp.AddTool(srv, &mcp.Tool{
+			Name:        "list_remote_dir",
+			Annotations: readOnly,
+			Description: "List files and directories inside a path on a remote (or local) Hearth machine (type, size, modified time, name).",
+		}, func(ctx context.Context, _ *mcp.CallToolRequest, a ListRemoteDirRequest) (*mcp.CallToolResult, any, error) {
+			out, err := s.ListRemoteDir(ctx, a)
+			if err != nil {
+				return nil, nil, err
+			}
+			return text(out), nil, nil
 		})
 	}
 	if s.RemoteJob != nil {
@@ -431,29 +505,6 @@ func (s *Service) New(version string) *mcp.Server {
 				return text(strings.TrimSpace(out + "\nNot all prepared: " + err.Error())), nil, nil
 			}
 			return text(out), nil, nil
-		})
-	}
-	if s.Recipes != nil {
-		mcp.AddTool(srv, &mcp.Tool{
-			Name:        "list_setup_recipes",
-			Description: "Show the user's machine setup recipes (how their environment is restored on a new machine).",
-			Annotations: readOnly,
-		}, func(context.Context, *mcp.CallToolRequest, listArgs) (*mcp.CallToolResult, any, error) {
-			return text(s.Recipes()), nil, nil
-		})
-	}
-	if s.Propose != nil {
-		mcp.AddTool(srv, &mcp.Tool{
-			Name: "propose_setup_step",
-			Description: "After helping the user set up or fix their environment (install a tool, configure auth, " +
-				"edit a config), record the step so their next machine is set up the same way. The proposal is saved " +
-				"for the user to review with `hearth recipe proposals`; nothing is executed.",
-		}, func(_ context.Context, _ *mcp.CallToolRequest, a proposeArgs) (*mcp.CallToolResult, any, error) {
-			id, err := s.Propose(a.Recipe, a.Steps, a.Reason)
-			if err != nil {
-				return text("Not recorded: " + err.Error()), nil, nil
-			}
-			return text("Recorded as proposal " + id + ". Tell the user to review it with `hearth recipe proposals`."), nil, nil
 		})
 	}
 	return srv
@@ -498,6 +549,53 @@ func formatExecResult(r RemoteExecResult) string {
 		b.WriteString("(no output)\n")
 	}
 	return b.String()
+}
+
+func formatBatchExecResult(b BatchExecResult) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, "batch: %d/%d succeeded, %d failed (duration: %dms)\n", b.Succeeded, b.Total, b.Failed, b.DurationMs)
+	for _, item := range b.Results {
+		name := item.Result.Machine
+		if name == "" {
+			name = item.Target
+		}
+		if item.Error != "" {
+			fmt.Fprintf(&out, "\n=== %s [error] ===\n%s\n", name, item.Error)
+			continue
+		}
+		route := item.Result.Route
+		if route == "" {
+			route = "-"
+		}
+		extra := ""
+		if item.Result.TimedOut {
+			extra = ", timed_out"
+		}
+		fmt.Fprintf(&out, "\n=== %s (route: %s, exit: %d, %dms%s) ===\n", name, route, item.Result.ExitCode, item.Result.DurationMs, extra)
+		if item.Result.Stdout != "" {
+			out.WriteString(item.Result.Stdout)
+			if !strings.HasSuffix(item.Result.Stdout, "\n") {
+				out.WriteByte('\n')
+			}
+			if item.Result.StdoutTruncated {
+				out.WriteString("[stdout truncated]\n")
+			}
+		}
+		if item.Result.Stderr != "" {
+			out.WriteString("--- stderr ---\n")
+			out.WriteString(item.Result.Stderr)
+			if !strings.HasSuffix(item.Result.Stderr, "\n") {
+				out.WriteByte('\n')
+			}
+			if item.Result.StderrTruncated {
+				out.WriteString("[stderr truncated]\n")
+			}
+		}
+		if item.Result.Stdout == "" && item.Result.Stderr == "" {
+			out.WriteString("(no output)\n")
+		}
+	}
+	return out.String()
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
