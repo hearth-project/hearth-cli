@@ -9,12 +9,19 @@ enum Theme {
     static let bad = Color(red: 0.86, green: 0.30, blue: 0.27)
     static let idle = Color.secondary.opacity(0.55)
     static let blue = Color(red: 0.25, green: 0.52, blue: 0.92)
+    static let purple = Color(red: 0.55, green: 0.40, blue: 0.85)
+    static let teal = Color(red: 0.16, green: 0.64, blue: 0.66)
     static let slate = Color(red: 0.42, green: 0.47, blue: 0.56)
     /// The grouped cards: nearly white on a light menu, a lifted gray on dark.
     static let card = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(white: 1, alpha: 0.07)
             : NSColor(white: 1, alpha: 0.72)
+    })
+    static let surfaceMuted = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(white: 1, alpha: 0.045)
+            : NSColor(white: 0, alpha: 0.035)
     })
 
     static func envColor(_ env: String) -> Color {
@@ -100,11 +107,12 @@ enum Words {
 
     static func ssh(_ s: String?) -> String? {
         switch s {
-        case "ok": return "SSH 可连接"
-        case "blocked": return "SSH 服务器连不到"
+        case "ok": return "SSH 直连可用"
+        case "blocked": return "SSH 经由中继可用"
         case "down": return "SSH 不通"
         case "off": return "SSH 已关闭"
         case "checking": return "SSH 检查中"
+        case "stale": return "SSH 状态已过期"
         default: return nil
         }
     }
@@ -119,11 +127,11 @@ enum Words {
         case "doctor": return "\(tool) 自检失败"
         case "integration": return "\(tool) 还没接入 Hearth"
         case "node": return "Node 版本太旧"
-        case "steps": return "还有 \(p.behind ?? 0) 个环境恢复步骤"
         case "hearth": return "Hearth 可升级到 \(p.latest ?? "新版本")"
         case "ssh_down": return "SSH 连不上"
         case "ssh_hostkey": return "SSH 主机密钥变了"
-        case "ssh_blocked": return "服务器连不到它的 SSH"
+        case "ssh_blocked": return "直连受限，将自动走 Hearth 中继"
+        case "ssh_nat": return "存在 NAT/代理，将自动走 Hearth 中继"
         default: return p.text
         }
     }

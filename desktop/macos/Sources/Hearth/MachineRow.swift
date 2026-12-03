@@ -1,21 +1,22 @@
 import SwiftUI
 
-/// One machine in a group card: an icon for the kind of machine with its
-/// online dot, the name, and the environment state as a small glyph. Opening
-/// it shows the facts, the problems and the actions. The copy button that
-/// appears on hover, or the right-click menu, copies the machine name
-/// without opening it; a plain click only opens and closes the row, so the
-/// two never get in each other's way.
+/// One machine in a group card: a crisp single-line row with icon, online dot,
+/// name, subtle badges/tags, hover copy button, and status glyph. Expanding
+/// reveals inline alias & tag editing, essential facts, and problems.
 struct MachineRow: View {
     var m: Machine
     var open: Bool
     var toggle: () -> Void
     var say: (String) -> Void
     var rename: (String) async throws -> Void
-    /// Server-side details, shown in the native window only.
+    var updateTags: (([String]) async throws -> Void)? = nil
+    /// Compact mode for the menu bar; fuller tags/facts in the console window.
+    var compact: Bool = true
+    /// Server-side details, shown in the console window only.
     var info: Device? = nil
-    /// Remove the machine from the account (native window only).
+    /// Remove the machine from the account (console window only).
     var remove: (() -> Void)? = nil
+
     @State private var hover = false
     @State private var draft = ""
     @State private var saving = false
@@ -24,38 +25,82 @@ struct MachineRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                    MachineIcon(m: m)
-                    HStack(spacing: 6) {
+                MachineIcon(m: m)
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    HStack(spacing: 5) {
                         Text(m.title)
-                            .font(.system(size: 13, weight: m.failing ? .semibold : .regular))
+                            .font(.system(size: 13, weight: m.failing ? .semibold : .medium))
                             .lineLimit(1)
                             .truncationMode(.middle)
                         if m.isThis { Badge(text: "本机", color: .secondary) }
+                        if m.isRelayed && m.online { Badge(text: "中继", color: Theme.teal) }
+                        if !compact {
+                            ForEach(m.tagList.prefix(3), id: \.self) { t in
+                                Badge(text: "#\(t)", color: Theme.blue)
+                            }
+                        }
                     }
-                    .layoutPriority(1)
-                    Spacer(minLength: 6)
-                    if !m.online {
-                        Text(Words.ago(m.last_seen)).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1).fixedSize()
+                    if compact {
+                        let tags = m.tagList
+                        let facts = Words.facts(m)
+                        if !tags.isEmpty || !facts.isEmpty {
+                            HStack(spacing: 5) {
+                                if !facts.isEmpty {
+                                    Text(facts)
+                                        .font(.system(size: 10.5))
+                                        .foregroundStyle(.tertiary)
+                                        .lineLimit(1)
+                                }
+                                ForEach(tags.prefix(2), id: \.self) { t in
+                                    Text("#\(t)")
+                                        .font(.system(size: 10, weight: .medium))
+                                        .foregroundStyle(Theme.blue.opacity(0.85))
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                            }
+                        }
+                    } else if let sub = m.subtitleHost {
+                        Text(sub)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-                    // Always laid out, so showing it on hover does not shift the row.
-                    Button(action: copyName) {
-                        Image(systemName: "doc.on.doc").font(.system(size: 11))
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .opacity(hover ? 1 : 0)
-                    .allowsHitTesting(hover)
-                    .accessibilityHidden(!hover)
-                    .help("复制 \(m.host)")
-                    EnvGlyph(m: m)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                }
+                .layoutPriority(1)
+
+                Spacer(minLength: 6)
+
+                if !m.online {
+                    Text(Words.ago(m.last_seen))
+                        .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
-                        .animation(Theme.motion(Theme.spring, reduce: reduceMotion), value: open)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+
+                // Hover copy button (always laid out so hovering never shifts text).
+                Button(action: copyName) {
+                    Image(systemName: "doc.on.doc").font(.system(size: 11))
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .opacity(hover ? 1 : 0)
+                .allowsHitTesting(hover)
+                .accessibilityHidden(!hover)
+                .help("复制 \(m.host)")
+
+                EnvGlyph(m: m)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(open ? 90 : 0))
+                    .animation(Theme.motion(Theme.spring, reduce: reduceMotion), value: open)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 7)
+            .padding(.vertical, 8)
             .contentShape(Rectangle())
             .onTapGesture(perform: toggle)
             .accessibilityElement(children: .contain)
@@ -69,12 +114,13 @@ struct MachineRow: View {
                     Button("移除这台机器…", role: .destructive, action: remove)
                 }
             }
-            .help("\(m.host)\n单击展开，右键或悬停时点复制按钮复制机器名")
+            .help("\(m.host)\n单击展开详情，悬停或右键可复制机器名")
+
             if open {
                 detail.transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
         }
-        .background(Color.primary.opacity(open ? 0.035 : (hover ? 0.03 : 0)))
+        .background(Color.primary.opacity(open ? 0.035 : (hover ? 0.028 : 0)))
         .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hover)
         .onHover { hover = $0 }
     }
@@ -88,17 +134,29 @@ struct MachineRow: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 5) {
                 if m.online { nameField }
+                if let updateTags {
+                    TagEditorRow(tags: m.tagList, onSave: updateTags, say: say)
+                } else if !m.tagList.isEmpty {
+                    Fact(label: "标签", value: m.tagList.map { "#\($0)" }.joined(separator: "  "))
+                }
                 Fact(label: "主机", value: m.name, selectable: true)
                 let f = Words.facts(m)
                 if !f.isEmpty { Fact(label: "系统", value: f) }
                 Fact(label: "状态", value: m.online ? "在线" : "离线 · " + Words.ago(m.last_seen))
-                if !m.isThis, let s = Words.ssh(m.ssh) { Fact(label: "SSH", value: s) }
+                if !m.isThis, let s = Words.ssh(m.ssh) {
+                    Fact(label: "连接", value: s)
+                }
+                if let v = m.version, !v.isEmpty {
+                    Fact(label: "版本", value: "Hearth \(v)")
+                }
                 if let d = info {
                     if let ip = d.ip, !ip.isEmpty { Fact(label: "IP", value: ip, selectable: true) }
-                    if let v = d.version, !v.isEmpty { Fact(label: "版本", value: v) }
-                    if let c = d.created_at, c > 0 { Fact(label: "加入于", value: Date(timeIntervalSince1970: TimeInterval(c)).formatted(date: .abbreviated, time: .omitted)) }
+                    if let c = d.created_at, c > 0 {
+                        Fact(label: "加入于", value: Date(timeIntervalSince1970: TimeInterval(c)).formatted(date: .abbreviated, time: .omitted))
+                    }
                 }
             }
+
             if !m.problems.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(m.problems.prefix(5), id: \.self) { p in
@@ -106,32 +164,29 @@ struct MachineRow: View {
                             Image(systemName: p.level == "error" ? "xmark.circle.fill" : "exclamationmark.circle.fill")
                                 .font(.system(size: 10))
                                 .foregroundStyle(!m.online ? Theme.idle : p.level == "error" ? Theme.bad : Theme.warn)
-                            Text(Words.problem(p)).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                            Text(Words.problem(p))
+                                .font(.system(size: 11.5))
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                     if m.problems.count > 5 {
-                        Text("还有 \(m.problems.count - 5) 项，在控制台查看").font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("还有 \(m.problems.count - 5) 项，在控制台查看")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .padding(9)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.04)))
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.surfaceMuted))
             }
-            HStack(spacing: 6) {
-                if m.env != "ok" {
-                    Button { say(Actions.restore(m)) } label: { Text("恢复环境") }
-                        .modifier(PrimaryButton())
-                }
-                Button { say(Actions.fix(m)) } label: { Text("检查") }
-                if m.sshUsable {
-                    Button { say(Actions.ssh(m)) } label: { Text("SSH 连接") }
-                }
-                if let remove {
+
+            if let remove {
+                HStack {
                     Spacer()
                     Button(role: .destructive, action: remove) { Text("移除…") }
                 }
+                .controlSize(.small)
             }
-            .controlSize(.small)
         }
         .padding(.leading, 48)
         .padding(.trailing, 12)
@@ -141,7 +196,6 @@ struct MachineRow: View {
         .onChange(of: m.alias) { draft = $0 ?? "" }
     }
 
-    /// The machine's name, editable in place. Empty goes back to the host name.
     private var nameField: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text("名称").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 34, alignment: .leading)
@@ -182,15 +236,142 @@ struct MachineRow: View {
     }
 }
 
-/// A rounded tile with a symbol for the machine (laptop, server) and a dot
-/// in the corner: green online, gray offline.
+/// Interactive pill for filtering by tag.
+struct FilterChip: View {
+    var title: String
+    var selected: Bool
+    var count: Int? = nil
+    var action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                if let c = count {
+                    Text("\(c)")
+                        .font(.system(size: 10, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(selected ? Theme.accent.opacity(0.85) : Color.secondary)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(Capsule().fill(selected ? Theme.accent.opacity(0.14) : Color.primary.opacity(0.055)))
+            .overlay(Capsule().strokeBorder(selected ? Theme.accent.opacity(0.32) : Color.clear, lineWidth: 1))
+            .foregroundStyle(selected ? Theme.accent : Color.primary.opacity(0.8))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+}
+
+/// Lightweight inline tag editor (`hearth machine tag`).
+struct TagEditorRow: View {
+    var tags: [String]
+    var onSave: ([String]) async throws -> Void
+    var say: (String) -> Void
+    @State private var adding = false
+    @State private var draft = ""
+    @State private var busy = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text("标签")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, alignment: .leading)
+                .padding(.top, 2)
+            Flow(spacing: 5) {
+                ForEach(tags, id: \.self) { t in
+                    HStack(spacing: 3) {
+                        Text("#\(t)").font(.system(size: 10.5, weight: .medium))
+                        Button { remove(t) } label: {
+                            Image(systemName: "xmark").font(.system(size: 7.5, weight: .bold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.blue.opacity(0.75))
+                        .disabled(busy)
+                        .help("移除标签 \(t)")
+                    }
+                    .padding(.leading, 7).padding(.trailing, 5).padding(.vertical, 2)
+                    .background(Capsule().fill(Theme.blue.opacity(0.12)))
+                    .foregroundStyle(Theme.blue)
+                }
+                if adding {
+                    HStack(spacing: 4) {
+                        TextField("gpu, dev", text: $draft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 10.5))
+                            .controlSize(.small)
+                            .frame(width: 100)
+                            .disabled(busy)
+                            .onSubmit(commitAdd)
+                        Button("添加", action: commitAdd)
+                            .controlSize(.mini)
+                            .disabled(busy || draft.trimmingCharacters(in: .whitespaces).isEmpty)
+                        Button("取消") { adding = false; draft = "" }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button { adding = true } label: {
+                        HStack(spacing: 2) {
+                            Image(systemName: "plus").font(.system(size: 8.5, weight: .bold))
+                            Text("标签").font(.system(size: 10.5))
+                        }
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(busy)
+                }
+            }
+            Spacer(minLength: 0)
+            if busy { ProgressView().controlSize(.small).scaleEffect(0.65) }
+        }
+    }
+
+    private func commitAdd() {
+        let added = draft
+            .split(whereSeparator: { $0 == "," || $0 == " " })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard !added.isEmpty else { return }
+        save(Array(Set(tags + added)).sorted(), message: "已更新标签")
+        draft = ""
+        adding = false
+    }
+
+    private func remove(_ tag: String) {
+        save(tags.filter { $0 != tag }, message: "已移除标签 #\(tag)")
+    }
+
+    private func save(_ next: [String], message: String) {
+        busy = true
+        Task {
+            do {
+                try await onSave(next)
+                say(message)
+            } catch {
+                say(error.localizedDescription)
+            }
+            busy = false
+        }
+    }
+}
+
+/// A rounded tile with a symbol for the machine and an online status dot.
 struct MachineIcon: View {
     var m: Machine
     var body: some View {
-        let symbol = m.os == "darwin" ? "laptopcomputer" : (m.gpu?.isEmpty == false ? "cpu" : "server.rack")
-        let tint = m.os == "darwin" ? Theme.blue : Theme.slate
+        let hasGPU = m.gpu?.isEmpty == false && m.gpu != "apple"
+        let symbol = m.os == "darwin" ? "laptopcomputer" : (hasGPU ? "cpu" : "server.rack")
+        let tint = m.os == "darwin" ? Theme.blue : (hasGPU ? Theme.accent : Theme.slate)
         RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(tint.opacity(m.online ? 0.16 : 0.08))
+            .fill(tint.opacity(m.online ? 0.15 : 0.08))
             .frame(width: 26, height: 26)
             .overlay(Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(m.online ? tint : Color.secondary))
             .overlay(alignment: .bottomTrailing) {
@@ -203,9 +384,7 @@ struct MachineIcon: View {
     }
 }
 
-/// The environment state at the end of a row: a check when all is well, a
-/// coloured count of problems otherwise, gray while the machine is offline
-/// (its last report cannot be acted on until it is back).
+/// The environment state at the end of a row.
 struct EnvGlyph: View {
     var m: Machine
     var body: some View {
@@ -237,8 +416,8 @@ struct Badge: View {
     var color: Color
     var body: some View {
         Text(text).font(.system(size: 10, weight: .medium))
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(Capsule().fill(color.opacity(0.15)))
+            .padding(.horizontal, 5.5).padding(.vertical, 1.5)
+            .background(Capsule().fill(color.opacity(0.14)))
             .foregroundStyle(color)
             .fixedSize()
     }

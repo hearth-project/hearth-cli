@@ -3,8 +3,10 @@ import SwiftUI
 struct MachinesPage: View {
     @ObservedObject var store: MachineStore
     @ObservedObject var portal: PortalStore
+
     @State private var expanded: String?
-    @State private var note: String?
+    @State private var query = ""
+    @State private var selectedTag: String? = nil
     @State private var copying = false
     @State private var removing: Machine?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -13,7 +15,16 @@ struct MachinesPage: View {
     @State private var result: String?
 
     private var all: [Machine] {
-        (store.list?.machines ?? []).filter { !gone.contains($0.id) }.sorted { a, b in
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return (store.list?.machines ?? []).filter { m in
+            guard !gone.contains(m.id) else { return false }
+            if let tag = selectedTag, !m.tagList.contains(tag) { return false }
+            if !q.isEmpty {
+                let hay = ([m.title, m.name, m.host, m.ip ?? ""] + m.tagList).joined(separator: " ").lowercased()
+                if !hay.contains(q) { return false }
+            }
+            return true
+        }.sorted { a, b in
             if a.online != b.online { return a.online }
             if a.isThis != b.isThis { return a.isThis }
             return a.title.localizedStandardCompare(b.title) == .orderedAscending
@@ -25,18 +36,54 @@ struct MachinesPage: View {
             HStack(spacing: 10) {
                 Button {
                     copying = true
-                    Task { note = await store.copyInstallCommand(); copying = false }
+                    Task {
+                        let msg = await store.copyInstallCommand()
+                        Toasts.shared.show(msg, error: false)
+                        copying = false
+                    }
                 } label: {
                     Label("新增开发机", systemImage: "plus.rectangle.on.rectangle")
                 }
                 .modifier(PrimaryButton())
                 .disabled(copying)
-                if let n = note { Text(n).font(.system(size: 12)).foregroundStyle(.secondary) }
+
                 Spacer()
+
+                HStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
+                    TextField("搜索机器名或标签", text: $query).textFieldStyle(.plain)
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.tertiary)
+                    }
+                }
+                .font(.system(size: 12))
+                .padding(.horizontal, 9).padding(.vertical, 5.5)
+                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surfaceMuted))
+                .frame(maxWidth: 230)
             }
+
+            if !store.allTags.isEmpty {
+                Flow(spacing: 6) {
+                    FilterChip(title: "全部", selected: selectedTag == nil) {
+                        selectedTag = nil
+                    }
+                    ForEach(store.allTags, id: \.self) { tag in
+                        let c = (store.list?.machines ?? []).filter { $0.tagList.contains(tag) }.count
+                        FilterChip(title: "#\(tag)", selected: selectedTag == tag, count: c) {
+                            selectedTag = (selectedTag == tag) ? nil : tag
+                        }
+                    }
+                }
+            }
+
             if let e = store.error { Text(e).font(.system(size: 12)).foregroundStyle(Theme.bad) }
             if store.list == nil && store.error == nil {
                 HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
+            } else if all.isEmpty {
+                Panel {
+                    Text("没有匹配的机器").font(.system(size: 12)).foregroundStyle(.tertiary)
+                }
             }
             group("在线", all.filter(\.online))
             group("离线", all.filter { !$0.online })
@@ -61,7 +108,7 @@ struct MachinesPage: View {
                 }
             }
         } message: { _ in
-            Text("这台机器会被退出登录。它在线时，上面的 Hearth 会在约 30 秒内停止同步，关掉自己启动的 sshd，撤下自己写入的钩子、shell 配置、SSH 配置和授权公钥，并删除本地保存的私人数据（登录信息、密钥、记忆、库缓存）。其他工具的文件不会动，备份目录会保留。离线的机器会在下次上线时完成清理。要再次使用，需要在它上面重新运行 hearth setup。")
+            Text("这台机器会被退出登录。它在线时，上面的 Hearth 会在约 30 秒内停止同步，关掉自己启动的 sshd，撤下自己写入的 SSH 配置和授权公钥，并删除本地保存的私人数据（登录信息、密钥、库缓存）。其他工具的文件不会动。离线的机器会在下次上线时完成清理。要再次使用，需要在它上面重新运行 hearth setup。")
         }
         .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
             Button("好") { result = nil }
@@ -82,12 +129,21 @@ struct MachinesPage: View {
                 VStack(spacing: 0) {
                     ForEach(Array(ms.enumerated()), id: \.element.id) { i, m in
                         if i > 0 { Divider().opacity(0.5) }
-                        MachineRow(m: m, open: expanded == m.id,
-                                   toggle: { withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { expanded = expanded == m.id ? nil : m.id } },
-                                   say: { note = $0 },
-                                   rename: { try await store.rename(m, to: $0) },
-                                   info: portal.device(m),
-                                   remove: m.isThis ? nil : { removing = m })
+                        MachineRow(
+                            m: m,
+                            open: expanded == m.id,
+                            toggle: {
+                                withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) {
+                                    expanded = expanded == m.id ? nil : m.id
+                                }
+                            },
+                            say: { msg in Toasts.shared.show(msg, error: false) },
+                            rename: { try await store.rename(m, to: $0) },
+                            updateTags: { try await store.setTags(m, tags: $0) },
+                            compact: false,
+                            info: portal.device(m),
+                            remove: m.isThis ? nil : { removing = m }
+                        )
                     }
                 }
             }
@@ -97,15 +153,50 @@ struct MachinesPage: View {
 
 struct LibraryPage: View {
     @ObservedObject var portal: PortalStore
+    @ObservedObject var machines: MachineStore
     @State private var kind = "skill"
     @State private var query = ""
     @State private var open: LibraryItem?
     @State private var selectedIDs: Set<String> = []
     @State private var sharing = false
 
+    private let supportedAgents = ["Codex", "Claude Code", "AGY", "Comate"]
+
     var body: some View {
         PageScroll(title: "技能与 Agent", trailing: portal.library.map { "资源库 v\($0.version)" }) {
             if let e = portal.error { Text(e).font(.system(size: 12)).foregroundStyle(Theme.bad) }
+
+            HStack(spacing: 8) {
+                Image(systemName: "sparkles.rectangle.stack")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.accent)
+                Text("支持同步")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                ForEach(supportedAgents, id: \.self) { agent in
+                    Badge(text: agent, color: Theme.slate)
+                }
+                Spacer()
+                Button {
+                    Task {
+                        let res = await machines.syncNow()
+                        Toasts.shared.show(res.message, error: !res.ok)
+                        if res.ok { await portal.refresh() }
+                    }
+                } label: {
+                    if machines.syncing {
+                        ProgressView().controlSize(.small).scaleEffect(0.75)
+                    } else {
+                        Label("立即同步", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+                .controlSize(.small)
+                .disabled(machines.syncing)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .cardSurface(radius: 10)
+
             if let lib = portal.library {
                 let count = { (k: String) in lib.items.filter { $0.type == k }.count }
                 HStack(spacing: 10) {
@@ -118,10 +209,8 @@ struct LibraryPage: View {
                     if !selectedIDs.isEmpty {
                         Text("已选 \(selectedIDs.count) 项").font(.system(size: 11)).foregroundStyle(.secondary)
                         if portal.teams.contains(where: \.canPublish) {
-                            Button("共享到团队…") {
-                                sharing = true
-                            }
-                            .buttonStyle(.borderedProminent)
+                            Button("共享到团队…") { sharing = true }
+                                .modifier(PrimaryButton())
                         }
                         Button("清除") { selectedIDs.removeAll() }
                             .buttonStyle(.borderless)
@@ -153,7 +242,7 @@ struct LibraryPage: View {
                         }
                     }
                 }
-                Text("按最近 30 天的使用次数排序（所有机器）。可勾选多个 skill 或 agent 一次共享到团队，点一项查看内容、设为常驻或查看团队调用统计。常驻的 skill 会加载进每个 agent，其余的在需要时由 skill 搜索找到。")
+                Text("按最近 30 天的使用次数排序（所有机器）。可勾选多个 skill 或 agent 一次共享到团队，点一项查看内容、设为常驻或查看团队调用统计。")
                     .font(.system(size: 11)).foregroundStyle(.tertiary)
             } else if portal.error == nil {
                 HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
@@ -195,4 +284,3 @@ struct LibraryPage: View {
         .padding(.vertical, 8)
     }
 }
-
