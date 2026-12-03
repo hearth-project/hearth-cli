@@ -16,7 +16,7 @@ enum Snapshot {
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
         active = true
         let store = MachineStore(fixture: list)
-        let first = store.machines.first?.id
+        let first = store.machines.first(where: { !$0.isThis })?.id ?? store.machines.first?.id
         let expired = MachineStore(fixture: list)
         expired.loginExpired = true
         expired.list = nil
@@ -28,7 +28,7 @@ enum Snapshot {
         }
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             for (suffix, open, s) in [("", nil as String?, store), ("-open", first, store), ("-expired", nil as String?, expired)] {
-                let view = MenuView(store: s, updates: AppUpdateStore(start: false), openConsole: {}, snapshot: true, expanded: open)
+                let view = MenuView(store: s, updates: AppUpdateStore(start: false), openConsole: { _ in }, snapshot: true, expanded: open)
                     .environment(\.colorScheme, scheme)
                 let host = NSHostingView(rootView: view)
                 host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
@@ -54,7 +54,7 @@ enum Snapshot {
         let pages: [(String, AnyView)] = [
             ("overview", AnyView(OverviewPage(portal: portal, machines: store, go: { _ in }))),
             ("machines", AnyView(MachinesPage(store: store, portal: portal))),
-            ("library", AnyView(LibraryPage(portal: portal))),
+            ("library", AnyView(LibraryPage(portal: portal, machines: store))),
             ("teams", AnyView(TeamsPage(portal: portal))),
             ("settings", AnyView(MySettingsPage(portal: portal))),
         ]

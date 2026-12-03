@@ -186,16 +186,15 @@ struct OverviewPage: View {
         let all = machines.list?.machines ?? []
         let online = all.filter(\.online)
         let lib = portal.library?.items ?? []
-        let cols = Columns.grid
+        let kpiCols = Array(repeating: GridItem(.flexible(), spacing: Columns.spacing), count: 4)
         if let n = me.pending_changes, n > 0 {
             Label("有 \(n) 项改动等待你的机器应用，装有 hearth 的机器约一分钟内生效", systemImage: "bolt.fill")
                 .font(.system(size: 12)).foregroundStyle(Theme.warn)
         }
-        LazyVGrid(columns: cols, spacing: Columns.spacing) {
+        LazyVGrid(columns: kpiCols, spacing: Columns.spacing) {
             KPI(title: "在线机器", value: "\(online.count) / \(all.filter { $0.status == "active" }.count)", icon: "desktopcomputer", tint: Theme.ok)
             KPI(title: "Skills", value: "\(lib.filter { $0.type == "skill" }.count)", icon: "books.vertical", tint: Theme.accent)
-            KPI(title: "Agents", value: "\(lib.filter { $0.type == "agent" }.count)", icon: "sparkles", tint: Color(red: 0.55, green: 0.40, blue: 0.85))
-            KPI(title: "团队", value: "\(portal.teams.count)", icon: "person.2", tint: Theme.slate)
+            KPI(title: "Agents", value: "\(lib.filter { $0.type == "agent" }.count)", icon: "sparkles", tint: Theme.purple)
             KPI(title: "已用空间", value: Fmt.bytes(me.used_bytes) + (me.account.quota_bytes.map { $0 > 0 ? " / " + Fmt.bytes($0) : "" } ?? ""), icon: "externaldrive", tint: Theme.blue)
         }
         CardRow(spans: [2, 1]) {
@@ -208,6 +207,7 @@ struct OverviewPage: View {
                         HStack(spacing: 8) {
                             MachineIcon(m: m)
                             Text(m.title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                            if m.isThis { Badge(text: "本机", color: .secondary) }
                             Spacer()
                             EnvGlyph(m: m)
                         }
@@ -218,7 +218,7 @@ struct OverviewPage: View {
         }
         CardRow(spans: [2, 1]) {
             Panel(title: "常用 Skills（30 天）") { RankBars(items: me.top_skills, tint: Theme.accent) }
-            Panel(title: "常用 Agents（30 天）") { RankBars(items: me.top_agents, tint: Color(red: 0.55, green: 0.40, blue: 0.85)) }
+            Panel(title: "常用 Agents（30 天）") { RankBars(items: me.top_agents, tint: Theme.purple) }
         }
         Panel(title: "团队动态（7 天）") {
             if me.feed.isEmpty {
@@ -240,7 +240,8 @@ struct OverviewPage: View {
                 }
             }
         }
-        Text("个人资料库和凭证是端到端加密的，服务器看不到它们的内容。").font(.system(size: 11)).foregroundStyle(.tertiary)
+        Text("个人资料库和凭证是端到端加密的，服务器看不到它们的内容。支持 Codex、Claude Code、AGY、Comate 多端集中同步。")
+            .font(.system(size: 11)).foregroundStyle(.tertiary)
     }
 }
 

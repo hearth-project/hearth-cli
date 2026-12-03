@@ -31,6 +31,7 @@ struct Machine: Decodable, Identifiable, Hashable {
     var os: String?
     var arch: String?
     var gpu: String?
+    var tags: [String]?
     var version: String?
     var env: String
     var problems: [Problem]
@@ -39,15 +40,12 @@ struct Machine: Decodable, Identifiable, Hashable {
     var checked_at: Int64?
 
     var isThis: Bool { this ?? false }
+    var tagList: [String] { tags ?? [] }
     /// The short name shown first: the user's name for it, else the host.
     var title: String { (alias?.isEmpty == false ? alias! : name) }
     var subtitleHost: String? { alias?.isEmpty == false ? name : nil }
-    var sshUsable: Bool { !isThis && (ssh == "ok" || ssh == "blocked") }
-    /// An online machine whose environment check failed. An offline
-    /// machine's last report cannot be acted on until it is back, so the
-    /// menu draws it gray and leaves it out of the counts.
+    var isRelayed: Bool { !isThis && ssh == "blocked" }
     var failing: Bool { online && env == "error" }
-    /// An online machine with something to fix or finish.
     var needsAttention: Bool { online && (env == "error" || env == "warn") }
 }
 
@@ -94,8 +92,16 @@ enum HearthCLI {
         }
     }
 
-    /// Runs `hearth <args>` and returns its standard output.
-    static func run(_ args: [String], timeout: TimeInterval = 20) async throws -> Data {
+    struct RawOutput {
+        var stdout: Data
+        var stderr: Data
+        var exitCode: Int32
+    }
+
+    /// Runs `hearth <args>` and returns stdout, stderr, and exit code even on
+    /// non-zero exits (used by `hearth exec --json` which exits non-zero when
+    /// a remote command returns non-zero while still emitting structured JSON).
+    static func runCapturing(_ args: [String], timeout: TimeInterval = 60) async throws -> RawOutput {
         guard let bin = binary else { throw Failure.notInstalled }
         return try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -116,27 +122,29 @@ enum HearthCLI {
                 let errData = err.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
                 if p.terminationReason == .uncaughtSignal, DispatchTime.now() >= deadline {
-                    // Stopped by the timer above, not a failure of its own.
                     cont.resume(throwing: Failure.timedOut(Int(timeout)))
                     return
                 }
-                if p.terminationStatus != 0 {
-                    var msg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if msg.hasPrefix("error: ") { msg = String(msg.dropFirst(7)) }
-                    if msg.contains("unknown flag: --json") || msg.contains("unknown command") {
-                        cont.resume(throwing: Failure.tooOld)
-                    } else if msg.contains("server: 401") || msg.contains("not logged in") {
-                        // The device token ran out (30 days) or was revoked, or
-                        // there is no login on this Mac.
-                        cont.resume(throwing: Failure.loginExpired)
-                    } else {
-                        cont.resume(throwing: Failure.failed(msg.isEmpty ? "hearth 退出码 \(p.terminationStatus)" : msg))
-                    }
-                } else {
-                    cont.resume(returning: data)
-                }
+                cont.resume(returning: RawOutput(stdout: data, stderr: errData, exitCode: p.terminationStatus))
             }
         }
+    }
+
+    /// Runs `hearth <args>` and returns its standard output.
+    static func run(_ args: [String], timeout: TimeInterval = 20) async throws -> Data {
+        let raw = try await runCapturing(args, timeout: timeout)
+        if raw.exitCode != 0 {
+            var msg = String(data: raw.stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if msg.hasPrefix("error: ") { msg = String(msg.dropFirst(7)) }
+            if msg.contains("unknown flag: --json") || msg.contains("unknown command") {
+                throw Failure.tooOld
+            } else if msg.contains("server: 401") || msg.contains("not logged in") {
+                throw Failure.loginExpired
+            } else {
+                throw Failure.failed(msg.isEmpty ? "hearth 退出码 \(raw.exitCode)" : msg)
+            }
+        }
+        return raw.stdout
     }
 }
 
@@ -262,6 +270,16 @@ final class MachineStore: ObservableObject {
     var onlineCount: Int { machines.filter(\.online).count }
     var attentionCount: Int { machines.filter(\.needsAttention).count }
     var hasError: Bool { machines.contains(where: \.failing) }
+    @Published var syncing = false
+
+    /// All distinct tags across known machines, sorted alphabetically.
+    var allTags: [String] {
+        var set = Set<String>()
+        for m in list?.machines ?? [] {
+            for t in m.tagList where !t.isEmpty { set.insert(t) }
+        }
+        return set.sorted()
+    }
 
     func refresh() async {
         if loading { return }
@@ -312,5 +330,30 @@ final class MachineStore: ObservableObject {
     func rename(_ m: Machine, to name: String) async throws {
         _ = try await HearthCLI.run(["device", "rename", m.id, name])
         await refresh()
+    }
+
+    /// Replaces the synced tags on a machine (`hearth machine tag --set|--clear`).
+    func setTags(_ m: Machine, tags: [String]) async throws {
+        let cleaned = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
+        if cleaned.isEmpty {
+            _ = try await HearthCLI.run(["machine", "tag", "--clear", m.id], timeout: 25)
+        } else {
+            _ = try await HearthCLI.run(["machine", "tag", "--set", m.id] + cleaned, timeout: 25)
+        }
+        await refresh()
+    }
+
+    /// Runs `hearth sync` on this Mac to synchronize skills, agents, and MCP configs.
+    func syncNow() async -> (ok: Bool, message: String) {
+        if syncing { return (true, "正在同步…") }
+        syncing = true
+        defer { syncing = false }
+        do {
+            _ = try await HearthCLI.run(["sync"], timeout: 60)
+            await refresh()
+            return (true, "本机技能与配置已同步")
+        } catch {
+            return (false, "同步失败：" + error.localizedDescription)
+        }
     }
 }

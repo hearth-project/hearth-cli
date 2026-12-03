@@ -1,26 +1,22 @@
 import SwiftUI
 import os
 
-/// The menu bar dropdown. Machines are grouped into cards (online, then
-/// recently offline); a row opens in place to show details, problems and
-/// what can be done about them.
+/// Calm, clean menu bar dropdown: machines at a glance, one-click sync,
+/// quick add-machine command, and direct entry to the Hearth console.
 struct MenuView: View {
     @ObservedObject var store: MachineStore
     @ObservedObject var updates: AppUpdateStore
-    var openConsole: () -> Void
+    var openConsole: (NativePage?) -> Void
     var snapshot = false
+
     @State var expanded: String? = nil
     @State var note: String? = nil
     @State private var copying = false
     @State private var confirmUpdate = false
-    /// The 关于 menu is open beside the dropdown: its row stays highlighted.
     @State private var aboutOpen = false
     @State private var checkingUpdate = false
     @State private var aboutMenu = SideMenu()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// Height of the machine list. A MenuBarExtra window sizes itself to its
-    /// content's ideal size and a ScrollView has none, so the list gets this
-    /// height (at most 460) explicitly; without it the list collapses to zero.
     @State var listHeight: CGFloat = 0
 
     var body: some View {
@@ -40,13 +36,10 @@ struct MenuView: View {
             Text("将下载 \(updates.latestVersion)，校验后替换当前 App 并重新打开。")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            // Opening the menu after logging in elsewhere, or after a refresh
-            // failed while the Mac slept or was offline: try again now.
             if store.loginExpired || store.error != nil { Task { await store.refresh() } }
         }
     }
 
-    /// Makes a one-time install command and copies it; the command is never shown.
     private func copyInstallCommand() {
         copying = true
         Task {
@@ -56,8 +49,13 @@ struct MenuView: View {
         }
     }
 
-    /// The list never makes the dropdown taller than the screen below the
-    /// menu bar: header and footer take about 230 points.
+    private func triggerSync() {
+        Task {
+            let res = await store.syncNow()
+            withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note = res.message }
+        }
+    }
+
     private var maxListHeight: CGFloat {
         let screen = NSScreen.main?.visibleFrame.height ?? 800
         return max(160, min(460, screen - 260))
@@ -67,17 +65,17 @@ struct MenuView: View {
         HStack(spacing: 10) {
             AppTile(size: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Hearth").font(.system(size: 13, weight: .semibold))
+                Text("Hearth").font(.system(size: 13.5, weight: .semibold))
                 Text(summary).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             Spacer()
-            if store.loading && store.list != nil {
-                ProgressView().controlSize(.small).scaleEffect(0.8)
+            if (store.loading && store.list != nil) || store.syncing {
+                ProgressView().controlSize(.small).scaleEffect(0.78)
             }
         }
         .padding(.horizontal, 14)
         .padding(.top, 12)
-        .padding(.bottom, 8)
+        .padding(.bottom, 9)
         .help(store.list.map { "\($0.email) · \($0.server)" } ?? "")
     }
 
@@ -87,7 +85,7 @@ struct MenuView: View {
         if store.machines.isEmpty { return "没有在线的机器" }
         var s = "\(store.onlineCount) 台在线"
         let bad = store.machines.filter(\.failing).count
-        if bad > 0 { s += " · \(bad) 台有问题" } else if store.attentionCount == 0 { s += " · 环境都正常" }
+        if bad > 0 { s += " · \(bad) 台异常" } else if store.attentionCount == 0 { s += " · 状态正常" }
         return s
     }
 
@@ -129,7 +127,7 @@ struct MenuView: View {
                 .frame(maxWidth: .infinity).padding(28)
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 11) {
                     ForEach(groups, id: \.title) { g in
                         section(g.title, g.machines)
                     }
@@ -148,15 +146,12 @@ struct MenuView: View {
                 })
             }
             .onPreferenceChange(ListHeight.self) { listHeight = $0 }
-            .scrollIndicators(.never) // .hidden still shows them when a mouse is connected
+            .scrollIndicators(.never)
             .frame(height: snapshot ? nil : min(max(listHeight, 44), maxListHeight))
             .fixedSize(horizontal: false, vertical: snapshot)
         }
     }
 
-    /// A short message after an action ("已复制 …"), over the bottom of the list.
-    /// It rises from the edge it sits on and fades; `say` sets `note` without
-    /// `withAnimation`, so the animation is attached to the value here.
     private var noteView: some View {
         ZStack {
             if let n = note {
@@ -187,10 +182,20 @@ struct MenuView: View {
             .padding(.horizontal, 6)
             VStack(spacing: 0) {
                 ForEach(Array(ms.enumerated()), id: \.element.id) { i, m in
-                    if i > 0 { Divider().padding(.leading, 46) }
-                    MachineRow(m: m, open: expanded == m.id, toggle: {
-                        withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { expanded = expanded == m.id ? nil : m.id }
-                    }, say: { note = $0 }, rename: { name in try await store.rename(m, to: name) })
+                    if i > 0 { Divider().padding(.leading, 46).opacity(0.6) }
+                    MachineRow(
+                        m: m,
+                        open: expanded == m.id,
+                        toggle: {
+                            withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) {
+                                expanded = expanded == m.id ? nil : m.id
+                            }
+                        },
+                        say: { note = $0 },
+                        rename: { name in try await store.rename(m, to: name) },
+                        updateTags: { tags in try await store.setTags(m, tags: tags) },
+                        compact: true
+                    )
                 }
             }
             .background(Theme.card)
@@ -199,10 +204,13 @@ struct MenuView: View {
         }
     }
 
-    /// Menu-style rows at the bottom, like a native status menu.
     private var footer: some View {
         VStack(spacing: 0) {
-            MenuRow(icon: "macwindow", title: "打开控制台…", action: openConsole)
+            MenuRow(icon: "macwindow", title: "打开控制台…", action: { openConsole(nil) })
+            MenuRow(icon: "arrow.triangle.2.circlepath", title: "立即同步 Skills", action: triggerSync) {
+                if store.syncing { ProgressView().controlSize(.small).scaleEffect(0.7) }
+            }
+            .disabled(store.syncing || store.loginExpired)
             MenuRow(icon: "plus.rectangle.on.rectangle", title: "新增开发机", action: copyInstallCommand) {
                 if copying { ProgressView().controlSize(.small).scaleEffect(0.7) }
             }
@@ -231,9 +239,6 @@ struct MenuView: View {
         }
     }
 
-    /// 关于: a row like the others, with the app's version, that opens its
-    /// menu beside the dropdown the way a submenu does. (A SwiftUI Menu here
-    /// drew a pop-up button with its own indent and a ⌄, and opened below.)
     private var aboutRow: some View {
         MenuRow(icon: "info.circle", title: "关于", active: aboutOpen, action: openAboutMenu) {
             if checkingUpdate || updates.updating {
@@ -259,8 +264,6 @@ struct MenuView: View {
             SideMenu.Item(title: "GitHub 开源", icon: "chevron.left.forwardslash.chevron.right",
                           separatorBefore: true, action: Actions.openGitHub),
         ]
-        // On the next turn, so the row is drawn highlighted first, like a menu
-        // item whose submenu is open; show returns once the menu has closed.
         Task { @MainActor in
             aboutMenu.show(items)
             aboutOpen = false
@@ -273,8 +276,6 @@ struct MenuView: View {
         return "检查更新"
     }
 
-    /// Confirms a known update; otherwise asks the server and says what it
-    /// answered, so a check that finds nothing is not a click without effect.
     private func checkForUpdates() {
         if updates.info?.available == true {
             confirmUpdate = true
@@ -282,7 +283,7 @@ struct MenuView: View {
         }
         checkingUpdate = true
         Task {
-            await updates.check() // waits for the periodic check when one runs
+            await updates.check()
             checkingUpdate = false
             if updates.info?.available == true {
                 confirmUpdate = true
@@ -301,12 +302,9 @@ struct MenuView: View {
     }
 }
 
-/// One row of the bottom menu: an icon, a title, optional trailing content,
-/// highlighted under the pointer.
 struct MenuRow<Trailing: View>: View {
     var icon: String
     var title: String
-    /// Highlighted without the pointer, e.g. while the menu it opened shows.
     var active = false
     var action: () -> Void
     @ViewBuilder var trailing: () -> Trailing
@@ -351,11 +349,6 @@ struct MenuRowLabel<Trailing: View>: View {
     }
 }
 
-/// Keeps the dropdown hanging from the menu bar. When its content grows (a
-/// row opens, the list gets longer) AppKit keeps the window's bottom edge and
-/// grows it upwards, under the menu bar; this puts the top edge back. When the
-/// window is left taller than the menu (the menu sits at its bottom under an
-/// empty band of glass), it gives the extra height back, keeping the top edge.
 struct MenuWindowAnchor: NSViewRepresentable {
     final class Tracker: NSView {
         private static let logger = Logger(subsystem: "io.github.hearth-project.menubar", category: "menu")
@@ -400,7 +393,6 @@ struct MenuWindowAnchor: NSViewRepresentable {
             }
         }
 
-        /// Checks again once layout has settled; opening or closing a row animates.
         private func scheduleFit() {
             pending?.cancel()
             let item = DispatchWorkItem { [weak self] in self?.fit() }
@@ -413,11 +405,7 @@ struct MenuWindowAnchor: NSViewRepresentable {
             let area = w.contentLayoutRect
             let menu = convert(bounds, to: nil)
             let above = area.maxY - menu.maxY
-            // Only the shape seen in the wild: the menu sits at the bottom of
-            // the window with empty glass above it.
             guard menu.height > 1, menu.minY - area.minY < 2, above > 8 else { return }
-            // A few tries per menu height: if AppKit keeps putting the height
-            // back, leave the window alone.
             if abs(menu.height - trimmedFor) > 0.5 { trimmedFor = menu.height; trims = 0 }
             guard trims < 3 else { return }
             trims += 1
@@ -430,8 +418,6 @@ struct MenuWindowAnchor: NSViewRepresentable {
             Self.logger.notice("\(note, privacy: .public)")
             w.setFrame(frame, display: true)
             if convert(bounds, to: nil).minY < area.minY - 0.5 {
-                // The menu would be cut off at the bottom: this window lays
-                // out differently, so put it back.
                 w.setFrame(old, display: true)
                 trims = 3
                 Self.logger.error("menu window trim would cut the menu off; restored")
@@ -448,9 +434,6 @@ struct MenuWindowAnchor: NSViewRepresentable {
     func updateNSView(_ nsView: Tracker, context: Context) {}
 }
 
-/// The primary action: Liquid Glass on macOS 26, the bordered style before
-/// that or when the user turned transparency down. Snapshots use the bordered
-/// style: glass is not drawn when a view is rendered off screen.
 struct PrimaryButton: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduce
     func body(content: Content) -> some View {
@@ -466,7 +449,6 @@ struct PrimaryButton: ViewModifier {
     }
 }
 
-/// Hearth's mark: a white flame on a warm rounded square.
 struct AppTile: View {
     var size: CGFloat
     var body: some View {

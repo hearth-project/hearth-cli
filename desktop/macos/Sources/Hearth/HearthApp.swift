@@ -4,13 +4,8 @@ import SwiftUI
 @main
 enum Entry {
     @MainActor static func main() {
-        // The menu no longer manages a login item. Remove registrations
-        // created by older versions so upgrading does not keep Hearth in the
-        // user's login items unexpectedly.
         try? SMAppService.mainApp.unregister()
 
-        // `Hearth --snapshot <machines.json> <dir>` renders the menu to PNG
-        // files and exits (CI checks the layout without a menu bar).
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--snapshot"), args.count > i + 2 {
             _ = NSApplication.shared
@@ -32,7 +27,9 @@ struct HearthApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuView(store: store, updates: updates, openConsole: { NativeController.shared.show(machines: store) })
+            MenuView(store: store, updates: updates, openConsole: { page in
+                NativeController.shared.show(machines: store, page: page)
+            })
         } label: {
             MenuBarLabel(store: store)
         }

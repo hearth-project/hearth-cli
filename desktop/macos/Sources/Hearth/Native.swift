@@ -1,17 +1,22 @@
 import AppKit
 import SwiftUI
 
-/// The native window: overview, machines, skills and agents, teams. It reads
-/// `hearth app data --json` and `hearth machine list --json`, so it uses the
-/// same device login as the menu (no second sign-in). The server's admin pages
-/// stay on the web; the sidebar opens them in the console window.
+@MainActor
+final class NavModel: ObservableObject {
+    @Published var dest: Dest = .user(.overview)
+}
+
+/// The native console window: overview, machines, skills and agents, teams,
+/// settings, and administration (for admins).
 @MainActor final class NativeController {
     static let shared = NativeController()
     private var window: NSWindow?
     let portal = PortalStore()
     let admin = AdminStore()
+    let nav = NavModel()
 
     func show(machines: MachineStore, page: NativePage? = nil) {
+        if let p = page { nav.dest = .user(p) }
         if let w = window {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -25,7 +30,7 @@ import SwiftUI
         w.titlebarAppearsTransparent = true
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 820, height: 540)
-        w.contentView = NSHostingView(rootView: NativeRoot(machines: machines, portal: portal, admin: admin))
+        w.contentView = NSHostingView(rootView: NativeRoot(machines: machines, portal: portal, admin: admin, nav: nav))
         w.center()
         w.setFrameAutosaveName("HearthNative")
         window = w
@@ -63,7 +68,7 @@ enum AdminPage: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .dashboard: return Theme.blue
-        case .users: return Color(red: 0.55, green: 0.40, blue: 0.85)
+        case .users: return Theme.purple
         case .invites: return Theme.accent
         case .teams: return Theme.ok
         case .settings: return Theme.slate
@@ -104,7 +109,7 @@ enum NativePage: String, CaseIterable, Identifiable {
         case .overview: return Theme.blue
         case .machines: return Theme.ok
         case .library: return Theme.accent
-        case .teams: return Color(red: 0.55, green: 0.40, blue: 0.85)
+        case .teams: return Theme.purple
         case .settings: return .gray
         }
     }
@@ -114,7 +119,7 @@ struct NativeRoot: View {
     @ObservedObject var machines: MachineStore
     @ObservedObject var portal: PortalStore
     @ObservedObject var admin: AdminStore
-    @State private var dest: Dest = .user(.overview)
+    @ObservedObject var nav: NavModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isAdmin: Bool { portal.me?.admin == true }
@@ -122,10 +127,14 @@ struct NativeRoot: View {
     var body: some View {
         NavigationSplitView {
             VStack(spacing: 0) {
-                List(selection: Binding<Dest?>(get: { dest }, set: { if let d = $0 { dest = d } })) {
+                List(selection: Binding<Dest?>(get: { nav.dest }, set: { if let d = $0 { nav.dest = d } })) {
                     ForEach(NativePage.allCases) { p in
-                        Label { Text(p.title) } icon: { Image(systemName: p.icon).foregroundStyle(p.tint) }
-                            .tag(Dest.user(p))
+                        HStack {
+                            Label { Text(p.title) } icon: { Image(systemName: p.icon).foregroundStyle(p.tint) }
+                            Spacer()
+                            sidebarBadge(for: p)
+                        }
+                        .tag(Dest.user(p))
                     }
                     if isAdmin {
                         Section("管理") {
@@ -137,17 +146,40 @@ struct NativeRoot: View {
                     }
                 }
                 .listStyle(.sidebar)
+
+                if let email = machines.list?.email ?? portal.me?.email {
+                    Divider().opacity(0.4)
+                    HStack(spacing: 8) {
+                        AppTile(size: 22)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(email)
+                                .font(.system(size: 11, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                            if let server = machines.list?.server {
+                                Text(server.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                }
             }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
         } detail: {
             Group {
                 if portal.loginExpired || machines.loginExpired || (admin.error?.contains("登录已过期") == true) {
                     ExpiredView(retry: { Task { await portal.refresh(); await machines.refresh() } })
                 } else {
-                    switch dest {
-                    case .user(.overview): OverviewPage(portal: portal, machines: machines, go: { dest = .user($0) })
+                    switch nav.dest {
+                    case .user(.overview): OverviewPage(portal: portal, machines: machines, go: { nav.dest = .user($0) })
                     case .user(.machines): MachinesPage(store: machines, portal: portal)
-                    case .user(.library): LibraryPage(portal: portal)
+                    case .user(.library): LibraryPage(portal: portal, machines: machines)
                     case .user(.teams): TeamsPage(portal: portal)
                     case .user(.settings): MySettingsPage(portal: portal)
                     case .admin(.dashboard): AdminDashboardPage(store: admin)
@@ -160,26 +192,69 @@ struct NativeRoot: View {
                     }
                 }
             }
-            // Pages cross-fade briefly; sidebar navigation is frequent, so keep it short.
-            .id(dest)
+            .id(nav.dest)
             .transition(.opacity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(Theme.motion(.easeOut(duration: 0.15), reduce: reduceMotion), value: dest)
+            .animation(Theme.motion(.easeOut(duration: 0.15), reduce: reduceMotion), value: nav.dest)
             .background(Color(nsColor: .windowBackgroundColor))
             .toastHost(root: true)
             .toolbar {
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        Task {
+                            let res = await machines.syncNow()
+                            Toasts.shared.show(res.message, error: !res.ok)
+                            if res.ok { await portal.refresh() }
+                        }
+                    } label: {
+                        if machines.syncing {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Label("同步", systemImage: "arrow.triangle.2.circlepath")
+                        }
+                    }
+                    .disabled(machines.syncing)
+                    .help("立即同步本机 Skills 与 Agents")
+
                     Button {
                         Task { await portal.refresh(); await machines.refresh(); if isAdmin { await admin.refresh() } }
                     } label: {
-                        if portal.loading || admin.loading { ProgressView().controlSize(.small) } else { Image(systemName: "arrow.clockwise") }
+                        if portal.loading || admin.loading || machines.loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                        }
                     }
                     .help("刷新")
                 }
             }
-            .onChange(of: dest) { d in
+            .onChange(of: nav.dest) { d in
                 if case .admin = d { Task { await admin.refresh() } }
             }
+        }
+    }
+
+    @ViewBuilder private func sidebarBadge(for p: NativePage) -> some View {
+        switch p {
+        case .machines:
+            if machines.onlineCount > 0 {
+                Text("\(machines.onlineCount)")
+                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ok)
+                    .padding(.horizontal, 5.5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(Theme.ok.opacity(0.14)))
+            }
+        case .library:
+            if let n = portal.library?.items.count, n > 0 {
+                Text("\(n)")
+                    .font(.system(size: 10, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
+            }
+        default:
+            EmptyView()
         }
     }
 }
@@ -201,7 +276,6 @@ struct ExpiredView: View {
             .modifier(PrimaryButton())
             if let n = note { Text(n).font(.system(size: 11)).foregroundStyle(.tertiary) }
         }
-        // Cancelled automatically when this view leaves the hierarchy (login recovered).
         .task(id: waiting) {
             guard waiting else { return }
             for _ in 0..<200 {
