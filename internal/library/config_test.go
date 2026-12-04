@@ -113,3 +113,51 @@ func TestTransferConfigPassesTheSecretScan(t *testing.T) {
 		t.Fatalf("the transfer settings are flagged as credentials: %+v", fs)
 	}
 }
+
+func TestLegacyConfigSectionsIgnoredAndDroppedOnSave(t *testing.T) {
+	lib := Library{Root: t.TempDir()}
+	legacy := `
+[skills]
+resident = ["lint"]
+
+[backup]
+include = ["~/.foo"]
+
+[memory]
+enabled = true
+
+[recipes]
+share_approvals = true
+
+[shell]
+sync = true
+
+[learn]
+auto = true
+
+[tools]
+pin = [{ name = "codex", version = "1.0.0" }]
+
+[workspaces]
+roots = ["~/work"]
+`
+	if err := os.WriteFile(lib.ConfigPath(), []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := lib.LoadConfig()
+	if err != nil {
+		t.Fatalf("legacy config failed to load: %v", err)
+	}
+	if cfg.Skills == nil || len(cfg.Skills.Resident) != 1 || cfg.Skills.Resident[0] != "lint" {
+		t.Fatalf("skills lost: %+v", cfg.Skills)
+	}
+	if err := lib.SaveConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(lib.ConfigPath())
+	for _, dropped := range []string{"[backup]", "[memory]", "[recipes]", "[shell]", "[learn]", "[tools]", "[workspaces]"} {
+		if strings.Contains(string(b), dropped) {
+			t.Fatalf("legacy section %s kept on save:\n%s", dropped, b)
+		}
+	}
+}

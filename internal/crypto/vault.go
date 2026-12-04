@@ -1,17 +1,13 @@
 package crypto
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
 	"errors"
-	"fmt"
 )
 
 // AAD labels for wrapped vault keys.
 const (
 	aadVaultKEK      = "hearth/vault-key/kek/v1"
 	aadVaultRecovery = "hearth/vault-key/recovery/v1"
-	aadVaultIdentity = "hearth/vault-key/identity/v1"
 	aadVaultInstall  = "hearth/vault-key/install/v1"
 )
 
@@ -19,7 +15,6 @@ const (
 type Vault struct {
 	key     []byte
 	pathKey []byte
-	metaKey []byte
 }
 
 // NewVaultKey generates a fresh random vault key.
@@ -31,7 +26,7 @@ func OpenVault(key []byte) (*Vault, error) {
 		return nil, errors.New("crypto: bad vault key size")
 	}
 	k := append([]byte(nil), key...)
-	return &Vault{key: k, pathKey: HKDF(k, "hearth-path-index"), metaKey: HKDF(k, "hearth-meta")}, nil
+	return &Vault{key: k, pathKey: HKDF(k, "hearth-path-index")}, nil
 }
 
 // Key returns the raw vault key (for local caching only).
@@ -67,30 +62,6 @@ func UnwrapWithRecovery(wrapped, recoveryKey []byte) ([]byte, error) {
 	return Open(recoveryKey, wrapped, []byte(aadVaultRecovery))
 }
 
-// IdentityKey derives the vault-unlock key from a platform credential (for
-// example the PDC secret key injected into a job container).
-func IdentityKey(secret []byte) []byte { return HKDF(secret, "hearth-identity-key") }
-
-// IdentityAuth is what the server stores to verify possession of that key.
-func IdentityAuth(key []byte) []byte { return HKDF(key, "hearth-identity-auth") }
-
-// IdentityProof signs a login message with the identity key.
-func IdentityProof(key []byte, msg string) []byte {
-	m := hmac.New(sha256.New, key)
-	m.Write([]byte(msg))
-	return m.Sum(nil)
-}
-
-// WrapWithIdentity encrypts the vault key for passwordless identity login.
-func WrapWithIdentity(vaultKey, key []byte) ([]byte, error) {
-	return Seal(key, vaultKey, []byte(aadVaultIdentity))
-}
-
-// UnwrapWithIdentity reverses WrapWithIdentity.
-func UnwrapWithIdentity(wrapped, key []byte) ([]byte, error) {
-	return Open(key, wrapped, []byte(aadVaultIdentity))
-}
-
 // One-time install commands. The client picks a random secret, wraps
 // the vault key with InstallKey(secret) and gives the server only that
 // ciphertext and sha256(InstallAuth(secret)); the secret itself travels in
@@ -111,41 +82,6 @@ func WrapWithInstall(vaultKey, key []byte) ([]byte, error) {
 // UnwrapWithInstall reverses WrapWithInstall.
 func UnwrapWithInstall(wrapped, key []byte) ([]byte, error) {
 	return Open(key, wrapped, []byte(aadVaultInstall))
-}
-
-// SessionID returns the opaque server-side identifier for a logical
-// session path such as "codex/sessions/2026/10/22/rollout-x.jsonl".
-func (v *Vault) SessionID(logical string) string {
-	return MAC(v.pathKey, "session:"+logical)
-}
-
-// SealMeta encrypts session metadata bound to its session ID.
-func (v *Vault) SealMeta(sessionID string, meta []byte) ([]byte, error) {
-	return Seal(v.metaKey, meta, []byte("hearth/meta/v1/"+sessionID))
-}
-
-// OpenMeta decrypts session metadata.
-func (v *Vault) OpenMeta(sessionID string, data []byte) ([]byte, error) {
-	return Open(v.metaKey, data, []byte("hearth/meta/v1/"+sessionID))
-}
-
-func chunkAAD(sessionID string, gen, offset int64, length int) []byte {
-	return []byte(fmt.Sprintf("hearth/chunk/v1/%s/%d/%d/%d", sessionID, gen, offset, length))
-}
-
-func (v *Vault) sessionKey(sessionID string) []byte {
-	return HKDF(v.key, "hearth-session:"+sessionID)
-}
-
-// SealChunk encrypts one append chunk. The AAD binds it to its session,
-// generation and byte range so the server cannot reorder or move chunks.
-func (v *Vault) SealChunk(sessionID string, gen, offset int64, plain []byte) ([]byte, error) {
-	return Seal(v.sessionKey(sessionID), plain, chunkAAD(sessionID, gen, offset, len(plain)))
-}
-
-// OpenChunk decrypts one chunk; length is the expected plaintext length.
-func (v *Vault) OpenChunk(sessionID string, gen, offset int64, length int, data []byte) ([]byte, error) {
-	return Open(v.sessionKey(sessionID), data, chunkAAD(sessionID, gen, offset, length))
 }
 
 // SecretID is the opaque server-side id of a named secret.

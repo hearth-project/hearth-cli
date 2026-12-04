@@ -49,18 +49,8 @@ struct MachinesPage: View {
 
                 Spacer()
 
-                HStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
-                    TextField("搜索机器名或标签", text: $query).textFieldStyle(.plain)
-                    if !query.isEmpty {
-                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(.tertiary)
-                    }
-                }
-                .font(.system(size: 12))
-                .padding(.horizontal, 9).padding(.vertical, 5.5)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surfaceMuted))
-                .frame(maxWidth: 230)
+                SearchField(placeholder: "搜索机器名或标签", text: $query)
+                    .frame(maxWidth: 230)
             }
 
             if !store.allTags.isEmpty {
@@ -205,7 +195,7 @@ struct LibraryPage: View {
                         Text("Agents \(count("agent"))").tag("agent")
                     }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 220)
-                    TextField("搜索", text: $query).textFieldStyle(.roundedBorder).frame(maxWidth: 260)
+                    SearchField(placeholder: "搜索", text: $query).frame(maxWidth: 260)
                     if !selectedIDs.isEmpty {
                         Text("已选 \(selectedIDs.count) 项").font(.system(size: 11)).foregroundStyle(.secondary)
                         if portal.teams.contains(where: \.canPublish) {

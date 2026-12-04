@@ -84,26 +84,6 @@ func TestVaultKeyWrapping(t *testing.T) {
 	}
 }
 
-func TestIdentityKeyWrapsVaultKey(t *testing.T) {
-	vk := NewVaultKey()
-	key := IdentityKey([]byte("platform-secret"))
-	wrapped, err := WrapWithIdentity(vk, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := UnwrapWithIdentity(wrapped, IdentityKey([]byte("platform-secret")))
-	if err != nil || !bytes.Equal(got, vk) {
-		t.Fatalf("round trip: %x %v", got, err)
-	}
-	if _, err := UnwrapWithIdentity(wrapped, IdentityKey([]byte("other"))); err == nil {
-		t.Fatal("wrong platform secret decrypted the vault")
-	}
-	p := IdentityProof(key, "msg")
-	if len(p) != 32 || bytes.Equal(p, IdentityProof(IdentityKey([]byte("other")), "msg")) {
-		t.Fatal("proof is not keyed by the identity key")
-	}
-}
-
 func TestRecoveryKeyEncoding(t *testing.T) {
 	k := RandomBytes(KeySize)
 	s := EncodeRecoveryKey(k)
@@ -116,31 +96,24 @@ func TestRecoveryKeyEncoding(t *testing.T) {
 	}
 }
 
-func TestChunkBinding(t *testing.T) {
+func TestSecretBinding(t *testing.T) {
 	v, _ := OpenVault(NewVaultKey())
-	sid := v.SessionID("codex/sessions/a.jsonl")
-	if sid == v.SessionID("claude/projects/a.jsonl") {
-		t.Fatal("session IDs collide")
+	sid := v.SecretID("API_TOKEN")
+	if sid == v.SecretID("OTHER_TOKEN") {
+		t.Fatal("secret IDs collide")
 	}
-	ct, err := v.SealChunk(sid, 1, 100, []byte("line\n"))
+	ct, err := v.SealSecret(sid, []byte("super-secret"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if pt, err := v.OpenChunk(sid, 1, 100, 5, ct); err != nil || string(pt) != "line\n" {
-		t.Fatal("chunk roundtrip failed")
+	if pt, err := v.OpenSecret(sid, ct); err != nil || string(pt) != "super-secret" {
+		t.Fatal("secret roundtrip failed")
 	}
-	cases := []struct {
-		sid         string
-		gen, offset int64
-		n           int
-	}{{sid, 2, 100, 5}, {sid, 1, 0, 5}, {sid, 1, 100, 4}, {v.SessionID("x"), 1, 100, 5}}
-	for _, c := range cases {
-		if _, err := v.OpenChunk(c.sid, c.gen, c.offset, c.n, ct); err == nil {
-			t.Fatalf("chunk accepted with wrong binding %+v", c)
-		}
+	if _, err := v.OpenSecret(v.SecretID("OTHER_TOKEN"), ct); err == nil {
+		t.Fatal("secret opened with wrong id")
 	}
 	other, _ := OpenVault(NewVaultKey())
-	if _, err := other.OpenChunk(sid, 1, 100, 5, ct); err == nil {
-		t.Fatal("chunk opened with another vault")
+	if _, err := other.OpenSecret(sid, ct); err == nil {
+		t.Fatal("secret opened with another vault")
 	}
 }

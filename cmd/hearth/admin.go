@@ -108,7 +108,6 @@ func adminCmd() *cobra.Command {
 			fmt.Printf("storage:   %s\n", st.Storage)
 			fmt.Printf("users:     %d (%d disabled, %d active in the last 30 days)\n", st.Users, st.DisabledUsers, st.ActiveUsers30d)
 			fmt.Printf("devices:   %d active\n", st.Devices)
-			fmt.Printf("sessions:  %d (%d expired), %s\n", st.Sessions, st.ExpiredSessions, bytesString(st.SessionBytes))
 			fmt.Printf("libraries: %s\n", bytesString(st.LibraryBytes))
 			fmt.Printf("teams:     %d, %d package versions (%s)\n", st.Teams, st.Packages, bytesString(st.PackageBytes))
 			if st.PendingDeletes > 0 {
@@ -121,10 +120,10 @@ func adminCmd() *cobra.Command {
 			if err != nil || asJSON {
 				return jsonOrErr(err, printJSON, us)
 			}
-			fmt.Printf("%-32s %-8s %10s %10s %8s %4s  %-14s %s\n", "EMAIL", "STATUS", "USED", "QUOTA", "SESSIONS", "DEV", "LAST SEEN", "CREATED")
+			fmt.Printf("%-32s %-8s %10s %10s %7s %4s  %-14s %s\n", "EMAIL", "STATUS", "USED", "QUOTA", "SECRETS", "DEV", "LAST SEEN", "CREATED")
 			for _, u := range us {
-				fmt.Printf("%-32s %-8s %10s %10s %8d %4d  %-14s %s\n", u.Email, u.Status, bytesString(u.Used()), quotaString(u.QuotaBytes),
-					u.Sessions, u.Devices, ago(u.LastSeen), u.CreatedAt.Format("2006-01-02"))
+				fmt.Printf("%-32s %-8s %10s %10s %7d %4d  %-14s %s\n", u.Email, u.Status, bytesString(u.Used()), quotaString(u.QuotaBytes),
+					u.Secrets, u.Devices, ago(u.LastSeen), u.CreatedAt.Format("2006-01-02"))
 			}
 			return nil
 		})},
@@ -139,7 +138,7 @@ func adminCmd() *cobra.Command {
 			}
 			fmt.Printf("email:     %s\nstatus:    %s\ncreated:   %s\nlast seen: %s\n", u.Email, u.Status, u.CreatedAt.Format(time.DateTime), ago(u.LastSeen))
 			fmt.Printf("used:      %s of %s%s (quota from %s)\n", bytesString(u.Used()), quotaString(u.QuotaBytes), pct, u.QuotaSource)
-			fmt.Printf("  sessions %d (%d expired), %s; library %s; %d secrets, %s\n", u.Sessions, u.Expired, bytesString(u.SessionBytes),
+			fmt.Printf("  library %s; %d secrets, %s\n",
 				bytesString(u.LibraryBytes), u.Secrets, bytesString(u.SecretBytes))
 			fmt.Printf("devices:   %d active\nteams:     %s\n", u.Devices, strings.Join(u.Teams, ", "))
 			return nil
@@ -233,8 +232,8 @@ func deleteUserCmd(with withFn) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return fmt.Errorf("this permanently deletes %s: %d sessions (%s), library and %d secrets; re-run with --yes",
-					a[0], u.Sessions, bytesString(u.SessionBytes), u.Secrets)
+				return fmt.Errorf("this permanently deletes %s: library (%s) and %d secrets (%s); re-run with --yes",
+					a[0], bytesString(u.LibraryBytes), u.Secrets, bytesString(u.SecretBytes))
 			}
 			err := srv.DeleteUser(a[0])
 			if err == nil {

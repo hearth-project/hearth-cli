@@ -86,9 +86,6 @@ struct AdminUser: Decodable, Hashable, Identifiable {
     var admin: Bool?
     var online: [AdminDevice]?
     var id: String { email }
-
-    static func == (a: AdminUser, b: AdminUser) -> Bool { a.email == b.email && a.status == b.status && a.admin == b.admin && a.quota_bytes == b.quota_bytes }
-    func hash(into h: inout Hasher) { h.combine(email) }
 }
 
 struct AdminInvite: Decodable, Hashable, Identifiable {
@@ -125,8 +122,6 @@ struct AuditEntry: Decodable, Hashable, Identifiable {
 }
 
 struct GCResult: Decodable {
-    var expired: Int?
-    var deleted: Int?
     var orphans: Int?
     var orphan_bytes: Int64?
     var orphans_deleted: Int?
@@ -190,12 +185,8 @@ final class AdminStore: ObservableObject {
     /// One admin request. Returns the reply body, or nil after showing the error.
     @discardableResult
     func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, done: String? = nil, reload: Bool = true) async -> Data? {
-        var args = ["app", "admin-call", method, path]
-        if let body, let d = try? JSONSerialization.data(withJSONObject: body), let s = String(data: d, encoding: .utf8) {
-            args.append(s)
-        }
         do {
-            let out = try await HearthCLI.run(args, timeout: 40)
+            let out = try await HearthCLI.callConsole(admin: true, method: method, path: path, body: body)
             if let done { noticeIsError = false; notice = done }
             if reload { await refreshQuietly() }
             return out
@@ -212,10 +203,13 @@ final class AdminStore: ObservableObject {
     }
 }
 
+@MainActor
 enum AdminFmt {
+    private static let isoFormatter = ISO8601DateFormatter()
+
     /// "2026-11-05T17:52:53+08:00" -> unix seconds.
     static func unix(_ iso: String?) -> Int64? {
-        guard let iso, let d = ISO8601DateFormatter().date(from: iso) else { return nil }
+        guard let iso, let d = isoFormatter.date(from: iso) else { return nil }
         return Int64(d.timeIntervalSince1970)
     }
     static func ago(_ iso: String?) -> String {

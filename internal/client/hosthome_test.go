@@ -10,7 +10,10 @@ import (
 // A workspace on a disk several machines mount: the machine that logged in
 // there first owns <ws>/.hearth, the others get <ws>/.hearth/hosts/<host>.
 func TestWorkspaceHomeOnSharedDisk(t *testing.T) {
-	ws := t.TempDir()
+	ws, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	base := filepath.Join(ws, ".hearth")
 	if got := WorkspaceHome(ws); got != base {
 		t.Fatalf("free workspace: %s", got)

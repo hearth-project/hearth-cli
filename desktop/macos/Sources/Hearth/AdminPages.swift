@@ -104,11 +104,7 @@ struct AdminUsersPage: View {
                     }
                 }
             }
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
-                TextField("搜索邮箱", text: $query).textFieldStyle(.plain)
-            }
-            .padding(8).cardSurface(radius: 9)
+            SearchField(placeholder: "搜索邮箱", text: $query, card: true)
             Panel {
                 let rest = shown.filter { $0.status != "pending" }
                 if rest.isEmpty { Text("没有匹配的用户").font(.system(size: 12)).foregroundStyle(.tertiary) }

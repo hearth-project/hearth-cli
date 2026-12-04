@@ -28,9 +28,13 @@ func TestDetect(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 	Detector = func(string, ...string) ([]byte, error) { return nil, errors.New("no nvidia-smi") }
-	t.Setenv("HEARTH_MACHINE", `{"os":"darwin","arch":"arm64"}`)
+	t.Setenv("HEARTH_MACHINE", `{"os":"darwin","arch":"arm64","gpu":"none"}`)
 	if f := Detect(); f.OS != "darwin" || f.Arch != "aarch64" || f.GPU != "" {
 		t.Fatalf("override %+v", f)
+	}
+	t.Setenv("HEARTH_MACHINE", `{"os":"linux","arch":"amd64"}`)
+	if f := Detect(); f.OS != "linux" || f.Arch != "x86_64" || f.GPU != "" {
+		t.Fatalf("linux override %+v", f)
 	}
 }
 

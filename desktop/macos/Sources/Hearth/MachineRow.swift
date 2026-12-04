@@ -142,6 +142,9 @@ struct MachineRow: View {
                 Fact(label: "主机", value: m.name, selectable: true)
                 let f = Words.facts(m)
                 if !f.isEmpty { Fact(label: "系统", value: f) }
+                if m.online, let res = Words.resources(m.resources) {
+                    Fact(label: "资源", value: res)
+                }
                 Fact(label: "状态", value: m.online ? "在线" : "离线 · " + Words.ago(m.last_seen))
                 if !m.isThis, let s = Words.ssh(m.ssh) {
                     Fact(label: "连接", value: s)

@@ -113,12 +113,12 @@ func TestLibrarySyncAcrossMachines(t *testing.T) {
 func TestLibraryCredentialsTravelEncrypted(t *testing.T) {
 	en := newEnv(t)
 	a, b := en.machine("a"), en.machine("b")
-	libWrite(t, a, "recipes/x.toml", "name = \"x\"\napi_key = \"abcd1234efgh5678ijkl\"\n")
+	libWrite(t, a, "config.toml", "[mcp.servers.x]\ncommand = \"x\"\napi_key = \"abcd1234efgh5678ijkl\"\n")
 	var se *SecretsError
 	if _, err := a.LibPush(false); !errors.As(err, &se) || len(se.Findings) != 1 {
-		t.Fatalf("secret in a recipe not blocked: %v", err)
+		t.Fatalf("secret in config not blocked: %v", err)
 	}
-	os.Remove(filepath.Join(LibraryDir(a.Home), "recipes/x.toml"))
+	os.Remove(filepath.Join(LibraryDir(a.Home), "config.toml"))
 	libWrite(t, a, "skills/bos/SKILL.md", "---\nname: bos\ndescription: d\n---\nupload\n")
 	libWrite(t, a, "skills/bos/assets/bos_config/credentials", "[Defaults]\nAk = 0123456789abcdef0123\nSk = fedcba9876543210fedc\n")
 	libWrite(t, a, "skills/bos/assets/private.conf", "anything\n")

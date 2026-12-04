@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -113,8 +114,32 @@ func TestCopyOverTheNetwork(t *testing.T) {
 
 // When the client cannot reach the server, the server dials back.
 func TestReverseConnections(t *testing.T) {
-	if len(LocalAddrs()) == 0 {
+	addrs := LocalAddrs()
+	if len(addrs) == 0 {
 		t.Skip("no non-loopback address")
+	}
+	probe, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probe.Addr().(*net.TCPAddr).Port
+	probeKey := NewKey()
+	go func() {
+		if x, err := Accept(probe, probeKey); err == nil {
+			x.Close()
+		}
+	}()
+	reachable := false
+	for _, a := range addrs {
+		if x, _, err := Dial(net.JoinHostPort(a, strconv.Itoa(port)), probeKey, 500*time.Millisecond); err == nil {
+			x.Close()
+			reachable = true
+			break
+		}
+	}
+	probe.Close()
+	if !reachable {
+		t.Skip("local non-loopback addresses are not self-dialable in this environment")
 	}
 	t.Setenv("HEARTH_XFER_VIA", "reverse")
 	src := filepath.Join(t.TempDir(), "model")

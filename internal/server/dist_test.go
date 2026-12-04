@@ -166,9 +166,18 @@ func TestInstallerPicksPlatformBuild(t *testing.T) {
 		os.WriteFile(p, []byte("#!/bin/sh\necho \"ran "+name+" $*\"\n"), 0o755)
 		return p
 	}
-	own := fake("hearth-" + runtime.GOOS + "-" + runtime.GOARCH)
-	fake("hearth-linux-arm64")
-	fake("hearth-darwin-arm64")
+	ownName := "hearth-" + runtime.GOOS + "-" + runtime.GOARCH
+	own := fake(ownName)
+	added := 1
+	for _, plat := range []string{"hearth-darwin-arm64", "hearth-linux-arm64", "hearth-linux-amd64"} {
+		if added == 3 {
+			break
+		}
+		if plat != ownName {
+			fake(plat)
+			added++
+		}
+	}
 	os.WriteFile(filepath.Join(dist, "hearth-windows-amd64.exe"), []byte("x"), 0o755)    // ignored
 	os.WriteFile(filepath.Join(dist, "hearth-menubar-darwin.zip"), []byte("app"), 0o644) // an app, not a platform
 	var h http.Handler

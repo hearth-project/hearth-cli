@@ -33,9 +33,7 @@ func EnsureUserConfig(home string) (bool, error) {
 	if err := os.MkdirAll(lib.Root, 0o755); err != nil {
 		return false, err
 	}
-	// Fold the old files into an empty config first: the starter template
-	// already lists every backup category, which would otherwise hide the
-	// user's old exclusions.
+	// Fold any old per-feature files into an empty config first.
 	c := library.Config{}
 	changed, err := migrateLegacy(home, &c)
 	if err != nil {
@@ -125,18 +123,6 @@ func migrateLegacy(home string, c *library.Config) (bool, error) {
 	del("backup.conf")
 	del("learn-ignore.json")
 	del("tools.json")
-
-	// Uncommitted-work snapshots were dropped: their settings go.
-	if c.Workspaces != nil {
-		c.Workspaces = nil
-		changed = true
-	}
-	if c.Backup != nil {
-		if _, ok := c.Backup.Categories["wip"]; ok {
-			delete(c.Backup.Categories, "wip")
-			changed = true
-		}
-	}
 	del("workspaces.json")
 
 	if !usageSet(c) {
@@ -166,31 +152,6 @@ func migrateLegacy(home string, c *library.Config) (bool, error) {
 		}
 	}
 	return changed, nil
-}
-
-// backupRules converts the old line format into config.toml's
-// include/exclude lists. Categories are on by default, so plain "@x" lines
-// need no entry.
-func backupRules(text string) (include, exclude []string, categories map[string]bool) {
-	categories = map[string]bool{}
-	for _, raw := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(raw)
-		if i := strings.Index(line, " #"); i >= 0 {
-			line = strings.TrimSpace(line[:i])
-		}
-		switch {
-		case line == "" || strings.HasPrefix(line, "#"):
-		case strings.HasPrefix(line, "!@"):
-			categories[strings.TrimPrefix(line, "!@")] = false
-		case strings.HasPrefix(line, "@"):
-			categories[strings.TrimPrefix(line, "@")] = true
-		case strings.HasPrefix(line, "!"):
-			exclude = append(exclude, line[1:])
-		default:
-			include = append(include, line)
-		}
-	}
-	return
 }
 
 // AddResident keeps newly added skills in the agents' own skill lists: a

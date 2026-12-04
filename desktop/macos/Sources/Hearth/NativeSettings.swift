@@ -123,18 +123,8 @@ struct MySettingsPage: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
-                TextField("搜索 skill", text: $query).textFieldStyle(.plain)
-                if !query.isEmpty {
-                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(.tertiary)
-                }
-            }
-            .font(.system(size: 12))
-            .padding(.horizontal, 8).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.primary.opacity(0.05)))
-            .frame(maxWidth: 260)
+            SearchField(placeholder: "搜索 skill", text: $query)
+                .frame(maxWidth: 260)
             Picker("", selection: $filter) {
                 Text("全部").tag(Filter.all)
                 Text("已选 \(picked.count)").tag(Filter.picked)
