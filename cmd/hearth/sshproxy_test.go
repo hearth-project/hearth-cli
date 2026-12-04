@@ -74,6 +74,11 @@ func TestSSHConfigRoutes(t *testing.T) {
 	}
 	ids := func() ([]string, error) { return []string{"direct", "viaRelay", "self", "both"}, nil }
 	r := sshConfigRoutes(home, "self", eps, ids, true)
+	for i, want := range []string{"direct", "relay", "unreachable", "", "direct"} {
+		if got := r[i].mapRoute(); got != want {
+			t.Errorf("%s: map route %q, want %q", eps[i].DeviceID, got, want)
+		}
+	}
 	for i, want := range []bool{false, true, false, false, false} {
 		if got := r[i].proxy != ""; got != want {
 			t.Errorf("%s: ProxyCommand = %q, want one: %v", eps[i].DeviceID, r[i].proxy, want)
@@ -100,6 +105,9 @@ func TestSSHConfigRoutes(t *testing.T) {
 
 	// The relay's list is unknown: nothing changes.
 	for i, x := range sshConfigRoutes(home, "self", eps, func() ([]string, error) { return nil, errors.New("down") }, true) {
+		if !x.direct && x.mapRoute() != "" {
+			t.Fatalf("%s: unknown relay availability produced a route", eps[i].DeviceID)
+		}
 		if x.proxy != "" || x.skip {
 			t.Errorf("%s: ProxyCommand or skipped with the relay list unknown", eps[i].DeviceID)
 		}

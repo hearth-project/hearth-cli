@@ -138,10 +138,17 @@ enum Words {
         }
     }
 
-    static func ssh(_ s: String?) -> String? {
-        switch s {
-        case "ok": return "SSH 直连可用"
-        case "blocked": return "SSH 经由中继可用"
+    static func ssh(_ machine: Machine) -> String? {
+        if !machine.online { return "离线" }
+        switch machine.ssh_route {
+        case "direct": return "SSH 直连可用"
+        case "relay": return "SSH 经由中继可用"
+        case "unreachable": return "本机无法连接"
+        default: break
+        }
+        switch machine.ssh {
+        case "ok": return "SSH 就绪 · 路径未知"
+        case "blocked": return "服务端直连受限 · 本机路径未知"
         case "down": return "SSH 不通"
         case "off": return "SSH 已关闭"
         case "checking": return "SSH 检查中"

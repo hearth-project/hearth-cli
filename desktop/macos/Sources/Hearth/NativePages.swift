@@ -4,6 +4,7 @@ struct MachinesPage: View {
     @ObservedObject var store: MachineStore
     @ObservedObject var portal: PortalStore
 
+    @AppStorage("machines.showConnectionMap") private var showMap = true
     @State private var expanded: String?
     @State private var query = ""
     @State private var selectedTag: String? = nil
@@ -34,6 +35,15 @@ struct MachinesPage: View {
     var body: some View {
         PageScroll(title: "机器", trailing: store.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) }) {
             HStack(spacing: 10) {
+                Picker("机器视图", selection: $showMap) {
+                    Label("地图", systemImage: "point.3.connected.trianglepath.dotted").tag(true)
+                    Label("列表", systemImage: "list.bullet").tag(false)
+                }
+                .pickerStyle(.segmented).labelsHidden().frame(width: 130)
+
+                SearchField(placeholder: "搜索机器名或标签", text: $query)
+                    .frame(maxWidth: 230)
+                Spacer(minLength: 4)
                 Button {
                     copying = true
                     Task {
@@ -46,11 +56,6 @@ struct MachinesPage: View {
                 }
                 .modifier(PrimaryButton())
                 .disabled(copying)
-
-                Spacer()
-
-                SearchField(placeholder: "搜索机器名或标签", text: $query)
-                    .frame(maxWidth: 230)
             }
 
             if !store.allTags.isEmpty {
@@ -74,9 +79,15 @@ struct MachinesPage: View {
                 Panel {
                     Text("没有匹配的机器").font(.system(size: 12)).foregroundStyle(.tertiary)
                 }
+            } else if showMap {
+                MachineMap(machines: all, local: store.list?.machines.first(where: \.isThis), selected: $expanded)
+                if let machine = all.first(where: { $0.id == expanded }) {
+                    group("机器详情", [machine])
+                }
+            } else {
+                group("在线", all.filter(\.online))
+                group("离线", all.filter { !$0.online })
             }
-            group("在线", all.filter(\.online))
-            group("离线", all.filter { !$0.online })
         }
         .confirmationDialog("移除这台机器？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { m in
             Button("移除 \(m.title)", role: .destructive) {

@@ -6,6 +6,8 @@
 
 ## 1. 状态
 
+macOS 控制台的机器页可切换地图和列表。地图用当前 Mac 的探测结果标记 SSH 直连和中继；旧 CLI 没有提供路径时显示「路径未知」。
+
 ```bash
 hearth status                 # 一屏看全：登录、后台同步（上次检查/上传/错误）、存储、agent、library、下一步
 hearth status --json          # 同上，给脚本 / agent 用

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- macOS: switch between a machine list and a connection map showing locally probed SSH and relay routes.
+
 - Bind credentials to individual skills, preserve tokens for skipped MCP imports, and fetch credential values on demand. macOS logins use Keychain, and logout reports device revocation and temporary credential cleanup.
 
 - macOS app: remove the inline Terminal SSH and Copy SSH buttons from expanded machine details, and hide the action row when no removal action is available.

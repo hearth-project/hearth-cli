@@ -6,6 +6,8 @@ Every command takes `--help`; the full list is in the [CLI reference](../cli.md)
 
 ## 1. Status
 
+The macOS Machines page switches between a map and a list. Route labels reflect reachability from this Mac. With an older CLI, the app shows an unknown route.
+
 ```bash
 hearth status                 # one screen: login, background sync (last check / upload / error), storage, agents, library, next steps
 hearth status --json          # the same for scripts and agents

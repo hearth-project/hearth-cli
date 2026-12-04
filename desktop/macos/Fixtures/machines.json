@@ -36,6 +36,7 @@
       "env": "ok",
       "problems": [],
       "ssh": "ok",
+      "ssh_route": "direct",
       "ssh_addr": "10.0.0.7:8022"
     },
     {
