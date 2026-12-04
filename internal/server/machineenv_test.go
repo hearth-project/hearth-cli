@@ -7,80 +7,35 @@ import (
 	"time"
 )
 
-func TestBehind(t *testing.T) {
-	rel := []string{"0.165.0", "0.164.0", "0.163.0", "0.162.1"}
-	if l, n, more := behind(rel, "codex-cli 0.163.0"); l != "0.165.0" || n != 2 || more {
-		t.Fatalf("%s %d %v", l, n, more)
-	}
-	if _, n, _ := behind(rel, "0.166.0-alpha"); n != 0 {
-		t.Fatalf("newer counted behind: %d", n)
-	}
-	if _, n, more := behind(rel, "0.100.0"); n != 4 || !more {
-		t.Fatalf("older than the list: %d %v", n, more)
-	}
-}
-
-func TestMachineEnv(t *testing.T) {
-	s := &Server{versions: newToolVersions()}
-	s.versions.set("codex", []string{"0.165.0", "0.164.0", "0.163.0"})
-	health := `{"checked_at":1,"agents":{"codex":{"enabled":true,"installed":true,"ready":true}},
-	 "tools":{"codex":{"expected":true,"installed":true,"version":"0.163.0"},
-	          "claude":{"expected":true,"installed":false},"node":{"expected":false,"installed":true,"version":"24.4.1"}}}`
+// Legacy tool and agent installation reports (codex, codex-mixin, claude, node)
+// are ignored; machine health only evaluates SSH reachability and Hearth version.
+func TestMachineEnvIgnoresAgentAndToolChecks(t *testing.T) {
+	s := &Server{}
+	health := `{"checked_at":1,
+	 "agents":{"codex":{"enabled":true,"installed":false,"ready":false},
+	           "claude":{"enabled":true,"installed":true,"ready":false}},
+	 "tools":{"codex":{"expected":true,"installed":false},
+	          "codex-mixin":{"expected":true,"installed":false,"ok":false,"detail":"down"},
+	          "claude":{"expected":true,"installed":true,"version":"2.1.293","ok":false},
+	          "node":{"expected":true,"installed":true,"version":"18.0.0"}}}`
 	env := s.machineEnv(health, "", "", "")
-	if env.Status != "warn" {
-		t.Fatalf("status %s", env.Status)
-	}
-	codes := map[string]EnvProblem{}
-	for _, p := range env.Problems {
-		codes[p.Code+":"+p.Tool] = p
-	}
-	if p := codes["outdated:codex"]; p.Behind != 2 || p.Latest != "0.165.0" {
-		t.Fatalf("codex outdated: %+v", p)
-	}
-	if _, ok := codes["missing:claude"]; !ok {
-		t.Fatalf("missing missing:claude in %+v", env.Problems)
+	if env.Status != "ok" || len(env.Problems) != 0 {
+		t.Fatalf("expected ok with no tool/agent problems, got %+v", env)
 	}
 	if s.machineEnv("{}", "", "", "").Status != "unknown" {
 		t.Fatal("no report is unknown")
 	}
-	ok := s.machineEnv(`{"checked_at":1,"tools":{"codex":{"expected":true,"installed":true,"version":"0.165.0"}}}`, "", "", "")
-	if ok.Status != "ok" || len(ok.Problems) != 0 {
-		t.Fatalf("%+v", ok)
-	}
 }
 
-// Tools of agents the user does not work with are not judged.
-func TestMachineEnvUnusedAgents(t *testing.T) {
-	s := &Server{versions: newToolVersions()}
-	s.versions.set("claude", []string{"2.1.314", "2.1.313", "2.1.293"})
-	s.versions.set("codex", []string{"0.166.0", "0.165.0"})
-	env := s.machineEnv(`{"checked_at":1,
-	 "agents":{"claude":{"enabled":true,"installed":true,"used":false},"codex":{"enabled":true,"installed":true,"ready":true,"used":true}},
-	 "tools":{"claude":{"installed":true,"version":"2.1.293","ok":false},"codex":{"expected":true,"installed":true,"version":"0.165.0"}}}`, "", "", "")
-	for _, p := range env.Problems {
-		if p.Tool == "claude" {
-			t.Fatalf("unused claude judged: %+v", p)
-		}
-	}
-	if len(env.Problems) != 1 || env.Problems[0].Code != "outdated" || env.Problems[0].Tool != "codex" {
-		t.Fatalf("%+v", env.Problems)
-	}
-}
-
-// A missing tool is a thing to do (amber), not a fault; SSH that does not
-// answer is one (red); the server's own reachability check runs in the
-// background.
+// SSH that does not answer is an error (red); the server's own reachability
+// check runs in the background.
 func TestMachineEnvSSHAndLevels(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	s := &Server{versions: newToolVersions(), cfg: Config{Now: func() time.Time { return now }}}
+	s := &Server{cfg: Config{Now: func() time.Time { return now }}}
 	at := strconv.FormatInt(now.Unix(), 10)
 	env := s.machineEnv(`{"checked_at":`+at+`,"tools":{"codex":{"expected":true,"installed":false}},
 	 "ssh":{"on":true,"running":false,"address":"127.0.0.1","port":1,"answers":false,"detail":"sshd not found"}}`, "", "", "")
-	codes := map[string]string{}
-	for _, p := range env.Problems {
-		codes[p.Code] = p.Level
-	}
-	if codes["missing"] != "warn" || codes["ssh_down"] != "error" || env.SSH.Status != "down" {
+	if len(env.Problems) != 1 || env.Problems[0].Code != "ssh_down" || env.Problems[0].Level != "error" || env.SSH.Status != "down" {
 		t.Fatalf("%+v %+v", env.Problems, env.SSH)
 	}
 	// Answers locally: the server checks it can reach it too.
@@ -127,7 +82,7 @@ func TestMachineEnvSSHAndLevels(t *testing.T) {
 // not listen on is behind NAT.
 func TestMachineEnvSSHAddresses(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	s := &Server{versions: newToolVersions(), cfg: Config{Now: func() time.Time { return now }}}
+	s := &Server{cfg: Config{Now: func() time.Time { return now }}}
 	at := strconv.FormatInt(now.Unix(), 10)
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -175,7 +130,7 @@ func TestMachineEnvSSHAddresses(t *testing.T) {
 // relay connection is reachable by every device: no ssh problem is raised.
 func TestMachineEnvSSHRelayConnected(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	s := &Server{versions: newToolVersions(), relay: newRelayHub(), cfg: Config{Now: func() time.Time { return now }}}
+	s := &Server{relay: newRelayHub(), cfg: Config{Now: func() time.Time { return now }}}
 	at := strconv.FormatInt(now.Unix(), 10)
 	// 127.0.0.1:1 refuses connections, so the direct probe fails.
 	rep := `{"checked_at":` + at + `,"ssh":{"on":true,"running":true,"address":"127.0.0.1","port":1,"answers":true,"key_ok":true}}`

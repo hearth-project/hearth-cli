@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/hearth-project/hearth-cli/internal/api"
@@ -122,7 +123,7 @@ func (s *Server) authed(h http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusUnauthorized, "missing token")
 			return
 		}
-		uid, did, err := s.auth.check(s, tokenHash(tok))
+		uid, did, exp, err := s.auth.check(s, tokenHash(tok))
 		if errors.Is(err, errNotFound) {
 			if s.st.tokenRemoved(tokenHash(tok), s.now()) {
 				// The owner removed this machine: tell it, so the client
@@ -135,6 +136,9 @@ func (s *Server) authed(h http.HandlerFunc) http.HandlerFunc {
 		} else if err != nil {
 			s.writeStoreErr(w, err)
 			return
+		}
+		if exp > 0 {
+			w.Header().Set(api.HeaderTokenExpires, strconv.FormatInt(exp, 10))
 		}
 		s.activity.device(did, r.Header.Get(api.HeaderClientVersion), clientIP(r))
 		ctx := context.WithValue(context.WithValue(r.Context(), ctxUser, uid), ctxDevice, did)

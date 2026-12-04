@@ -277,7 +277,7 @@ func libMCPInstallCmd() *cobra.Command {
 				return err
 			}
 			if len(done) == 0 {
-				fmt.Println("no Codex, Claude Code, or AGY installation found; nothing to register")
+				fmt.Println("no Codex, DuCX, Claude Code (ducc), or AGY installation found; nothing to register")
 			}
 			return nil
 		},
@@ -306,13 +306,14 @@ func installSkillMCP(quiet bool) ([]string, error) {
 	}
 	agents := []ag{
 		{"codex", codexAdd, []string{"mcp", "remove", "hearth"}},
+		{"ducx", codexAdd, []string{"mcp", "remove", "hearth"}},
 		// add-json: claude's -e takes several values and swallowed the
 		// server name after it ("Invalid environment variable format: hearth").
 		{"claude", []string{"mcp", "add-json", "--scope", "user", "hearth", claudeMCPJSON(exe)}, []string{"mcp", "remove", "hearth", "--scope", "user"}},
 	}
 	var done []string
 	for _, a := range agents {
-		bin, err := client.LookTool(a.name)
+		bin, err := client.LookAgentCLI(a.name)
 		if err != nil {
 			if !quiet {
 				fmt.Printf("%-6s not installed, skipped\n", a.name)

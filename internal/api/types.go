@@ -19,7 +19,8 @@ const (
 
 	HeaderLibraryVersion = "X-Hearth-Library-Version"
 	HeaderLibrarySHA256  = "X-Hearth-Library-Sha256"
-	HeaderDescription    = "X-Hearth-Description" // URL-encoded
+	HeaderDescription    = "X-Hearth-Description"   // URL-encoded
+	HeaderTokenExpires   = "X-Hearth-Token-Expires" // unix seconds; updated sliding expiry
 )
 
 // MaxLibraryBytes bounds one compressed library bundle.

@@ -102,7 +102,7 @@ curl -fsSL -k https://<server>:8787/install.sh | sh -s -- --invite <code>    # f
 
 `-k` is only for the first download from a self-signed server; after that the client trusts exactly that server's certificate. On a Mac the same command also installs the menu bar app (`--no-app` or `HEARTH_NO_APP=1` skips it).
 
-The installer puts `hearth` in `~/.local/bin`, adds the `hearth` skill to Codex / Claude Code / AGY / Comate, asks for your master password and working directory, and starts SSH (with automatic WebSocket relay) and background sync; pass `--full` to also restore credentials and render all enabled agents immediately.
+The installer puts `hearth` in `~/.local/bin`, adds the `hearth` skill to Codex / DuCX / Claude Code (ducc) / AGY / Comate, assigns the default machine name from the lowercased hostname automatically, and starts SSH (with automatic WebSocket relay) and background sync; pass `--full` to also restore credentials and render all enabled agents immediately.
 
 A new account prints a **recovery key** once. Keep it offline; it lets you recover if you forget the password. Never paste the password or the key into a chat.
 
@@ -133,7 +133,8 @@ hearth ssh job logs h800-01 <job-id> --tail 100    # read tail or incremental --
 hearth ssh job stop h800-01 <job-id>               # stop a running background job
 hearth forward h800-01 6006:6006                   # port forwarding over direct SSH or relay (--reverse supported)
 hearth cp ./ckpt h800-01:/data/                    # parallel encrypted file transfer
-hearth lib mcp-install                             # register hearth MCP in Codex, Claude Code, and AGY
+hearth self-update --all                           # upgrade all online machines concurrently (relay-safe restart)
+hearth lib mcp-install                             # register hearth MCP in Codex, DuCX, Claude Code (ducc), and AGY
 hearth config --edit                               # every setting in one synced file
 ```
 
@@ -158,9 +159,9 @@ Every step in detail: [Quick start guide](docs/en/quickstart.md).
 
 ## Agent support
 
-| Capability | Codex | Claude Code | AGY (Antigravity) | Comate |
+| Capability | Codex / DuCX | Claude Code (incl. ducc) | AGY (Antigravity) | Comate |
 | --- | :---: | :---: | :---: | :---: |
-| centralized skills rendered (symlinks) | ✅ | ✅ | ✅ | ✅ |
+| centralized skills rendered (symlinks) | ✅ (`~/.codex` / `~/.baidu-cx`) | ✅ (`~/.claude`) | ✅ (`~/.gemini/antigravity`) | ✅ |
 | agents and instruction files rendered | ✅ | ✅ | — | — |
 | auto-register `hearth` MCP (skills + remote control) | ✅ | ✅ | ✅ (`mcp_config.json`) | manual |
 | project-local skill directory search | `.codex/skills`, `.agents/skills` | `.claude/skills` | `.agent/skills` | — |

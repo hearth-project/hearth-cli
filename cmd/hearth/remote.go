@@ -224,8 +224,16 @@ func listMachinesSummary(_ context.Context, e *client.Engine, onlineOnly bool, t
 		if resSummary != "" {
 			resPart = " | res: " + resSummary
 		}
-		fmt.Fprintf(&b, "- %s (%s)%s | %s | %s | hw: %s%s%s | workspace: %s | id: %s\n",
-			alias, d.Name, selfTag, state, sshInfo, deviceHardwareSummary(d), tagPart, resPart, ws, d.ID[:min(8, len(d.ID))])
+		toolsSummary := client.FormatToolsMap(d.Health["tools"])
+		if toolsSummary == "" && isSelf {
+			toolsSummary = client.FormatTools(client.ProbeLocalTools())
+		}
+		toolsPart := ""
+		if toolsSummary != "" {
+			toolsPart = " | tools: " + toolsSummary
+		}
+		fmt.Fprintf(&b, "- %s (%s)%s | %s | %s | hw: %s%s%s%s | workspace: %s | id: %s\n",
+			alias, d.Name, selfTag, state, sshInfo, deviceHardwareSummary(d), tagPart, resPart, toolsPart, ws, d.ID[:min(8, len(d.ID))])
 	}
 	if count == 0 {
 		if tag != "" {

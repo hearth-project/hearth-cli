@@ -150,7 +150,7 @@ struct LibraryPage: View {
     @State private var selectedIDs: Set<String> = []
     @State private var sharing = false
 
-    private let supportedAgents = ["Codex", "Claude Code", "AGY", "Comate"]
+    private let supportedAgents = ["Codex", "DuCX", "Claude Code", "AGY", "Comate"]
 
     var body: some View {
         PageScroll(title: "技能与 Agent", trailing: portal.library.map { "资源库 v\($0.version)" }) {

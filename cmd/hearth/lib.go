@@ -19,7 +19,7 @@ func libCmd() *cobra.Command {
 	var from string
 	var overwrite bool
 	imp := &cobra.Command{
-		Use:   "import codex|claude|agy|comate",
+		Use:   "import codex|ducx|claude|agy|comate",
 		Short: "Copy an agent's existing skills, agents and instructions into the library",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -205,6 +205,10 @@ func pickTarget(name, from string) (library.Target, error) {
 			switch name {
 			case "codex":
 				return library.CodexTarget(abs), nil
+			case "ducx":
+				return library.DucxTarget(abs), nil
+			case "agy":
+				return library.AGYTarget(abs), nil
 			case "comate":
 				return library.ComateTarget(abs), nil
 			}
@@ -212,7 +216,7 @@ func pickTarget(name, from string) (library.Target, error) {
 		}
 		return t, nil
 	}
-	return library.Target{}, fmt.Errorf("unknown agent %q (want codex, claude or comate)", name)
+	return library.Target{}, fmt.Errorf("unknown agent %q (want codex, ducx, claude, agy or comate)", name)
 }
 
 // verboseActions prints every rendered item (HEARTH_VERBOSE=1 or -v
@@ -274,6 +278,12 @@ func printActions(acts []library.Action) {
 
 // agentOfPath names the agent directory a rendered path belongs to.
 func agentOfPath(p string) string {
+	if strings.Contains(p, "/.baidu-cx/") {
+		return "ducx"
+	}
+	if strings.Contains(p, "/.gemini/antigravity/") {
+		return "agy"
+	}
 	for _, a := range []string{"codex", "claude", "comate"} {
 		if strings.Contains(p, "/."+a+"/") || strings.Contains(p, "/."+a+"-") {
 			return a

@@ -27,12 +27,14 @@
           {"index": 1, "name": "NVIDIA H100", "util_pct": 76, "mem_used_mb": 61440, "mem_total_mb": 81920}
         ]
       },
+      "tools": {
+        "ducc": {"installed": true, "version": "2.1.322.3"},
+        "ducx": {"installed": false},
+        "agy": {"installed": false}
+      },
       "version": "0.2.0",
-      "env": "warn",
-      "problems": [
-        {"code": "outdated", "level": "warn", "tool": "codex", "have": "0.162.1", "latest": "0.166.0", "behind": 4, "text": "codex 4 behind (0.162.1 → 0.166.0)"},
-        {"code": "missing", "level": "warn", "tool": "claude", "text": "claude not installed"}
-      ],
+      "env": "ok",
+      "problems": [],
       "ssh": "ok",
       "ssh_addr": "10.0.0.7:8022"
     },
@@ -56,6 +58,11 @@
         "mem_total_mb": 16384,
         "mem_avail_mb": 12288,
         "disk_free_gb": 673
+      },
+      "tools": {
+        "ducc": {"installed": true, "version": "2.1.322.3"},
+        "ducx": {"installed": true, "version": "10.172.0.2"},
+        "agy": {"installed": true, "version": "1.5.23"}
       },
       "version": "0.2.0",
       "env": "ok",
@@ -97,7 +104,7 @@
       "version": "0.1.8",
       "env": "warn",
       "problems": [
-        {"code": "missing", "level": "warn", "tool": "codex", "text": "codex not installed"}
+        {"code": "hearth", "level": "warn", "tool": "hearth", "have": "0.1.8", "latest": "0.2.0", "text": "hearth 0.1.8 → 0.2.0"}
       ],
       "ssh": "stale"
     }

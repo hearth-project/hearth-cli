@@ -102,7 +102,7 @@ curl -fsSL -k https://<服务器>:8787/install.sh | sh -s -- --invite <邀请码
 
 `-k` 只用于第一次从自签名服务器下载；之后客户端只信任这台服务器的证书。在 Mac 上，这条命令还会装上菜单栏小程序（`--no-app` 或 `HEARTH_NO_APP=1` 跳过）。
 
-安装脚本会把 `hearth` 装到 `~/.local/bin`，给 Codex / Claude Code / AGY / Comate 装上 `hearth` skill，询问主密码和这台机器的工作目录，然后启动 SSH（含自动中转）和后台同步；`--full` 可立即恢复凭证并渲染所有启用 agent 的 skills 与 MCP：
+安装脚本会把 `hearth` 装到 `~/.local/bin`，给 Codex / DuCX / Claude Code (ducc) / AGY / Comate 装上 `hearth` skill，输入主密码后自动按小写主机名命名、启用 SSH（含自动中转）并启动后台同步；`--full` 可立即恢复凭证并渲染所有启用 agent 的 skills 与 MCP：
 
 ```text
 Downloading hearth for linux-amd64 ... done
@@ -115,28 +115,15 @@ This sets up gpu-node-13 (linux x86_64, 8 x NVIDIA H800) from your other machine
   account     you@example.com
   password
   login       signed in
-
-What should this machine be called?
-The name is shown in your machine list and is its SSH host name.
-Give it the name of an offline machine to continue that one (its workspace).
-
-[h800-gpu-node-13] >>>
-
-Where do you work on this machine?
-Hearth keeps this machine's state and your agents' homes there.
-The directory below is where gpu-node-12 (GPU h800) works.
-
-[/data/you] >>>
+  name        gpu-node-13 (rename: hearth device rename or Hearth.app)
 
 Setting up this machine ... done
 
-  name        h800-gpu-node-13 (gpu-node-13)
-  workspace   /data/you
-  library     42 skills and 3 agents
+  library     skills on demand (hearth agents pull <agent> or hearth setup --full)
   sync        on, in the background
-  ssh         h800-gpu-node-13 (10.0.0.13:8022)
+  ssh         gpu-node-13 (10.0.0.13:8022)
 
-Hearth is ready on h800-gpu-node-13.
+Hearth is ready on gpu-node-13.
 ```
 
 新账号会打印一次**恢复密钥**，请离线保存（例如密码管理器），忘记主密码时可用它找回。不要把主密码或恢复密钥贴到任何对话里。
@@ -168,7 +155,8 @@ hearth ssh job logs h800-01 <job-id> --tail 100    # 查看后台任务日志（
 hearth ssh job stop h800-01 <job-id>               # 停止后台任务
 hearth forward h800-01 6006:6006                   # 端口转发（直连或自动走 WebSocket 中转，支持 --reverse）
 hearth cp ./ckpt h800-01:/data/                    # 机器间并行加密传输文件
-hearth lib mcp-install                             # 为 Codex / Claude Code / AGY 注册 hearth MCP
+hearth self-update --all                           # 并发升级所有在线机器（中继 SSH 安全重启）
+hearth lib mcp-install                             # 为 Codex / DuCX / Claude Code (ducc) / AGY 注册 hearth MCP
 hearth config --edit                               # 所有配置都在这一个文件里
 ```
 
@@ -193,14 +181,14 @@ hearth config --edit                               # 所有配置都在这一个
 
 ## Agent 支持情况
 
-| 能力 | Codex | Claude Code | AGY (Antigravity) | Comate |
+| 能力 | Codex / DuCX | Claude Code (含 ducc) | AGY (Antigravity) | Comate |
 | --- | :---: | :---: | :---: | :---: |
-| 中心化渲染 Skills（软链接） | ✅ | ✅ | ✅ | ✅ |
+| 中心化渲染 Skills（软链接） | ✅ (`~/.codex` / `~/.baidu-cx`) | ✅ (`~/.claude`) | ✅ (`~/.gemini/antigravity`) | ✅ |
 | 渲染 Agents 和指令文件 | ✅ | ✅ | — | — |
 | 自动注册 `hearth` MCP（Skills 检索 + 多机控制） | ✅ | ✅ | ✅ (`mcp_config.json`) | 手动配置 |
 | 扫描项目级 skills 目录 | `.codex/skills`, `.agents/skills` | `.claude/skills` | `.agent/skills` | — |
 | 自动安装 `hearth` skill | ✅ | ✅ | ✅ | ✅ |
-| 订阅 OAuth 登录文件跨机同步 | ❌（ intentionally 禁用，防封号） | ❌（intentionally 禁用，防封号） | ❌（每机独立登录） | — |
+| 订阅 OAuth 登录文件跨机同步 | ❌（刻意禁用，防封号） | ❌（刻意禁用，防封号） | ❌（每机独立登录） | — |
 
 `hearth agents list` 查看本机启用状态与支持列表。接入新的 agent 见 [Agent 接入](docs/zh/agent-integration.md)。
 

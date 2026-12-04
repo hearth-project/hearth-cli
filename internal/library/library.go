@@ -118,6 +118,20 @@ func CodexTarget(root string) Target {
 	return Target{Name: "codex", Root: root, agentExt: ".toml", instrFile: "AGENTS.md"}
 }
 
+// DucxTarget renders into a Baidu Codex (ducx) home (~/.baidu-cx or $DUCX_HOME).
+func DucxTarget(root string) Target {
+	return Target{Name: "ducx", Root: root, agentExt: ".toml", instrFile: "AGENTS.md"}
+}
+
+// DucxRoot returns ducx's config directory ($DUCX_HOME, else ~/.baidu-cx).
+func DucxRoot() string {
+	if d := os.Getenv("DUCX_HOME"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".baidu-cx")
+}
+
 // ClaudeTarget renders into a Claude Code config dir (or a project's .claude).
 func ClaudeTarget(root string) Target {
 	return Target{Name: "claude", Root: root, agentExt: ".md", instrFile: "CLAUDE.md"}
@@ -172,7 +186,7 @@ func DefaultTargets() []Target {
 	if comate == "" {
 		comate = home
 	}
-	return []Target{CodexTarget(codex), ClaudeTarget(claude), AGYTarget(AGYRoot()), ComateTarget(filepath.Join(comate, ".comate"))}
+	return []Target{CodexTarget(codex), DucxTarget(DucxRoot()), ClaudeTarget(claude), AGYTarget(AGYRoot()), ComateTarget(filepath.Join(comate, ".comate"))}
 }
 
 const (
@@ -184,7 +198,7 @@ const (
 // the target cannot represent.
 func (t Target) renderAgent(a *Agent) ([]byte, []string, error) {
 	switch t.Name {
-	case "codex":
+	case "codex", "ducx":
 		b, err := RenderCodexAgent(a, codexHeader)
 		return b, ignored("x-claude", a.Claude), err
 	case "claude":

@@ -59,61 +59,37 @@ func sshAnswers(hostport string) bool {
 	return err == nil && strings.HasPrefix(line, "SSH-")
 }
 
-// The environment check of a machine, from its latest health report (sent
-// with the heartbeat) and the latest tool releases: what it lacks compared
-// with the client setup guide. Shown in the console and by `hearth machine`.
+// The health check of a machine, from its latest health report (sent with the
+// heartbeat): SSH reachability and whether the Hearth client is up to date.
+// Shown in the Hearth app and by `hearth machine`.
 
-// EnvProblem is one finding. Code says what it is; the console words it.
+// EnvProblem is one finding. Code says what it is; the CLI and app word it.
 type EnvProblem struct {
-	Level  string   `json:"level"` // error, warn
-	Code   string   `json:"code"`  // missing, outdated, doctor, integration, node, steps, hearth, ssh_down, ssh_hostkey, ssh_blocked, ssh_nat
-	Tool   string   `json:"tool,omitempty"`
-	Have   string   `json:"have,omitempty"`
-	Latest string   `json:"latest,omitempty"`
-	Behind int      `json:"behind,omitempty"`
-	More   bool     `json:"more,omitempty"` // at least Behind
-	Detail string   `json:"detail,omitempty"`
-	Steps  []string `json:"steps,omitempty"`
+	Level  string `json:"level"` // error, warn
+	Code   string `json:"code"`  // hearth, ssh_down, ssh_hostkey, ssh_blocked, ssh_nat
+	Tool   string `json:"tool,omitempty"`
+	Have   string `json:"have,omitempty"`
+	Latest string `json:"latest,omitempty"`
+	Detail string `json:"detail,omitempty"`
 }
 
-// MachineEnv is a machine's environment check.
+// MachineEnv is a machine's health check.
 type MachineEnv struct {
 	Status    string       `json:"status"` // ok, warn, error, unknown
 	Problems  []EnvProblem `json:"problems"`
-	Tools     []EnvTool    `json:"tools,omitempty"`
 	SSH       *EnvSSH      `json:"ssh,omitempty"`
 	CheckedAt int64        `json:"checked_at,omitempty"`
 }
 
 // EnvSSH says whether the user's devices can SSH into the machine.
 type EnvSSH struct {
-	Status  string `json:"status"` // ok, off, down, blocked (the machine answers itself, the server cannot reach it), checking
+	Status  string `json:"status"` // ok, off, down, blocked (the machine answers itself, the server cannot reach it), checking, stale
 	Address string `json:"address,omitempty"`
 	Port    int    `json:"port,omitempty"`
 	Detail  string `json:"detail,omitempty"`
 }
 
-// EnvTool is one tool row of the check.
-type EnvTool struct {
-	Name      string `json:"name"`
-	Installed bool   `json:"installed"`
-	Version   string `json:"version,omitempty"`
-	Latest    string `json:"latest,omitempty"`
-	Expected  bool   `json:"expected"`
-}
-
 type reportedHealth struct {
-	Agents map[string]struct {
-		Enabled, Installed, Ready bool
-		Used                      *bool // nil: client older than usage-based checks
-		Version                   string
-	} `json:"agents"`
-	Tools map[string]struct {
-		Expected, Installed bool
-		Version             string
-		OK                  *bool
-		Detail              string
-	} `json:"tools"`
 	SSH *struct {
 		On        bool     `json:"on"`
 		Running   bool     `json:"running"`
@@ -128,12 +104,6 @@ type reportedHealth struct {
 	CheckedAt int64  `json:"checked_at"`
 }
 
-var envToolOrder = []string{"codex", "claude", "node"}
-
-// toolAgent names the agent a tool belongs to; its version is
-// only judged when the user works with that agent.
-var toolAgent = map[string]string{"codex": "codex", "claude": "claude"}
-
 // machineEnv judges a machine. clientVersion is the Hearth build it runs,
 // lastIP the address its requests come from, device its device id (to see
 // whether it holds a relay connection).
@@ -144,46 +114,6 @@ func (s *Server) machineEnv(healthJSON, clientVersion, lastIP, device string) *M
 	}
 	env := &MachineEnv{Problems: []EnvProblem{}, CheckedAt: h.CheckedAt}
 	add := func(p EnvProblem) { env.Problems = append(env.Problems, p) }
-	unused := func(tool string) bool {
-		a, ok := h.Agents[toolAgent[tool]]
-		return ok && a.Used != nil && !*a.Used
-	}
-	for _, name := range envToolOrder {
-		t, ok := h.Tools[name]
-		if !ok {
-			continue
-		}
-		row := EnvTool{Name: name, Installed: t.Installed, Version: t.Version, Expected: t.Expected}
-		releases := s.versions.get(name)
-		if len(releases) > 0 {
-			row.Latest = releases[0]
-		}
-		if t.Expected || (t.Installed && !unused(name)) {
-			env.Tools = append(env.Tools, row)
-		}
-		switch {
-		case name == "node":
-			if t.Expected && (!t.Installed || cmpVersion(t.Version, "22.0.0") < 0) {
-				add(EnvProblem{Level: "warn", Code: "node", Tool: name, Have: t.Version})
-			}
-		case t.Expected && !t.Installed:
-			// Not set up yet (new machines restore software on demand): a
-			// thing to do, not a fault.
-			add(EnvProblem{Level: "warn", Code: "missing", Tool: name})
-		case t.Installed && !unused(name):
-			if latest, n, more := behind(releases, t.Version); n > 0 {
-				add(EnvProblem{Level: "warn", Code: "outdated", Tool: name, Have: t.Version, Latest: latest, Behind: n, More: more})
-			}
-			if t.OK != nil && !*t.OK {
-				add(EnvProblem{Level: "error", Code: "doctor", Tool: name, Detail: t.Detail})
-			}
-		}
-	}
-	for _, name := range []string{"codex", "claude"} {
-		if a, ok := h.Agents[name]; ok && a.Enabled && a.Installed && !a.Ready && (a.Used == nil || *a.Used) {
-			add(EnvProblem{Level: "warn", Code: "integration", Tool: name})
-		}
-	}
 	if x := h.SSH; x != nil {
 		es := &EnvSSH{Address: x.Address, Port: x.Port, Detail: x.Detail}
 		switch {

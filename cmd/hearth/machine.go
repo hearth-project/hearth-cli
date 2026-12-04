@@ -39,11 +39,10 @@ func printMachine(home, indent string) {
 func machineCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "machine",
-		Short: "Kinds of machines (H800, GB200, Mac, ...) with their own setup steps and working directory",
-		Long: "Profiles live in the synced library (library/machines.toml) and match machines by os, arch, gpu,\n" +
-			"hostname or label ($HEARTH_LABELS). Recipe steps without conditions run everywhere (common habits);\n" +
-			"steps with when = { profile = \"h800\" } (or gpu / arch / os / hostname / label) only where they match.\n" +
-			"A profile's workspace becomes ${WORKSPACE} on matching machines unless `hearth init` set one.",
+		Short: "List machines, tags, live resources, health checks and default workspaces",
+		Long: "Inspect your machines, assign synced tags, and optionally define machine profiles in\n" +
+			"library/machines.toml (matching by os, arch, gpu, hostname or $HEARTH_LABELS) to set a default\n" +
+			"working directory (${WORKSPACE}) on matching machines unless `hearth init` set one.",
 		RunE: func(*cobra.Command, []string) error {
 			home := client.Home()
 			printMachine(home, "")
@@ -112,7 +111,7 @@ func machineCmd() *cobra.Command {
 	add.Flags().BoolVar(&here, "here", false, "match machines like this one (by GPU model, else OS and architecture)")
 	var listAll, listJSON bool
 	var listTag string
-	list := &cobra.Command{Use: "list", Short: "List your machines, tags, live resources and agent readiness", RunE: func(*cobra.Command, []string) error {
+	list := &cobra.Command{Use: "list", Short: "List your machines, tags, live resources, tools and status", RunE: func(*cobra.Command, []string) error {
 		e, err := engine()
 		if err != nil {
 			return err
@@ -134,7 +133,7 @@ func machineCmd() *cobra.Command {
 			return printJSON(machineRows(e, ds, listAll))
 		}
 		t := &table{}
-		t.add("MACHINE", "STATE", "FACTS", "RESOURCES", "TAGS", "ENVIRONMENT", "SSH HOST")
+		t.add("MACHINE", "STATE", "FACTS", "RESOURCES", "TOOLS", "TAGS", "ENVIRONMENT", "SSH HOST")
 		aliases := deviceAliases(e, ds)
 		hidden := 0
 		for _, d := range ds {
@@ -160,6 +159,10 @@ func machineCmd() *cobra.Command {
 			if res == "" {
 				res = "-"
 			}
+			tools := client.FormatToolsMap(d.Health["tools"])
+			if tools == "" {
+				tools = "-"
+			}
 			tags := strings.Join(client.DeviceTags(e.Home, d), ",")
 			if tags == "" {
 				tags = "-"
@@ -167,9 +170,9 @@ func machineCmd() *cobra.Command {
 			ag := envSummary(d.Env)
 			restore := aliases[d.ID]
 			if d.Status != "active" {
-				ag, restore = "-", "-"
+				tools, ag, restore = "-", "-", "-"
 			}
-			t.add(client.DeviceLabel(d), state, fact, res, tags, ag, restore)
+			t.add(client.DeviceLabel(d), state, fact, res, tools, tags, ag, restore)
 		}
 		t.fit()
 		t.print()
@@ -199,30 +202,39 @@ func machineCmd() *cobra.Command {
 		fmt.Println(string(b))
 		return nil
 	}}
-	check := &cobra.Command{Use: "check", Short: "Check this machine's environment now and report it (the daemon does it every 5 minutes)", RunE: func(*cobra.Command, []string) error {
+	check := &cobra.Command{Use: "check", Short: "Check this machine's health now and report it (the daemon does it every 5 minutes)", RunE: func(*cobra.Command, []string) error {
 		e, err := engine()
 		if err != nil {
 			return err
 		}
-		client.FreshChecks = true
 		h, err := reportHealthOf(e)
 		if err != nil {
 			return err
 		}
-		for _, name := range []string{"codex", "claude", "node"} {
-			th, ok := h.Tools[name]
-			if !ok {
-				continue
-			}
-			where := "not found (PATH, login shell PATH, ~/.local/bin, nvm, Homebrew, ChatGPT / Codex / Claude apps, running processes, launchd agents)"
+		for _, name := range client.ProbeTools {
+			th := h.Tools[name]
 			if th.Installed {
-				where = th.Version + "  " + th.Path
+				ver := th.Version
+				if ver == "" {
+					ver = "installed"
+				}
+				fmt.Printf("  %-12s %s  %s\n", name, ver, th.Path)
+			} else {
+				fmt.Printf("  %-12s not installed\n", name)
 			}
-			note := ""
-			if a, ok := h.Agents[name]; ok && !a.Used {
-				note = "  (not one of your agents lately: not checked)"
+		}
+		if h.SSH != nil {
+			switch {
+			case !h.SSH.On:
+				fmt.Println("  ssh          off")
+			case h.SSH.Answers && h.SSH.KeyOK:
+				fmt.Printf("  ssh          ok  %s:%d\n", h.SSH.Address, h.SSH.Port)
+			default:
+				fmt.Printf("  ssh          down (%s)\n", h.SSH.Detail)
 			}
-			fmt.Printf("  %-12s %s%s\n", name, where, note)
+		}
+		if res := client.FormatResources(h.Resources); res != "" {
+			fmt.Printf("  resources    %s\n", res)
 		}
 		ds, err := e.API.Devices()
 		if err != nil {
@@ -231,11 +243,9 @@ func machineCmd() *cobra.Command {
 		for _, d := range ds {
 			if d.ID == e.Cfg.DeviceID {
 				fmt.Println("environment:", envSummary(d.Env))
-				if probs, _ := d.Env["problems"].([]any); len(probs) > 1 {
-					for _, p := range probs {
-						if m, ok := p.(map[string]any); ok {
-							fmt.Println("  -", envProblemText(m))
-						}
+				if _, probs := filterEnv(d.Env); len(probs) > 1 {
+					for _, m := range probs {
+						fmt.Println("  -", envProblemText(m))
 					}
 				}
 			}
@@ -385,10 +395,49 @@ func matchString(m map[string]string) string {
 
 func jsonMarshalIndent(v any) ([]byte, error) { return json.MarshalIndent(v, "", "  ") }
 
+// isIgnoredEnvProblem drops retired agent/tool installation, codex-mixin route,
+// and recipe checks that older servers may still return in device env reports.
+func isIgnoredEnvProblem(code string) bool {
+	switch code {
+	case "missing", "outdated", "doctor", "integration", "node", "steps",
+		"no_login", "bypass", "unreachable", "shared_home", "stale_app_server":
+		return true
+	}
+	return false
+}
+
+// filterEnv filters out retired agent/tool problems from a server's env report
+// and recomputes the effective status.
+func filterEnv(env map[string]any) (string, []map[string]any) {
+	st, _ := env["status"].(string)
+	if st == "" || st == "unknown" {
+		return st, nil
+	}
+	raw, _ := env["problems"].([]any)
+	var probs []map[string]any
+	effective := "ok"
+	for _, p := range raw {
+		pm, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		code, _ := pm["code"].(string)
+		if isIgnoredEnvProblem(code) {
+			continue
+		}
+		probs = append(probs, pm)
+		if lvl, _ := pm["level"].(string); lvl == "error" {
+			effective = "error"
+		} else if effective != "error" {
+			effective = "warn"
+		}
+	}
+	return effective, probs
+}
+
 // envSummary is the server's environment check in one cell.
 func envSummary(env map[string]any) string {
-	st, _ := env["status"].(string)
-	probs, _ := env["problems"].([]any)
+	st, probs := filterEnv(env)
 	switch st {
 	case "ok":
 		return "ok"
@@ -397,9 +446,7 @@ func envSummary(env map[string]any) string {
 	}
 	var first string
 	if len(probs) > 0 {
-		if p, ok := probs[0].(map[string]any); ok {
-			first = envProblemText(p)
-		}
+		first = envProblemText(probs[0])
 	}
 	if len(probs) > 1 {
 		return fmt.Sprintf("%d problems: %s, …", len(probs), first)
@@ -409,25 +456,7 @@ func envSummary(env map[string]any) string {
 
 func envProblemText(p map[string]any) string {
 	s := func(k string) string { v, _ := p[k].(string); return v }
-	n, _ := p["behind"].(float64)
-	tool := s("tool")
 	switch s("code") {
-	case "missing":
-		return tool + " not installed"
-	case "outdated":
-		more := ""
-		if m, _ := p["more"].(bool); m {
-			more = "≥"
-		}
-		return fmt.Sprintf("%s %s%d behind (%s → %s)", tool, more, int(n), s("have"), s("latest"))
-	case "doctor":
-		return tool + " check failed: " + s("detail")
-	case "integration":
-		return tool + " not connected to hearth"
-	case "node":
-		return "node too old for codex (" + s("have") + ")"
-	case "steps":
-		return fmt.Sprintf("%d restore step(s) left", int(n))
 	case "hearth":
 		return "hearth " + s("have") + " → " + s("latest")
 	case "ssh_down":
@@ -442,13 +471,13 @@ func envProblemText(p map[string]any) string {
 	return s("code")
 }
 
-// reportHealth runs the environment check and sends it to the server.
+// reportHealth runs the health check and sends it to the server.
 func reportHealth(e *client.Engine) error { _, err := reportHealthOf(e); return err }
 
 func reportHealthOf(e *client.Engine) (client.HealthReport, error) {
 	h := e.MachineHealth()
 	_, err := e.API.HeartbeatReport(map[string]any{"facts": h.Machine, "profiles": h.Profiles, "workspace": h.Workspace},
-		map[string]any{"status": h.Status, "client": h.Client, "agents": h.Agents, "tools": h.Tools,
+		map[string]any{"status": h.Status, "client": h.Client, "tools": h.Tools,
 			"issues": h.Issues, "ssh": h.SSH, "resources": h.Resources, "checked_at": h.CheckedAt})
 	return h, err
 }
@@ -480,9 +509,10 @@ type machineJSON struct {
 	OS        string         `json:"os,omitempty"`
 	Arch      string         `json:"arch,omitempty"`
 	GPU       string         `json:"gpu,omitempty"`
-	Tags      []string       `json:"tags,omitempty"`
-	Resources map[string]any `json:"resources,omitempty"`
-	Version   string         `json:"version,omitempty"` // Hearth client version
+	Tags      []string                   `json:"tags,omitempty"`
+	Resources map[string]any             `json:"resources,omitempty"`
+	Tools     map[string]client.ToolInfo `json:"tools,omitempty"`
+	Version   string                     `json:"version,omitempty"` // Hearth client version
 	Env       string         `json:"env"`               // ok, warn, error, unknown
 	Problems  []problemJSON  `json:"problems"`
 	SSH       string         `json:"ssh,omitempty"` // ok, blocked, down, off, checking, stale
@@ -522,19 +552,18 @@ func machineRows(e *client.Engine, ds []api.Device, all bool) machinesJSON {
 		if res, _ := d.Health["resources"].(map[string]any); len(res) > 0 {
 			m.Resources = res
 		}
+		if tools := client.ExtractProbedTools(d.Health["tools"]); len(tools) > 0 {
+			m.Tools = tools
+		}
 		m.Version, _ = d.Health["client"].(string)
-		if st, _ := d.Env["status"].(string); st != "" {
+		st, probs := filterEnv(d.Env)
+		if st != "" {
 			m.Env = st
 		}
 		if at, _ := d.Env["checked_at"].(float64); at > 0 {
 			m.CheckedAt = int64(at)
 		}
-		probs, _ := d.Env["problems"].([]any)
-		for _, p := range probs {
-			pm, ok := p.(map[string]any)
-			if !ok {
-				continue
-			}
+		for _, pm := range probs {
 			str := func(k string) string { v, _ := pm[k].(string); return v }
 			n, _ := pm["behind"].(float64)
 			m.Problems = append(m.Problems, problemJSON{Code: str("code"), Level: str("level"), Tool: str("tool"),

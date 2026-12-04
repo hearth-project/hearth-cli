@@ -177,7 +177,7 @@ func TestUnusedAliasNeverInheritsOfflineDevice(t *testing.T) {
 
 func TestDeviceNamedProtectsOnlineGeneratedName(t *testing.T) {
 	ds := []api.Device{{ID: "offline", Name: "worker.x"}, {ID: "online", Name: "worker.y", Online: true}}
-	d, ok := DeviceNamed(ds, "self", "cpu-worker")
+	d, ok := DeviceNamed(ds, "self", "worker")
 	if !ok || d.ID != "online" {
 		t.Fatalf("an offline match hid the online machine: %+v", d)
 	}

@@ -34,6 +34,12 @@ struct MachineResources: Decodable, Hashable {
     var gpus: [GPUMetric]?
 }
 
+struct ToolProbe: Decodable, Hashable {
+    var installed: Bool
+    var version: String?
+    var path: String?
+}
+
 struct Machine: Decodable, Identifiable, Hashable {
     var id: String
     var name: String
@@ -50,6 +56,7 @@ struct Machine: Decodable, Identifiable, Hashable {
     var gpu: String?
     var tags: [String]?
     var resources: MachineResources?
+    var tools: [String: ToolProbe]?
     var version: String?
     var env: String
     var problems: [Problem]

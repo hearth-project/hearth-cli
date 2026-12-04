@@ -43,15 +43,37 @@ func SetOnDemand(home string, on bool) error {
 	return writeFileAtomic(restoreModePath(home), b, 0o600)
 }
 
-// agentCLI names the command each agent is run with.
-var agentCLI = map[string]string{"codex": "codex", "claude": "claude", "agy": "agy", "comate": "comate"}
+// agentCLI names the CLI binary candidates each agent is run with.
+// Claude Code also matches `ducc` (Baidu Claude Code distribution, which shares ~/.claude).
+var agentCLI = map[string][]string{
+	"codex":  {"codex"},
+	"ducx":   {"ducx"},
+	"claude": {"claude", "ducc"},
+	"agy":    {"agy"},
+	"comate": {"comate"},
+}
+
+// LookAgentCLI finds the installed CLI binary for agent (checking user bin dirs
+// and aliases such as ducc for claude).
+func LookAgentCLI(agent string) (string, error) {
+	EnsureUserPath()
+	bins, ok := agentCLI[agent]
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	var lastErr error
+	for _, cli := range bins {
+		if p, err := LookTool(cli); err == nil {
+			return p, nil
+		} else {
+			lastErr = err
+		}
+	}
+	return "", lastErr
+}
 
 // AgentInstalledHere reports whether an agent's CLI is on this machine.
 func AgentInstalledHere(agent string) bool {
-	cli, ok := agentCLI[agent]
-	if !ok {
-		return false
-	}
-	_, err := LookTool(cli)
+	_, err := LookAgentCLI(agent)
 	return err == nil
 }

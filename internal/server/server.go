@@ -56,10 +56,6 @@ type Config struct {
 	// address, shared token, path rules), served to logged-in users;
 	// "" = <DataDir>/transfer.json. Keep it mode 0600: it holds a token.
 	TransferFile string
-	// VersionCheck looks up the latest Codex CLI and Claude Code
-	// releases (npm registry) every few hours, so the
-	// console shows how far behind each machine is.
-	VersionCheck bool
 }
 
 // Server is an http.Handler backed by a metadata database (SQLite or
@@ -79,7 +75,6 @@ type Server struct {
 	// settings: runtime settings from the admin panel (settings.go).
 	settings settingsCache
 	activity *activity
-	versions *toolVersions
 	sshReach sshReach // whether the server reaches machines' sshd
 	adminKey []byte   // signs admin panel sessions
 	started  time.Time
@@ -145,23 +140,19 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, st: st, secret: secret, limiter: newLimiter(cfg.AuthPerMin, time.Minute), dist: dist, auth: newAuthCache(), search: newSearchCache(), quota: newQuotaCache(),
-		activity: newActivity(), versions: newToolVersions(), relay: newRelayHub(), started: time.Now()}
+		activity: newActivity(), relay: newRelayHub(), started: time.Now()}
 	if s.adminKey, err = st.setting("admin_session_key", func() []byte { return crypto.RandomBytes(32) }); err != nil {
 		st.close()
 		return nil, err
 	}
 	s.routes()
 	go s.activityLoop()
-	if cfg.VersionCheck {
-		go s.versionLoop()
-	}
 	return s, nil
 }
 
 // Close releases the database.
 func (s *Server) Close() error {
 	close(s.activity.stop)
-	close(s.versions.stop)
 	<-s.activity.done // last counts written
 	return s.st.close()
 }

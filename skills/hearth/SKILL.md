@@ -7,7 +7,7 @@ description: Hearth - centralized multi-agent skills library (Codex, Claude Code
 
 Hearth provides two core capabilities across the user's machines, end-to-end encrypted on a server they or their team host:
 
-1. **Centralized Skills Library (Codex, Claude Code, AGY, Comate)**: store skills once, sync them encrypted across machines, link resident skills into each enabled agent, and search/load additional personal and team skills on demand via MCP.
+1. **Centralized Skills Library (Codex, DuCX, Claude Code / ducc, AGY, Comate)**: store skills once, sync them encrypted across machines, link resident skills into each enabled agent, and search/load additional personal and team skills on demand via MCP.
 2. **Multi-Machine Connectivity & Remote Control**: discover online machines with live resource snapshots (GPU VRAM/utilization, CPU load, RAM, disk free space) and tags, run single-machine or concurrent multi-machine batch commands, manage detached background jobs (`start`, `status`, `logs`, `list`, `stop`), inspect remote files and directories read-only, forward TCP ports (direct SSH or Hearth WebSocket relay), and transfer files directly between machines — available both as MCP tools inside any coding-agent chat and via the `hearth` CLI.
 
 Run the commands or MCP tools yourself and talk to the user in their language. Ask everything you need in one message, with your recommended answers filled in.
@@ -50,14 +50,14 @@ Keep the curl options exactly as given (a self-signed server's command has `-k`,
 1. Collect in one message (skip what `onboard status` already knows):
    - server URL only if `onboard status` has none; account email only if `onboard status` shows no `email`. Ask for an invite code only if `registration` is `invite`.
    - workspace: `hearth setup` proposes it after login from the user's machines of the same kind. On a shared Unix account, `~/.hearth` may belong to another person: use `--workspace <dir>`, never `--switch`.
-   - which agents to integrate (default: `codex`, `claude`, `agy`).
+   - which agents to integrate (default: `codex`, `ducx`, `claude`, `agy`).
    - team (optional): an invite code to join a team, or a name to create one (`--team <code-or-name>`).
 2. Prepare agents if requested:
 
    ```bash
    # only when setup cannot ask (no terminal), or the user already said where:
    mkdir -p <workspace> && hearth init <workspace> && cd <workspace>
-   hearth agents enable codex   # / claude / agy / comate; disable unwanted ones
+   hearth agents enable ducx    # / codex / claude / agy / comate; disable unwanted ones
    ```
 
 3. The user runs one command in their own terminal (it prompts for the master password):
@@ -69,8 +69,8 @@ Keep the curl options exactly as given (a self-signed server's command has `-k`,
 
    `setup` logs in, assigns the default machine name automatically (no interactive name/workspace prompt; rename anytime with `hearth device rename` or Hearth.app), enables SSH + relay connectivity, and starts the background daemon. Skills, MCP registration, and managed credentials stay lightweight and on demand (`hearth agents pull <agent>`, or pass `--full` to sync everything immediately). Wait until the user says it finished.
 4. Finish following `next` in `onboard status`:
-   - MCP integration: if an agent was installed after setup, run `hearth lib mcp-install` (registers `hearth mcp` for Codex, Claude Code, and AGY's `mcp_config.json`).
-   - `hearth daemon start` if the daemon is not running.
+   - MCP integration: if an agent was installed after setup, run `hearth lib mcp-install` (registers `hearth mcp` for Codex, DuCX, Claude Code / ducc, and AGY's `mcp_config.json`).
+   - `hearth daemon start` (or `hearth daemon restart`) if the daemon is not running.
    - Verify with `hearth machine check`.
 
 ## C. Daily use (logged in)
@@ -118,22 +118,22 @@ Recommended workflow for controlling other machines:
 4. Use `remote_job` (`action: "start"`) for long-running tasks (> 1–2 minutes) so the conversation stays responsive; poll with `status` and `logs` (using `offset` or `tail_lines`).
 5. Use `copy_between_machines` / `hearth cp` instead of `scp`/`rsync` for moving code, datasets, or checkpoints; suggest `hearth forward <machine> <port>` in the user's terminal for accessing remote TensorBoard, Jupyter, vLLM, or web UIs locally.
 
-### 2. Centralized Skills Library (Codex, Claude Code, AGY, Comate)
+### 2. Centralized Skills Library (Codex, DuCX, Claude Code / ducc, AGY, Comate)
 
-Skills are stored once in the Hearth library (`hearth lib skills-dir` shows the location) and rendered/linked into all enabled agents (`codex`, `claude`, `agy`, `comate`):
+Skills are stored once in the Hearth library (`hearth lib skills-dir` shows the location) and rendered/linked into all enabled agents (`codex`, `ducx`, `claude`, `agy`, `comate`):
 
 ```bash
 hearth agents list                        # supported and enabled agents
-hearth agents enable|disable <agent>      # codex, claude, agy, comate
+hearth agents enable|disable <agent>      # codex, ducx, claude, agy, comate
 hearth agents pull <agent>                # link skills and register Hearth MCP for an agent on this machine
 hearth lib list                           # list skills and agents in the library
 hearth lib status                         # sync state
 hearth lib push | pull                    # sync library with server
 hearth lib skills-dir '<path>'            # move skills directory (syncs to other machines)
-hearth lib mcp-install                    # register Hearth MCP in Codex, Claude Code, and AGY
+hearth lib mcp-install                    # register Hearth MCP in Codex, DuCX, Claude Code (ducc), and AGY
 ```
 
-- **Resident vs on-demand skills**: resident skills (`[skills] resident`) are symlinked directly into each agent's skills directory (`~/.codex/skills`, `~/.claude/skills`, `~/.gemini/antigravity/skills`). Non-resident personal and team skills are discovered on demand via the MCP tools `search_skills`, `list_skills`, and `get_skill`.
+- **Resident vs on-demand skills**: resident skills (`[skills] resident`) are symlinked directly into each agent's skills directory (`~/.codex/skills`, `~/.baidu-cx/skills`, `~/.claude/skills`, `~/.gemini/antigravity/skills`). Non-resident personal and team skills are discovered on demand via the MCP tools `search_skills`, `list_skills`, and `get_skill`.
 - **AGY (Antigravity)**: skills are linked into `${AGY_HOME:-~/.gemini/antigravity}/skills` and MCP is registered in `${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json`. Project-local `.agent/skills` and `.agents/skills` are also searched by `hearth mcp`.
 - **Skill credentials**: if a skill declares required credential paths (`metadata.hearth.credentials`), call `prepare_credentials` (MCP) or `hearth secret use <skill>` to materialize temporary `0600` files (auto-removed after 12 hours), or run env secrets with `hearth secret exec -- <command>`.
 
@@ -157,8 +157,9 @@ hearth team leave <name>
 
 ### 4. SSH configuration, machine management, and large transfers
 
-- `hearth ssh config`: writes Host entries for all reachable machines into `~/.ssh/config` (kept fresh automatically by the daemon) for `ssh`, VS Code / Cursor Remote-SSH, and Codex Desktop.
+- `hearth ssh config`: writes Host entries for all reachable machines into `~/.ssh/config` (kept fresh automatically by the daemon) for `ssh` and VS Code / Cursor Remote-SSH.
 - `hearth ssh status | keys | authorize <pubkey|file> | disable`: inspect or manage SSH access.
 - `hearth device list | rename [<machine>] <name> | revoke <id>`: manage devices.
+- `hearth self-update [--all | --tag <tag> | --machines m1,m2]`: update this machine or all online machines concurrently (relay-safe detached daemon restart over SSH).
+- `hearth daemon start | stop | restart | status`: manage the background sync and relay daemon.
 - `hearth transfer meta | submit | list | status | cancel`: cluster-to-cluster large dataset transfers when configured by the server admin.
-- `hearth docs env`: software setup reference for Node / Codex CLI / Claude Code on a new machine.

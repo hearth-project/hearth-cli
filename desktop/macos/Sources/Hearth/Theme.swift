@@ -151,15 +151,7 @@ enum Words {
     }
 
     static func problem(_ p: Problem) -> String {
-        let tool = p.tool ?? ""
         switch p.code {
-        case "missing": return "\(tool) 未安装"
-        case "outdated":
-            if let h = p.have, let l = p.latest { return "\(tool) 可升级 \(h) → \(l)" }
-            return "\(tool) 可升级"
-        case "doctor": return "\(tool) 自检失败"
-        case "integration": return "\(tool) 还没接入 Hearth"
-        case "node": return "Node 版本太旧"
         case "hearth": return "Hearth 可升级到 \(p.latest ?? "新版本")"
         case "ssh_down": return "SSH 连不上"
         case "ssh_hostkey": return "SSH 主机密钥变了"
@@ -206,6 +198,23 @@ enum Words {
         }
         if let free = r.disk_free_gb, free > 0 {
             parts.append(String(format: "磁盘余 %.0fGB", free))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    static func tools(_ tools: [String: ToolProbe]?) -> String? {
+        guard let tools, !tools.isEmpty else { return nil }
+        let order = ["ducc", "ducx", "agy"]
+        var parts: [String] = []
+        for name in order {
+            guard let t = tools[name] else { continue }
+            if !t.installed {
+                parts.append("\(name) 未安装")
+            } else if let v = t.version, !v.isEmpty {
+                parts.append("\(name) \(v)")
+            } else {
+                parts.append("\(name) 已安装")
+            }
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
