@@ -205,7 +205,8 @@ type Config struct {
 	Email      string `json:"email"`
 	DeviceID   string `json:"device_id"`
 	DeviceName string `json:"device_name"`
-	Token      string `json:"token"`
+	KeychainID string `json:"keychain_id,omitempty"`
+	Token      string `json:"token,omitempty"`
 	ExpiresAt  int64  `json:"expires_at"`
 }
 
@@ -261,6 +262,21 @@ func saveJSON(path string, v any) error {
 
 // LoadConfig reads config.json.
 func LoadConfig(home string) (*Config, error) {
+	c, err := readConfig(home)
+	if err != nil {
+		return nil, err
+	}
+	if c.KeychainID != "" {
+		s, err := keychainLogin(c)
+		if err != nil {
+			return nil, err
+		}
+		c.Token = s.Token
+	}
+	return c, nil
+}
+
+func readConfig(home string) (*Config, error) {
 	var c Config
 	if err := loadJSON(filepath.Join(home, "config.json"), &c); err != nil {
 		if os.IsNotExist(err) {
@@ -273,7 +289,11 @@ func LoadConfig(home string) (*Config, error) {
 
 // SaveConfig writes config.json with 0600 permissions.
 func SaveConfig(home string, c *Config) error {
-	if err := saveJSON(filepath.Join(home, "config.json"), c); err != nil {
+	disk := *c
+	if disk.KeychainID != "" {
+		disk.Token = ""
+	}
+	if err := saveJSON(filepath.Join(home, "config.json"), disk); err != nil {
 		return err
 	}
 	claimHost(home)
@@ -289,6 +309,17 @@ func saveVaultKey(home string, key []byte) error {
 
 // LoadVault opens the cached vault key.
 func LoadVault(home string) (*crypto.Vault, error) {
+	if c, err := readConfig(home); err == nil && c.KeychainID != "" {
+		s, err := keychainLogin(c)
+		if err != nil {
+			return nil, err
+		}
+		return crypto.OpenVault(s.Key)
+	}
+	return loadFileVault(home)
+}
+
+func loadFileVault(home string) (*crypto.Vault, error) {
 	b, err := os.ReadFile(filepath.Join(home, "vault.key"))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -301,14 +332,4 @@ func LoadVault(home string) (*crypto.Vault, error) {
 		return nil, fmt.Errorf("corrupt vault.key: %w", err)
 	}
 	return crypto.OpenVault(key)
-}
-
-// Logout removes local credentials (synced data on the server is kept).
-func Logout(home string) error {
-	for _, f := range []string{"config.json", "vault.key"} {
-		if err := os.Remove(filepath.Join(home, f)); err != nil && !os.IsNotExist(err) {
-			return err
-		}
-	}
-	return nil
 }

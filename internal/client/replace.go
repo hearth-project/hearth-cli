@@ -156,7 +156,8 @@ func MoveHomeOver(from, ws, replaced string) (string, bool, error) {
 		nh, err := MoveHome(from, ws)
 		return nh, false, err
 	}
-	if cfg, err := LoadConfig(target); err != nil || cfg.DeviceID != replaced {
+	previous, err := readConfig(target)
+	if err != nil || previous.DeviceID != replaced {
 		nh, err := MoveHome(from, ws) // someone else's home: MoveHome refuses
 		return nh, false, err
 	}
@@ -182,6 +183,18 @@ func MoveHomeOver(from, ws, replaced string) (string, bool, error) {
 		}
 		if err := moveEntry(src, dst); err != nil {
 			return "", false, fmt.Errorf("move %s to %s: %w", src, dst, err)
+		}
+	}
+	if current, err := readConfig(target); err == nil {
+		if current.KeychainID != "" {
+			if err := removeLoginFile(target, "vault.key"); err != nil {
+				return "", false, err
+			}
+		}
+		if current.KeychainID != previous.KeychainID {
+			if err := forgetKeychain(previous.KeychainID); err != nil {
+				return "", false, err
+			}
 		}
 	}
 	if rest, _ := os.ReadDir(from); len(rest) == 0 {

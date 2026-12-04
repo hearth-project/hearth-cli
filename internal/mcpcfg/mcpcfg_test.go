@@ -130,7 +130,8 @@ func TestImportJSONExtractsSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if secrets["GITHUB_PERSONAL_ACCESS_TOKEN"] != "ghp_secret" || servers["github"].Env["GITHUB_PERSONAL_ACCESS_TOKEN"] != "${secret:GITHUB_PERSONAL_ACCESS_TOKEN}" ||
+	ref := secretRefRE.FindStringSubmatch(servers["github"].Env["GITHUB_PERSONAL_ACCESS_TOKEN"])
+	if len(ref) != 2 || secrets["github"][ref[1]] != "ghp_secret" ||
 		servers["github"].Env["npm_config_registry"] != "http://r" {
 		t.Fatalf("%+v %v", servers, secrets)
 	}

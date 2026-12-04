@@ -76,22 +76,20 @@ hearth secret list                                     # 只列名字
 hearth secret set GITHUB_TOKEN                         # 隐藏输入
 hearth secret set file-ku --file .config/ku/config.yaml --restore-to '${WORKSPACE}/.config/ku/config.yaml'
 hearth secret restore                                  # 立即写回所有文件类 secret
-hearth secret exec -- <命令>                           # 以环境变量形式注入大写名字的 secret
+hearth secret bind pr-summary GITHUB_TOKEN
+hearth secret exec --for pr-summary -- gh pr list
+hearth secret unbind pr-summary
 ```
 
-skill 或脚本需要 token 时，不要把真实值写进 skill：放在本地认证文件里（如 `${WORKSPACE}/.config/<工具>/…`），用上面的 `secret set --file` 加密备份，skill 从该文件读取。按需恢复的机器（所有新机器）上，凭证在用到时才取：agent 运行某个 skill 前调用 `hearth` MCP 工具 `prepare_credentials`，或者你执行 `hearth secret use <skill|名字>`（文件权限 0600，`--ttl` 后删除，默认 12 小时，也可以 `hearth secret clean` 立刻删；这台机器不会再上传它们）；`hearth secret exec [--for <skill>] -- <命令>` 只为这一条命令注入环境变量（加 `--for` 时连文件一起，命令结束即删）。凭证值不经过 agent。skill 自带的凭证文件（云 CLI 的 `credentials`、密钥、只有本人可读的文件）不会进明文 library：它们端到端加密同步，在你的其他机器上写回 skill 里。library 其他位置（配置、agents）发现疑似凭证仍会拒绝上传；确认是文档示例时，在该行加注释 `hearth:allow-secret`。
+本机工具已有可用登录态时直接运行。需要复用 Hearth 凭证时，账号所有者把已保存的凭证名称一次性绑定给受信任的 skill。每次 bind 都会替换该 skill 的完整绑定清单。绑定按账号加密同步，换机后继续有效，同名凭证轮换后下次执行自动使用新值。需要限制仓库或读写权限时，绑定服务商签发的对应权限凭证。
 
-skill 把凭证放在自己目录之外时（`~/.config` 下的认证文件、token 缓存），在它的 `SKILL.md` front matter 里声明，Hearth 就会和这个 skill 一起备份：
+Agent 可直接执行带 `--for` 的命令。Hearth 把已绑定的环境变量注入子进程，文件凭证写入原先指定的恢复路径。需要提前准备文件时，Agent 也可用一个 skill 名调用 `prepare_credentials`。返回内容是路径或执行提示，后台默认在 12 小时后清理新建的文件，已有文件会保留。原先靠文件名匹配的 skill 可以通过 `hearth secret list` 找到已存条目并绑定一次。
 
-```yaml
-metadata:
-  hearth:
-    credentials:
-      - ${WORKSPACE}/.config/ku/ku-doc-manage.yaml
-      - ~/.config/uuap/.eac_ugate_token_${HEARTH_USER}
-```
+绑定控制 Hearth 为命令提供的凭证。子进程仍继承调用方的环境变量，并以当前系统用户身份运行。兼容旧账号级脚本的 `hearth secret exec -- <命令>` 仍会注入所有环境变量型凭证。
 
-路径以 `~/`、`${HOME}/`、`${WORKSPACE}/` 或 `/` 开头；`${HEARTH_USER}` 是你 Hearth 账号的用户名（`@` 前面的部分），也可以用通配符。后台同步找到声明的文件，就把它记录成这个 skill 的加密 secret（`skill.<skill>.<文件>`，写回同一路径）；`prepare_credentials` / `hearth secret use <skill>` 会把它们写回 skill 读取的位置。
+升级服务端和客户端后，`secret get` 按名称读取单条凭证，`secret list` 读取加密索引。历史条目第一次出现在列表时，客户端解密旧记录并补建索引。旧客户端重新写入该条目后，下次列出时会重新补建。
+
+macOS 默认把 Hearth 设备 token 和 vault key 保存到登录钥匙串。已有登录在首次使用需要凭证的功能时迁移。运行 `hearth logout` 会停止本机 daemon、请求撤销该设备、清理本机登录和受管临时凭证，并分别报告结果。离线时可用另一台已登录设备执行输出中的撤销命令。
 
 ## 5. skills、agents 与团队
 

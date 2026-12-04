@@ -62,12 +62,15 @@ func mcpCmd() *cobra.Command {
 					if err != nil {
 						return "", err
 					}
-					us, err := e.UseCredentials(names, 12*time.Hour)
+					if len(names) != 1 {
+						return "", fmt.Errorf("provide one skill name")
+					}
+					us, _, err := e.PrepareSkill(names[0], 12*time.Hour)
 					var b strings.Builder
 					for _, u := range us {
 						switch u.Action {
 						case "env":
-							fmt.Fprintf(&b, "%s: %s is an environment variable; run the command as: hearth secret exec -- <command>\n", u.For, u.Name)
+							fmt.Fprintf(&b, "%s: %s is an environment variable; run the command as: hearth secret exec --for %s -- <command>\n", u.For, u.Name, u.For)
 						default:
 							fmt.Fprintf(&b, "%s: %s %s\n", u.For, u.Path, u.Action)
 						}

@@ -31,7 +31,7 @@ var decommissionFiles = []string{
 	"config.json", "vault.key", "state.json", "server-url", "ca.pem", "net.json",
 	"machine.json", "scope.json", "restore-mode.json", "auto-update.json",
 	"learn-snooze.json", "env", "agents.local.json", "lib-imported.json",
-	"agent-homes.json", "agent-homes", "temp-credentials.json",
+	"agent-homes.json", "agent-homes", "temp-credentials.json", "temp-credentials.lock",
 	"library", "library-base.bundle", "library-state.json", "library-error.json", "library.lock",
 	"share-state.json",
 	"render.json", "mcp-state.json", "memory", "shell", "shell-off-here", "shell-state.json",
@@ -75,7 +75,17 @@ func Decommission(home string) ([]string, error) {
 	if h, err := os.UserHomeDir(); err == nil {
 		step("remove hearth ssh keys", os.RemoveAll(filepath.Join(h, ".ssh", "hearth", sha(home)[:12])))
 	}
+	cfg, _ := readConfig(home)
+	keepRef := false
+	if cfg != nil && cfg.KeychainID != "" {
+		err := forgetKeychain(cfg.KeychainID)
+		step("remove Keychain login", err)
+		keepRef = err != nil
+	}
 	for _, f := range decommissionFiles {
+		if keepRef && f == "config.json" {
+			continue
+		}
 		if err := os.RemoveAll(filepath.Join(home, f)); err != nil {
 			errs = append(errs, err)
 		}

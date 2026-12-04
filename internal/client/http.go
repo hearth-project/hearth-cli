@@ -299,6 +299,8 @@ func responseLimit(method, path string) int64 {
 	switch {
 	case strings.HasSuffix(p, "/content"):
 		return 4 << 30 // whole-session stream
+	case p == "/v1/secrets" || p == "/v1/secret-index":
+		return int64(api.MaxSecretsPerUser) * (api.MaxSecretBytes + 1024) * 2
 	case p == "/v1/library":
 		return api.MaxLibraryBytes + (1 << 20)
 	case method == "GET" && strings.HasPrefix(p, "/v1/teams/") && strings.Contains(p, "/packages/"):

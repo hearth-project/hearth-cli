@@ -287,7 +287,13 @@ type Secret struct {
 	UpdatedAt  int64  `json:"updated_at"`
 }
 
+type SecretIndexEntry struct {
+	ID       string `json:"id"`
+	Metadata []byte `json:"metadata,omitempty"`
+}
+
 type PutSecretRequest struct {
+	Metadata   []byte `json:"metadata,omitempty"`
 	Ciphertext []byte `json:"ciphertext"`
 }
 

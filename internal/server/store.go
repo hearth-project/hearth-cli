@@ -93,6 +93,7 @@ func openSQLite(file string) (*store, error) {
 	}
 	// Columns added after the first release of a table.
 	for _, c := range []struct{ table, column, def string }{
+		{"secrets", "metadata", "BLOB"},
 		{"users", "recovery_salt", "BLOB NOT NULL DEFAULT x''"},
 		{"users", "recovery_hash", "BLOB NOT NULL DEFAULT x''"},
 		{"users", "enc_vault_key_identity", "BLOB NOT NULL DEFAULT x''"},

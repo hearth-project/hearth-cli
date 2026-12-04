@@ -275,7 +275,7 @@ type listMachinesArgs struct {
 }
 
 type prepareArgs struct {
-	Names []string `json:"names" jsonschema:"skills (e.g. the one whose script reported missing credentials) or file secret names (hearth secret list)"`
+	Names []string `json:"names" jsonschema:"one skill name whose account-bound credentials are needed"`
 }
 
 // All tools only read local skill files.
@@ -495,14 +495,16 @@ func (s *Service) New(version string) *mcp.Server {
 	if s.PrepareCredentials != nil {
 		mcp.AddTool(srv, &mcp.Tool{
 			Name: "prepare_credentials",
-			Description: "Put the credentials a skill needs in place on this machine before running it, e.g. when its script " +
+			Description: "Prepare the credentials the account owner has bound to one skill on this machine before running it, e.g. when its script " +
 				"reports a missing credentials/token/key file. Machines restore credentials only on demand: this writes the files " +
 				"the user keeps end-to-end encrypted (mode 0600, removed after 12 hours) and returns their paths. It never " +
 				"returns the values: do not read, print or copy the files.",
 		}, func(_ context.Context, _ *mcp.CallToolRequest, a prepareArgs) (*mcp.CallToolResult, any, error) {
 			out, err := s.PrepareCredentials(a.Names)
 			if err != nil {
-				return text(strings.TrimSpace(out + "\nNot all prepared: " + err.Error())), nil, nil
+				result := text(strings.TrimSpace(out + "\n" + err.Error()))
+				result.IsError = true
+				return result, nil, nil
 			}
 			return text(out), nil, nil
 		})

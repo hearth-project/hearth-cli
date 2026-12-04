@@ -33,11 +33,7 @@ type Engine struct {
 
 // NewEngine loads login state from home.
 func NewEngine(home string) (*Engine, error) {
-	cfg, err := LoadConfig(home)
-	if err != nil {
-		return nil, err
-	}
-	v, err := LoadVault(home)
+	cfg, v, err := loadSession(home)
 	if err != nil {
 		return nil, err
 	}
@@ -60,8 +56,18 @@ func NewEngine(home string) (*Engine, error) {
 		if cfg.ExpiresAt > now && exp-cfg.ExpiresAt < 3600 {
 			return
 		}
+		unlock, err := lockLogin(home)
+		if err != nil {
+			return
+		}
+		defer unlock()
+		current, err := readConfig(home)
+		if err != nil || current.DeviceID != cfg.DeviceID || current.KeychainID != cfg.KeychainID || (current.KeychainID == "" && current.Token != cfg.Token) {
+			return
+		}
 		cfg.ExpiresAt = exp
-		_ = SaveConfig(home, cfg)
+		current.ExpiresAt = exp
+		_ = SaveConfig(home, current)
 	}
 	return &Engine{
 		Home: home, Cfg: cfg, API: apiClient, Vault: v,

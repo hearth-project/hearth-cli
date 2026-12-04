@@ -94,7 +94,14 @@ func (e *Engine) SetSecret(s Secret) error {
 	if len(ct) > maxSealedSecret {
 		return fmt.Errorf("secret %s is too large: %d bytes encrypted, the server accepts at most %d (values up to about 48 KiB fit)", s.Name, len(ct), maxSealedSecret)
 	}
-	err = e.API.PutSecret(id, ct)
+	meta, err := e.sealMetadata(id, secretMetadata(s))
+	if err != nil {
+		return err
+	}
+	_, err = e.API.do("PUT", "/v1/secrets/"+id+"/indexed", api.PutSecretRequest{Ciphertext: ct, Metadata: meta}, nil, nil, nil)
+	if StatusOf(err) == 404 || StatusOf(err) == 405 {
+		err = e.API.PutSecret(id, ct)
+	}
 	if StatusOf(err) == http.StatusInsufficientStorage {
 		return fmt.Errorf("the account holds the maximum of %d secrets; list them with hearth secret list and delete unused ones with hearth secret rm <name> (%w)", api.MaxSecretsPerUser, err)
 	}
@@ -109,16 +116,9 @@ func (e *Engine) Secrets() ([]Secret, error) {
 	}
 	out := make([]Secret, 0, len(raw))
 	for _, r := range raw {
-		pt, err := e.Vault.OpenSecret(r.ID, r.Ciphertext)
+		s, err := e.openSecret(r)
 		if err != nil {
-			return nil, fmt.Errorf("secret %s…: %w", r.ID[:8], err)
-		}
-		var s Secret
-		if err := json.Unmarshal(pt, &s); err != nil {
 			return nil, err
-		}
-		if e.Vault.SecretID(s.Name) != r.ID {
-			return nil, errors.New("secret name does not match its id (tampered?)")
 		}
 		out = append(out, s)
 	}
@@ -126,18 +126,50 @@ func (e *Engine) Secrets() ([]Secret, error) {
 	return out, nil
 }
 
-// Secret returns one secret by name.
+func (e *Engine) openSecret(r api.Secret) (Secret, error) {
+	pt, err := e.Vault.OpenSecret(r.ID, r.Ciphertext)
+	if err != nil {
+		return Secret{}, fmt.Errorf("decrypt credential: %w", err)
+	}
+	var s Secret
+	if err := json.Unmarshal(pt, &s); err != nil {
+		return Secret{}, err
+	}
+	if e.Vault.SecretID(s.Name) != r.ID {
+		return Secret{}, errors.New("secret name does not match its id")
+	}
+	return s, nil
+}
+
+func (e *Engine) rawSecret(id string) (api.Secret, error) {
+	var r api.Secret
+	_, err := e.API.do("GET", "/v1/secrets/"+id, nil, nil, nil, &r)
+	if err == nil && r.ID != id {
+		return r, errors.New("unexpected credential id")
+	}
+	return r, err
+}
+
+// Secret fetches a single credential. Older servers only support the list route.
 func (e *Engine) Secret(name string) (Secret, error) {
-	all, err := e.Secrets()
+	id := e.Vault.SecretID(name)
+	r, err := e.rawSecret(id)
+	if StatusOf(err) == 405 {
+		rows, listErr := e.API.Secrets()
+		if listErr != nil {
+			return Secret{}, listErr
+		}
+		for _, candidate := range rows {
+			if candidate.ID == id {
+				return e.openSecret(candidate)
+			}
+		}
+		return Secret{}, &HTTPError{Status: 404}
+	}
 	if err != nil {
 		return Secret{}, err
 	}
-	for _, s := range all {
-		if s.Name == name {
-			return s, nil
-		}
-	}
-	return Secret{}, fmt.Errorf("no secret named %q", name)
+	return e.openSecret(r)
 }
 
 // DeleteSecret removes a secret on the server.

@@ -76,22 +76,20 @@ hearth secret list                                     # names only
 hearth secret set GITHUB_TOKEN                         # hidden prompt
 hearth secret set file-ku --file .config/ku/config.yaml --restore-to '${WORKSPACE}/.config/ku/config.yaml'
 hearth secret restore                                  # write every file secret back now
-hearth secret exec -- <command>                        # UPPER_CASE secrets as environment variables
+hearth secret bind pr-summary GITHUB_TOKEN
+hearth secret exec --for pr-summary -- gh pr list
+hearth secret unbind pr-summary
 ```
 
-When a skill or script needs a token, do not put the value in the skill: keep it in a local auth file (e.g. `${WORKSPACE}/.config/<tool>/…`), back that file up with `secret set --file`, and have the skill read the file. On a machine that restores on demand (every new one), credentials come when they are needed: your agent calls the `hearth` MCP tool `prepare_credentials` for the skill it is about to run, or you run `hearth secret use <skill|name>` (files written 0600, removed after `--ttl`, default 12 hours, or now with `hearth secret clean`; never uploaded from that machine), and `hearth secret exec [--for <skill>] -- <command>` puts env secrets (and, with `--for`, files) in place for one command only. The values never pass through the agent. A credential file a skill ships with (a cloud CLI's `credentials`, a key, a file only you may read) is kept out of the plaintext library: it syncs end-to-end encrypted and comes back into the skill on your other machines. Likely secrets elsewhere in the library (config, agents) still block the upload; mark documented examples with a `hearth:allow-secret` comment.
+Use the tool’s existing local login when available. To reuse stored credentials, the account owner binds their names to a trusted skill once. Each bind replaces the complete list. The encrypted binding follows the account across devices and picks up new values when credentials rotate. For narrower provider access, bind a credential issued with the required permissions.
 
-A skill that keeps a credential outside its directory (an auth file under `~/.config`, a token cache) declares it in its `SKILL.md` front matter, and Hearth backs it up with the skill:
+The agent runs the scoped command directly. Hearth injects the bound environment credentials into its child process and prepares bound file credentials at their restore paths. For tools needing files ahead of time, the agent can call `prepare_credentials` with one skill name. It returns paths or execution instructions and tracks newly created files for cleanup after 12 hours. Existing files are preserved. To migrate a skill that previously relied on filename matching, select its stored names with `hearth secret list` and bind them once.
 
-```yaml
-metadata:
-  hearth:
-    credentials:
-      - ${WORKSPACE}/.config/ku/ku-doc-manage.yaml
-      - ~/.config/uuap/.eac_ugate_token_${HEARTH_USER}
-```
+The scope controls what Hearth supplies to this command. The child inherits its ordinary process environment and runs as the current OS user. The existing unscoped `hearth secret exec -- <command>` injects all environment secrets for account-level scripts.
 
-Paths start with `~/`, `${HOME}/`, `${WORKSPACE}/` or `/`; `${HEARTH_USER}` is the user name of your Hearth account (before the `@`) and globs work. The background sync records every declared file it finds as an encrypted secret of the skill (`skill.<skill>.<file>`, restored to the same path), and `prepare_credentials` / `hearth secret use <skill>` write them back where the skill reads them.
+With an updated client and server, `secret get` fetches one credential and `secret list` reads an encrypted index. The first listing backfills entries created or rewritten by older clients.
+
+On macOS, the CLI migrates an existing device token and vault key to the login Keychain on first authenticated use. `hearth logout` stops the local daemon, requests device revocation, cleans up the local login and tracked temporary credentials, and reports the results. If the machine is offline, the output includes the command to complete revocation from another signed-in device.
 
 ## 5. Skills, agents and teams
 

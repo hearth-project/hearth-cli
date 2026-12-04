@@ -403,7 +403,7 @@ var credRE = regexp.MustCompile(`(?i)(token|secret|password|passwd|api[_-]?key|a
 // ImportJSON reads an existing mcpServers file. Env values whose names
 // look like credentials are returned in secrets and replaced by
 // ${secret:NAME} references.
-func ImportJSON(path string) (map[string]Server, map[string]string, error) {
+func ImportJSON(path string) (map[string]Server, map[string]map[string]string, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, err
@@ -414,15 +414,17 @@ func ImportJSON(path string) (map[string]Server, map[string]string, error) {
 	if err := json.Unmarshal(b, &doc); err != nil {
 		return nil, nil, err
 	}
-	secrets := map[string]string{}
+	secrets := map[string]map[string]string{}
 	for n, s := range doc.MCPServers {
 		for k, v := range s.Env {
 			if credRE.MatchString(k) && v != "" && !secretRefRE.MatchString(v) {
-				name := k
-				if old, ok := secrets[name]; ok && old != v {
-					name = n + "_" + k // same variable, different value in another server
+				// Length-prefix the service name so arbitrary JSON keys cannot collide.
+				sum := sha256.Sum256([]byte(fmt.Sprintf("%d:%s%s", len(n), n, k)))
+				name := "mcp-" + hex.EncodeToString(sum[:16])
+				if secrets[n] == nil {
+					secrets[n] = map[string]string{}
 				}
-				secrets[name] = v
+				secrets[n][name] = v
 				s.Env[k] = "${secret:" + name + "}"
 			}
 		}

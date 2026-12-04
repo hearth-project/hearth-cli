@@ -400,13 +400,13 @@ func whoamiCmd() *cobra.Command {
 func logoutCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "logout",
-		Short: "Remove local credentials and cached vault key",
-		RunE: func(*cobra.Command, []string) error {
-			if err := client.Logout(client.Home()); err != nil {
-				return err
+		Short: "Revoke this device, clear its local login and clean temporary credentials",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			status, err := client.Logout(client.Home())
+			for _, line := range status {
+				fmt.Fprintln(cmd.OutOrStdout(), line)
 			}
-			fmt.Println("Logged out. Server data is kept.")
-			return nil
+			return err
 		},
 	}
 }

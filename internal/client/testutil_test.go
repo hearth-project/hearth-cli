@@ -58,6 +58,7 @@ func isolateAgentHomes(t *testing.T) {
 }
 
 func newEnv(t *testing.T) *env {
+	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")
 	isolateAgentHomes(t)
 	KDF = crypto.KDFParams{Time: 1, MemoryKiB: 19 * 1024, Threads: 1}
 	c := &clock{t: time.Unix(1_800_000_000, 0)}
