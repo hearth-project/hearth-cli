@@ -75,8 +75,10 @@ func (e *Engine) prepareSkill(skill string, ttl time.Duration, running bool) ([]
 	if !library.ValidName(skill) {
 		return nil, nil, fmt.Errorf("invalid skill name %q", skill)
 	}
-	binding,err:=e.Secret(skillBindingPrefix+skill)
-	if StatusOf(err)==404 {return nil,nil,fmt.Errorf("no credentials bound to %s; the account owner can run hearth secret bind %s <NAME>...",skill,skill)}
+	binding, err := e.Secret(skillBindingPrefix + skill)
+	if StatusOf(err) == 404 {
+		return nil, nil, fmt.Errorf("no credentials bound to %s; the account owner can run hearth secret bind %s <NAME>...", skill, skill)
+	}
 	if err != nil {
 		return nil, nil, err
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 func TestSkillBoundExec(t *testing.T) {
- t.Setenv("HEARTH_CREDENTIAL_STORE","file")
+	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")
 	srv, err := server.New(server.Config{DataDir: t.TempDir(), AuthPerMin: 1000})
 	if err != nil {
 		t.Fatal(err)
