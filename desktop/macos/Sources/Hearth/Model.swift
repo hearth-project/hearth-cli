@@ -302,6 +302,7 @@ final class MachineStore: ObservableObject {
     var attentionCount: Int { machines.filter(\.needsAttention).count }
     var hasError: Bool { machines.contains(where: \.failing) }
     @Published var syncing = false
+    private var runningRefresh: Task<Void, Never>?
 
     /// All distinct tags across known machines, sorted alphabetically.
     var allTags: [String] {
@@ -313,7 +314,17 @@ final class MachineStore: ObservableObject {
     }
 
     func refresh() async {
-        if loading { return }
+        if let runningRefresh {
+            await runningRefresh.value
+            return
+        }
+        let task = Task { await reload() }
+        runningRefresh = task
+        await task.value
+        runningRefresh = nil
+    }
+
+    private func reload() async {
         loading = true
         defer { loading = false }
         do {
@@ -374,17 +385,21 @@ final class MachineStore: ObservableObject {
         await refresh()
     }
 
-    /// Runs `hearth lib pull` on this Mac to pull the latest library and render skills/agents.
+    /// Syncs local skills, agents and config, then refreshes machines even if sync fails.
     func syncNow() async -> (ok: Bool, message: String) {
-        if syncing { return (true, "正在同步…") }
+        if syncing || loading { return (false, "正在同步与刷新…") }
         syncing = true
         defer { syncing = false }
+        var syncError: String?
         do {
             _ = try await HearthCLI.run(["lib", "pull"], timeout: 60)
-            await refresh()
-            return (true, "本机技能与配置已同步")
         } catch {
-            return (false, "同步失败：" + error.localizedDescription)
+            syncError = error.localizedDescription
         }
+        await refresh()
+        if let syncError { return (false, "同步失败：" + syncError) }
+        if loginExpired { return (false, "同步完成，登录已过期，请重新登录") }
+        if let error { return (false, "同步完成，刷新失败：" + error) }
+        return (true, "本机技能与配置已同步，机器状态已刷新")
     }
 }

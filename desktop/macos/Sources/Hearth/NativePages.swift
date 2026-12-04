@@ -167,21 +167,6 @@ struct LibraryPage: View {
                     Badge(text: agent, color: Theme.slate)
                 }
                 Spacer()
-                Button {
-                    Task {
-                        let res = await machines.syncNow()
-                        Toasts.shared.show(res.message, error: !res.ok)
-                        if res.ok { await portal.refresh() }
-                    }
-                } label: {
-                    if machines.syncing {
-                        ProgressView().controlSize(.small).scaleEffect(0.75)
-                    } else {
-                        Label("立即同步", systemImage: "arrow.triangle.2.circlepath")
-                    }
-                }
-                .controlSize(.small)
-                .disabled(machines.syncing)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)

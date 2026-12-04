@@ -122,7 +122,10 @@ struct NativeRoot: View {
     @ObservedObject var nav: NavModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @State private var refreshing = false
+
     private var isAdmin: Bool { portal.me?.admin == true }
+    private var busy: Bool { refreshing || machines.syncing || machines.loading || portal.loading || admin.loading }
 
     var body: some View {
         NavigationSplitView {
@@ -199,33 +202,31 @@ struct NativeRoot: View {
             .background(Color(nsColor: .windowBackgroundColor))
             .toastHost(root: true)
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
+                ToolbarItem(placement: .primaryAction) {
                     Button {
+                        guard !busy else { return }
+                        refreshing = true
                         Task {
+                            defer { refreshing = false }
                             let res = await machines.syncNow()
-                            Toasts.shared.show(res.message, error: !res.ok)
-                            if res.ok { await portal.refresh() }
+                            await portal.refresh()
+                            if isAdmin { await admin.refresh() }
+                            let refreshError = portal.loginExpired ? "登录已过期，请重新登录" : portal.error ?? (isAdmin ? admin.error : nil)
+                            if res.ok, let refreshError {
+                                Toasts.shared.show("同步完成，控制台刷新失败：" + refreshError, error: true)
+                            } else {
+                                Toasts.shared.show(res.message, error: !res.ok)
+                            }
                         }
                     } label: {
-                        if machines.syncing {
+                        if busy {
                             ProgressView().controlSize(.small)
                         } else {
-                            Label("同步", systemImage: "arrow.triangle.2.circlepath")
+                            Label("同步与刷新", systemImage: "arrow.triangle.2.circlepath")
                         }
                     }
-                    .disabled(machines.syncing)
-                    .help("立即同步本机 Skills 与 Agents")
-
-                    Button {
-                        Task { await portal.refresh(); await machines.refresh(); if isAdmin { await admin.refresh() } }
-                    } label: {
-                        if portal.loading || admin.loading || machines.loading {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    }
-                    .help("刷新")
+                    .disabled(busy || machines.loginExpired || portal.loginExpired)
+                    .help("同步本机技能、Agent 与配置，并刷新机器和控制台状态")
                 }
             }
             .onChange(of: nav.dest) { d in
