@@ -207,17 +207,15 @@ struct MenuView: View {
     private var footer: some View {
         VStack(spacing: 0) {
             MenuRow(icon: "macwindow", title: "打开控制台…", action: { openConsole(nil) })
-            MenuRow(icon: "arrow.triangle.2.circlepath", title: "立即同步 Skills", action: triggerSync) {
-                if store.syncing { ProgressView().controlSize(.small).scaleEffect(0.7) }
-            }
-            .disabled(store.syncing || store.loginExpired)
             MenuRow(icon: "plus.rectangle.on.rectangle", title: "新增开发机", action: copyInstallCommand) {
                 if copying { ProgressView().controlSize(.small).scaleEffect(0.7) }
             }
             .disabled(copying || store.loginExpired)
             .help("复制一条一次性命令，在新机器上运行即安装 Hearth 并登录")
-            MenuRow(icon: "arrow.clockwise", title: "刷新", action: { Task { await store.refresh() } }) {
-                if let err = store.error, store.list != nil {
+            MenuRow(icon: "arrow.triangle.2.circlepath", title: "同步与刷新", action: triggerSync) {
+                if store.syncing || store.loading {
+                    ProgressView().controlSize(.small).scaleEffect(0.7)
+                } else if let err = store.error, store.list != nil {
                     Label("刷新失败", systemImage: "exclamationmark.triangle.fill")
                         .font(.system(size: 11)).foregroundStyle(Theme.warn).help(err)
                 } else if let u = store.updated, !store.loginExpired {
@@ -225,6 +223,8 @@ struct MenuView: View {
                         .font(.system(size: 11)).foregroundStyle(.tertiary)
                 }
             }
+            .disabled(store.syncing || store.loading || store.loginExpired)
+            .help("同步本机技能、Agent 与配置，并刷新机器状态")
             aboutRow
             Divider().opacity(0.5).padding(.horizontal, 8).padding(.vertical, 4)
             MenuRow(icon: "power", title: "退出 Hearth", action: { NSApp.terminate(nil) })
