@@ -1,6 +1,7 @@
 package client
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -40,5 +41,21 @@ func TestOnDemandMachine(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatal("the on-demand machine deleted the credential secret")
+	}
+}
+
+func TestAgentInstalledHereSupportsAGY(t *testing.T) {
+	binDir := t.TempDir()
+	agyBin := filepath.Join(binDir, "agy")
+	if err := os.WriteFile(agyBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir)
+	t.Setenv("HOME", t.TempDir())
+	if !AgentInstalledHere("agy") {
+		t.Fatal("expected agy to be detected when on PATH")
+	}
+	if AgentInstalledHere("unknown-agent") {
+		t.Fatal("expected unknown agent not to be detected")
 	}
 }

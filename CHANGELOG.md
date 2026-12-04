@@ -2,21 +2,27 @@
 
 ## Unreleased
 
-## 0.2.0 — 2026-12-03
+## 0.2.0 — 2026-12-04
 
-Focused Hearth on **multi-agent centralized skills library** (Codex, Claude Code, AGY, Comate) and **multi-machine remote control**, while pruning legacy subsystems and preparing the streamlined `v0.2.0` release.
+Focused Hearth on **multi-agent centralized skills library** (Codex, Claude Code, AGY, Comate) and **multi-machine remote control**, while pruning legacy subsystems, streamlining setup and the macOS menu bar app, and releasing `v0.2.0`.
 
 ### Multi-Machine Remote Control
 
-- **Live resource heartbeats**: Daemons periodically sample and report live GPU VRAM / utilization (`nvidia-smi`), CPU cores & load average, RAM, and disk free space (`HealthReport.Resources`), surfaced in `hearth machine list`, `hearth status`, and MCP `list_machines`.
+- **Live resource heartbeats**: Daemons periodically sample and report live GPU VRAM / utilization (`nvidia-smi`), CPU cores & load average, RAM, and disk free space (`HealthReport.Resources`), surfaced in `hearth machine list`, `hearth status`, MCP `list_machines`, and the macOS menu bar app.
 - **Synced machine tags**: Store custom tags per machine in `[ssh.tags]` (merged with `$HEARTH_LABELS`) via `hearth machine tag <machine> <tags...>` (`--set`, `--rm`, `--clear`), and filter targets in `hearth machine list --tag`, `list_machines(tag)`, `hearth exec --tag`, and `run_on_machines(tag)`.
 - **Concurrent multi-machine batch execution**: Added MCP tool `run_on_machines` and CLI `hearth exec --all | --machines <a,b> | --tag <tag> [--concurrency N] -- <cmd>` with bounded concurrency (default 5, max 20) and deterministic per-machine results.
 - **Read-only remote file & directory inspection**: Added MCP tools `read_remote_file` (line-numbered text slicing with binary detection and `~/` expansion) and `list_remote_dir` (POSIX-compatible across Linux and macOS, annotated read-only).
 - **SSH port forwarding**: Added `hearth forward` (`hearth ssh forward`) supporting local (`-L`) and reverse (`-R`) port forwarding over direct SSH or the Hearth WebSocket relay automatically.
 
+### macOS Menu Bar App & Onboarding
+
+- **Streamlined macOS App**: Simplified the menu bar dropdown and native console for v0.2.0 skills & machine tags, added inline tag editing and live resource summaries, fixed one-click sync to run `hearth lib pull`, hardened CLI pipe handling, and unified shared search/chart components.
+- **Streamlined new-machine setup**: Auto-assigned default machine names and reduced onboarding prompts in `hearth setup`.
+- **AGY detection fix**: Fixed `AgentInstalledHere("agy")` so installed `agy` binaries are detected properly in `hearth status` and onboarding.
+
 ### Streamlining & Cleanup
 
-- **Removed legacy session/memory remnants**: Cleaned up remaining dead session server endpoints, CLI helpers, and macOS menu bar App session / `codex-mixin` UI panels.
+- **Removed legacy session/memory remnants**: Cleaned up remaining dead session server endpoints, Vault session/identity-broker crypto, `config.toml` legacy sections (`[backup]`, `[memory]`, `[recipes]`, `[shell]`, `[learn]`, `[tools]`, `[workspaces]`), CLI helpers, landing page copy, and macOS menu bar App session / `codex-mixin` UI panels.
 - **Pruned non-core environment-management subsystems**: Removed `hearth recipe`, `hearth learn`, `hearth tools`, `hearth shell`, `hearth site`, `hearth agents isolate`, `codex-mixin` coupling, and platform `identity` broker passwordless login (`--identity-broker`).
 - **Preserved core capabilities**: Kept centralized skills/agents/MCP sync across Codex, Claude Code, AGY, and Comate; end-to-end encrypted credentials (`hearth secret`); SSH / WebSocket relay / parallel encrypted file copy (`hearth cp`); and cluster-to-cluster big-data transfer (`hearth transfer` + `<data>/transfer.json`).
 - **Account safety**: Coding-agent subscription OAuth login files (`~/.codex/auth.json`, `~/.claude/.credentials.json`) are never auto-collected or synced across machines.

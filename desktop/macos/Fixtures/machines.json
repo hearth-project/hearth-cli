@@ -16,6 +16,17 @@
       "arch": "x86_64",
       "gpu": "h100",
       "tags": ["gpu", "train"],
+      "resources": {
+        "cpu_cores": 64,
+        "load1": 8.4,
+        "mem_total_mb": 524288,
+        "mem_avail_mb": 340000,
+        "disk_free_gb": 1280,
+        "gpus": [
+          {"index": 0, "name": "NVIDIA H100", "util_pct": 82, "mem_used_mb": 65536, "mem_total_mb": 81920},
+          {"index": 1, "name": "NVIDIA H100", "util_pct": 76, "mem_used_mb": 61440, "mem_total_mb": 81920}
+        ]
+      },
       "version": "0.2.0",
       "env": "warn",
       "problems": [
@@ -39,6 +50,13 @@
       "arch": "aarch64",
       "gpu": "apple",
       "tags": ["mac", "dev"],
+      "resources": {
+        "cpu_cores": 10,
+        "load1": 1.7,
+        "mem_total_mb": 16384,
+        "mem_avail_mb": 12288,
+        "disk_free_gb": 673
+      },
       "version": "0.2.0",
       "env": "ok",
       "problems": [],

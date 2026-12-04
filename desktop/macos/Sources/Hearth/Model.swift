@@ -17,6 +17,23 @@ struct Problem: Decodable, Hashable {
     var text: String
 }
 
+struct GPUMetric: Decodable, Hashable {
+    var index: Int
+    var name: String?
+    var util_pct: Int
+    var mem_used_mb: Int
+    var mem_total_mb: Int
+}
+
+struct MachineResources: Decodable, Hashable {
+    var cpu_cores: Int?
+    var load1: Double?
+    var mem_total_mb: Int64?
+    var mem_avail_mb: Int64?
+    var disk_free_gb: Double?
+    var gpus: [GPUMetric]?
+}
+
 struct Machine: Decodable, Identifiable, Hashable {
     var id: String
     var name: String
@@ -32,6 +49,7 @@ struct Machine: Decodable, Identifiable, Hashable {
     var arch: String?
     var gpu: String?
     var tags: [String]?
+    var resources: MachineResources?
     var version: String?
     var env: String
     var problems: [Problem]
@@ -92,16 +110,9 @@ enum HearthCLI {
         }
     }
 
-    struct RawOutput {
-        var stdout: Data
-        var stderr: Data
-        var exitCode: Int32
-    }
-
-    /// Runs `hearth <args>` and returns stdout, stderr, and exit code even on
-    /// non-zero exits (used by `hearth exec --json` which exits non-zero when
-    /// a remote command returns non-zero while still emitting structured JSON).
-    static func runCapturing(_ args: [String], timeout: TimeInterval = 60) async throws -> RawOutput {
+    /// Runs `hearth <args>` and returns its standard output.
+    /// Drains stdout and stderr concurrently to avoid pipe-buffer deadlocks.
+    static func run(_ args: [String], timeout: TimeInterval = 20) async throws -> Data {
         guard let bin = binary else { throw Failure.notInstalled }
         return try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -117,34 +128,54 @@ enum HearthCLI {
                 p.standardError = err
                 do { try p.run() } catch { cont.resume(throwing: error); return }
                 let deadline = DispatchTime.now() + timeout
-                DispatchQueue.global().asyncAfter(deadline: deadline) { if p.isRunning { p.terminate() } }
-                let data = out.fileHandleForReading.readDataToEndOfFile()
-                let errData = err.fileHandleForReading.readDataToEndOfFile()
+                let timer = DispatchWorkItem { if p.isRunning { p.terminate() } }
+                DispatchQueue.global().asyncAfter(deadline: deadline, execute: timer)
+
+                var outData = Data()
+                var errData = Data()
+                let group = DispatchGroup()
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    outData = out.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+                group.enter()
+                DispatchQueue.global(qos: .userInitiated).async {
+                    errData = err.fileHandleForReading.readDataToEndOfFile()
+                    group.leave()
+                }
+                group.wait()
                 p.waitUntilExit()
+                timer.cancel()
+
                 if p.terminationReason == .uncaughtSignal, DispatchTime.now() >= deadline {
                     cont.resume(throwing: Failure.timedOut(Int(timeout)))
                     return
                 }
-                cont.resume(returning: RawOutput(stdout: data, stderr: errData, exitCode: p.terminationStatus))
+                if p.terminationStatus != 0 {
+                    var msg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    if msg.hasPrefix("error: ") { msg = String(msg.dropFirst(7)) }
+                    if msg.contains("unknown flag: --json") || msg.contains("unknown command") {
+                        cont.resume(throwing: Failure.tooOld)
+                    } else if msg.contains("server: 401") || msg.contains("not logged in") {
+                        cont.resume(throwing: Failure.loginExpired)
+                    } else {
+                        cont.resume(throwing: Failure.failed(msg.isEmpty ? "hearth 退出码 \(p.terminationStatus)" : msg))
+                    }
+                    return
+                }
+                cont.resume(returning: outData)
             }
         }
     }
 
-    /// Runs `hearth <args>` and returns its standard output.
-    static func run(_ args: [String], timeout: TimeInterval = 20) async throws -> Data {
-        let raw = try await runCapturing(args, timeout: timeout)
-        if raw.exitCode != 0 {
-            var msg = String(data: raw.stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            if msg.hasPrefix("error: ") { msg = String(msg.dropFirst(7)) }
-            if msg.contains("unknown flag: --json") || msg.contains("unknown command") {
-                throw Failure.tooOld
-            } else if msg.contains("server: 401") || msg.contains("not logged in") {
-                throw Failure.loginExpired
-            } else {
-                throw Failure.failed(msg.isEmpty ? "hearth 退出码 \(raw.exitCode)" : msg)
-            }
+    /// Calls `hearth app call|admin-call METHOD PATH [JSON-BODY]`.
+    static func callConsole(admin: Bool, method: String, path: String, body: [String: Any]? = nil, timeout: TimeInterval = 40) async throws -> Data {
+        var args = ["app", admin ? "admin-call" : "call", method, path]
+        if let body, let d = try? JSONSerialization.data(withJSONObject: body), let s = String(data: d, encoding: .utf8) {
+            args.append(s)
         }
-        return raw.stdout
+        return try await run(args, timeout: timeout)
     }
 }
 
@@ -343,13 +374,13 @@ final class MachineStore: ObservableObject {
         await refresh()
     }
 
-    /// Runs `hearth sync` on this Mac to synchronize skills, agents, and MCP configs.
+    /// Runs `hearth lib pull` on this Mac to pull the latest library and render skills/agents.
     func syncNow() async -> (ok: Bool, message: String) {
         if syncing { return (true, "正在同步…") }
         syncing = true
         defer { syncing = false }
         do {
-            _ = try await HearthCLI.run(["sync"], timeout: 60)
+            _ = try await HearthCLI.run(["lib", "pull"], timeout: 60)
             await refresh()
             return (true, "本机技能与配置已同步")
         } catch {

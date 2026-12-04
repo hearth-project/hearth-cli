@@ -93,6 +93,39 @@ private struct ListRowBody: View {
     }
 }
 
+/// Compact search input shared across machines, library, settings and admin pages.
+struct SearchField: View {
+    var placeholder: String
+    @Binding var text: String
+    var card = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
+            TextField(placeholder, text: $text).textFieldStyle(.plain)
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    .buttonStyle(.plain).foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 9)
+        .padding(.vertical, card ? 8 : 5.5)
+        .modifier(SearchSurface(card: card))
+    }
+
+    private struct SearchSurface: ViewModifier {
+        var card: Bool
+        func body(content: Content) -> some View {
+            if card {
+                content.cardSurface(radius: 9)
+            } else {
+                content.background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surfaceMuted))
+            }
+        }
+    }
+}
+
 /// Readable Chinese for the environment check (codes from the server's
 /// machineenv.go); unknown codes fall back to the CLI's English text.
 enum Words {
@@ -149,11 +182,33 @@ enum Words {
         return parts.joined(separator: " · ")
     }
 
-    static func ago(_ ts: Int64) -> String {
-        let s = Date().timeIntervalSince1970 - Double(ts)
-        if s < 90 { return "刚刚" }
-        if s < 3600 { return "\(Int(s / 60)) 分钟前" }
-        if s < 86400 { return "\(Int(s / 3600)) 小时前" }
-        return "\(Int(s / 86400)) 天前"
+    static func resources(_ r: MachineResources?) -> String? {
+        guard let r else { return nil }
+        var parts: [String] = []
+        if let gpus = r.gpus, !gpus.isEmpty {
+            let avgUtil = gpus.map(\.util_pct).reduce(0, +) / gpus.count
+            let usedGB = Double(gpus.map(\.mem_used_mb).reduce(0, +)) / 1024.0
+            let totalGB = Double(gpus.map(\.mem_total_mb).reduce(0, +)) / 1024.0
+            parts.append(String(format: "%dxGPU %d%% · %.0f/%.0fGB", gpus.count, avgUtil, usedGB, totalGB))
+        }
+        if let cores = r.cpu_cores, cores > 0 {
+            if let load = r.load1 {
+                parts.append(String(format: "CPU %dc/%.1f", cores, load))
+            } else {
+                parts.append("CPU \(cores)c")
+            }
+        }
+        if let total = r.mem_total_mb, total > 0 {
+            let avail = r.mem_avail_mb ?? 0
+            let usedGB = max(0, Double(total - avail) / 1024.0)
+            let totalGB = Double(total) / 1024.0
+            parts.append(String(format: "内存 %.0f/%.0fGB", usedGB, totalGB))
+        }
+        if let free = r.disk_free_gb, free > 0 {
+            parts.append(String(format: "磁盘余 %.0fGB", free))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
+
+    static func ago(_ ts: Int64) -> String { Fmt.ago(ts) }
 }

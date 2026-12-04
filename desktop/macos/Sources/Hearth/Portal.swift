@@ -261,12 +261,8 @@ final class PortalStore: ObservableObject {
     /// Returns the reply body, or nil after showing the error.
     @discardableResult
     func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, done: String? = nil, reload: Bool = true) async -> Data? {
-        var args = ["app", "call", method, path]
-        if let body, let d = try? JSONSerialization.data(withJSONObject: body), let s = String(data: d, encoding: .utf8) {
-            args.append(s)
-        }
         do {
-            let out = try await HearthCLI.run(args, timeout: 40)
+            let out = try await HearthCLI.callConsole(admin: false, method: method, path: path, body: body)
             if let done { noticeIsError = false; notice = done }
             if reload { loading = false; await refresh() }
             return out

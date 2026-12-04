@@ -95,39 +95,62 @@ struct KPI: View {
     }
 }
 
-/// Bytes uploaded per day, as bars.
-struct UploadChart: View {
-    var series: [DaySeries]
+/// Shared bar-chart primitive used by upload volume and daily count charts.
+struct BarChart: View {
+    struct Bar: Identifiable {
+        var id: String
+        var label: String
+        var value: Double
+        var tooltip: String
+    }
+
+    var bars: [Bar]
+    var tint: Color
+    var peakText: String
     @State private var grown = Snapshot.active
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        let peak = max(series.map(\.bytes).max() ?? 0, 1)
+        let peak = max(bars.map(\.value).max() ?? 0, 1)
         VStack(spacing: 4) {
             GeometryReader { g in
-            let h = g.size.height
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(Array(series.enumerated()), id: \.element.day) { i, d in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(d.bytes > 0 ? Theme.blue : Theme.blue.opacity(0.18))
-                        .frame(height: grown ? max(3, h * CGFloat(d.bytes) / CGFloat(peak)) : 3)
-                        .frame(maxWidth: .infinity)
-                        .animation(Theme.motion(Theme.spring.delay(Double(i) * 0.012), reduce: reduceMotion), value: grown)
-                        .help("\(d.day)  \(Fmt.bytes(d.bytes))")
+                let h = g.size.height
+                HStack(alignment: .bottom, spacing: 3) {
+                    ForEach(Array(bars.enumerated()), id: \.element.id) { i, b in
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(b.value > 0 ? tint : tint.opacity(0.18))
+                            .frame(height: grown ? max(3, h * CGFloat(b.value / peak)) : 3)
+                            .frame(maxWidth: .infinity)
+                            .animation(Theme.motion(Theme.spring.delay(Double(i) * 0.012), reduce: reduceMotion), value: grown)
+                            .help(b.tooltip)
+                    }
                 }
-            }
-            .frame(width: g.size.width, height: h, alignment: .bottom)
+                .frame(width: g.size.width, height: h, alignment: .bottom)
             }
             .frame(minHeight: 90, maxHeight: .infinity)
             .onAppear { grown = true }
             HStack {
-                Text(String((series.first?.day ?? "").dropFirst(5)))
+                Text(String((bars.first?.label ?? "").dropFirst(5)))
                 Spacer()
-                Text("最高 \(Fmt.bytes(peak))")
+                Text(peakText)
                 Spacer()
-                Text(String((series.last?.day ?? "").dropFirst(5)))
+                Text(String((bars.last?.label ?? "").dropFirst(5)))
             }
             .font(.system(size: 10)).foregroundStyle(.tertiary)
         }
+    }
+}
+
+/// Bytes uploaded per day, as bars.
+struct UploadChart: View {
+    var series: [DaySeries]
+    var body: some View {
+        let peak = max(series.map(\.bytes).max() ?? 0, 1)
+        BarChart(
+            bars: series.map { BarChart.Bar(id: $0.day, label: $0.day, value: Double($0.bytes), tooltip: "\($0.day)  \(Fmt.bytes($0.bytes))") },
+            tint: Theme.blue,
+            peakText: "最高 \(Fmt.bytes(peak))"
+        )
     }
 }
 
@@ -249,35 +272,12 @@ struct CountChart: View {
     var series: [(String, Int)]
     var tint: Color
     var unit: String
-    @State private var grown = Snapshot.active
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         let peak = max(series.map(\.1).max() ?? 0, 1)
-        VStack(spacing: 4) {
-            GeometryReader { g in
-            let h = g.size.height
-            HStack(alignment: .bottom, spacing: 3) {
-                ForEach(Array(series.enumerated()), id: \.offset) { i, d in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(d.1 > 0 ? tint : tint.opacity(0.18))
-                        .frame(height: grown ? max(3, h * CGFloat(d.1) / CGFloat(peak)) : 3)
-                        .frame(maxWidth: .infinity)
-                        .animation(Theme.motion(Theme.spring.delay(Double(i) * 0.012), reduce: reduceMotion), value: grown)
-                        .help("\(d.0)  \(d.1) \(unit)")
-                }
-            }
-            .frame(width: g.size.width, height: h, alignment: .bottom)
-            }
-            .frame(minHeight: 90, maxHeight: .infinity)
-            .onAppear { grown = true }
-            HStack {
-                Text(String((series.first?.0 ?? "").dropFirst(5)))
-                Spacer()
-                Text("最高 \(peak) \(unit)")
-                Spacer()
-                Text(String((series.last?.0 ?? "").dropFirst(5)))
-            }
-            .font(.system(size: 10)).foregroundStyle(.tertiary)
-        }
+        BarChart(
+            bars: series.enumerated().map { i, d in BarChart.Bar(id: "\(i)-\(d.0)", label: d.0, value: Double(d.1), tooltip: "\(d.0)  \(d.1) \(unit)") },
+            tint: tint,
+            peakText: "最高 \(peak) \(unit)"
+        )
     }
 }

@@ -130,11 +130,7 @@ struct AdminAuditPage: View {
 
     var body: some View {
         PageScroll(title: "审计日志", trailing: "最近 \(store.audit.count) 条") {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.tertiary)
-                TextField("搜索操作人、动作、对象", text: $query).textFieldStyle(.plain)
-            }
-            .padding(8).cardSurface(radius: 9)
+            SearchField(placeholder: "搜索操作人、动作、对象", text: $query, card: true)
             Panel {
                 if shown.isEmpty { Text("没有记录").font(.system(size: 12)).foregroundStyle(.tertiary) }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in

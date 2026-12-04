@@ -7,13 +7,12 @@ import (
 
 // On-demand machines: a new machine set up with `hearth setup` gets the
 // login, its working directory, SSH from the user's devices and background
-// upload, nothing else. Credentials (file secrets, recipe files, the
-// credential files of skills), conversations, shell lines and the agent
-// setup are restored when the user or their agent asks for them. Most work
-// on such a machine happens over SSH from another device, and on accounts
-// several people share every credential written to disk is readable by
-// all of them. Machines set up before keep restoring as they did (no
-// marker); `hearth setup --full` restores everything as before.
+// sync, nothing else. Credentials (file secrets and the credential files
+// of skills) and agent setup are restored when the user or their agent asks
+// for them. Most work on such a machine happens over SSH from another device,
+// and on accounts several people share every credential written to disk is
+// readable by all of them. Machines set up before keep restoring as they did
+// (no marker); `hearth setup --full` restores everything as before.
 
 type restoreMode struct {
 	Mode string `json:"mode"` // "on-demand"
@@ -45,7 +44,7 @@ func SetOnDemand(home string, on bool) error {
 }
 
 // agentCLI names the command each agent is run with.
-var agentCLI = map[string]string{"codex": "codex", "claude": "claude", "comate": "comate"}
+var agentCLI = map[string]string{"codex": "codex", "claude": "claude", "agy": "agy", "comate": "comate"}
 
 // AgentInstalledHere reports whether an agent's CLI is on this machine.
 func AgentInstalledHere(agent string) bool {

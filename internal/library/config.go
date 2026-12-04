@@ -16,20 +16,13 @@ import (
 // that are absent fall back to the legacy per-feature file (if any) so an
 // existing library keeps working; MigrateLegacy folds those into here.
 type Config struct {
-	Skills     *SkillsConfig     `toml:"skills,omitempty"`
-	Agents     *AgentsConfig     `toml:"agents,omitempty"`
-	Backup     *BackupConfig     `toml:"backup,omitempty"`
-	Learn      *LearnConfig      `toml:"learn,omitempty"`
-	Tools      *ToolsConfig      `toml:"tools,omitempty"`
-	Workspaces *WorkspacesConfig `toml:"workspaces,omitempty"`
-	MCP        *MCPConfig        `toml:"mcp,omitempty"`
-	Usage      *UsageConfig      `toml:"usage,omitempty"`
-	Recipes    *RecipesConfig    `toml:"recipes,omitempty"`
-	Teams      *TeamsConfig      `toml:"teams,omitempty"`
-	Shell      *ShellConfig      `toml:"shell,omitempty"`
-	Memory     *MemoryConfig     `toml:"memory,omitempty"`
-	SSH        *SSHConfig        `toml:"ssh,omitempty"`
-	Transfer   *TransferConfig   `toml:"transfer,omitempty"`
+	Skills   *SkillsConfig   `toml:"skills,omitempty"`
+	Agents   *AgentsConfig   `toml:"agents,omitempty"`
+	MCP      *MCPConfig      `toml:"mcp,omitempty"`
+	Usage    *UsageConfig    `toml:"usage,omitempty"`
+	Teams    *TeamsConfig    `toml:"teams,omitempty"`
+	SSH      *SSHConfig      `toml:"ssh,omitempty"`
+	Transfer *TransferConfig `toml:"transfer,omitempty"`
 }
 
 // TransferConfig: `hearth transfer`, copies between storage systems done by
@@ -107,16 +100,6 @@ type SSHConfig struct {
 	Tags map[string][]string `toml:"tags,omitempty"`
 }
 
-// MemoryConfig: long-term memory (conversation cards, remembered facts,
-// agents' notes) searched by every agent.
-type MemoryConfig struct {
-	// Enabled turns the index, recall and the agent hooks on (default true).
-	Enabled *bool `toml:"enabled,omitempty"`
-	// Hooks installs the prompt hooks that inject relevant memories into
-	// Codex and Claude Code (default true).
-	Hooks *bool `toml:"hooks,omitempty"`
-}
-
 type TeamsConfig struct {
 	// ShareTop shares the user's most used skills and agents (this many of
 	// each, from the account-wide ranking) with every team where the user
@@ -139,13 +122,6 @@ type TeamsConfig struct {
 	FollowUpdates *bool `toml:"follow_updates,omitempty"`
 }
 
-type RecipesConfig struct {
-	// ShareApprovals: a recipe command approved on one machine runs on the
-	// others without asking again (default true). The approvals are kept
-	// end-to-end encrypted, so the server cannot approve anything itself.
-	ShareApprovals *bool `toml:"share_approvals,omitempty"`
-}
-
 type SkillsConfig struct {
 	// Dir is where the single copy of every skill lives. Portable:
 	// absolute, ~/..., ${HOME}/... or ${WORKSPACE}/...
@@ -158,66 +134,6 @@ type SkillsConfig struct {
 type AgentsConfig struct {
 	Enabled []string          `toml:"enabled,omitempty"`
 	Homes   map[string]string `toml:"homes,omitempty"`
-}
-
-type BackupConfig struct {
-	// Categories lists every kind of data Hearth can upload and whether it
-	// is on. true = upload, false = never; a category missing here keeps
-	// the default (on).
-	Categories map[string]bool `toml:"categories,omitempty"`
-	// Include adds files/paths, Exclude turns paths off.
-	Include []string `toml:"include,omitempty"`
-	Exclude []string `toml:"exclude,omitempty"`
-}
-
-type LearnConfig struct {
-	// Ignore lists findings the user never wants to be asked about again.
-	Ignore []string `toml:"ignore,omitempty"`
-	// Auto: the background sync records new findings by itself, with the
-	// proposal `hearth learn` would make (default true). Credentials follow
-	// the backup selection (@credentials).
-	Auto *bool `toml:"auto,omitempty"`
-	// AutoCredentials: automatic learning also uploads credentials (SSH
-	// keys, agent and git logins, token files, files skills declare;
-	// end-to-end encrypted). nil = on (the default); only with
-	// @credentials on.
-	AutoCredentials *bool `toml:"auto_credentials,omitempty"`
-}
-
-// ShellConfig: the user's own lines of ~/.bashrc / ~/.zshrc (and the whole
-// ~/.bash_aliases) are kept encrypted and sourced on new machines.
-type ShellConfig struct {
-	// Sync turns it on or off (default true).
-	Sync *bool `toml:"sync,omitempty"`
-	// Files overrides the rc files read (default ~/.bashrc, ~/.zshrc,
-	// ~/.bash_aliases).
-	Files []string `toml:"files,omitempty"`
-}
-
-type ToolsConfig struct {
-	Pins   []ToolPin    `toml:"pin,omitempty"`
-	Custom []ToolCustom `toml:"custom,omitempty"`
-}
-
-type ToolPin struct {
-	Name    string `toml:"name"`
-	Version string `toml:"version,omitempty"`
-}
-
-type ToolCustom struct {
-	Name    string `toml:"name"`
-	Version string `toml:"version,omitempty"`
-	Check   string `toml:"check,omitempty"`
-	Install string `toml:"install,omitempty"`
-}
-
-// WorkspacesConfig is the setting of the removed uncommitted-work
-// snapshots; kept so older config files still parse (migration drops it).
-type WorkspacesConfig struct {
-	Roots        []string `toml:"roots,omitempty"`
-	MaxDepth     int      `toml:"max_depth,omitempty"`
-	MaxFileBytes int64    `toml:"max_file_bytes,omitempty"`
-	MaxTotal     int64    `toml:"max_total_bytes,omitempty"`
 }
 
 type MCPConfig struct {

@@ -1,7 +1,6 @@
 // Package machine describes the machine hearth runs on (OS, CPU
 // architecture, GPU model, hostname) and matches it against the user's
-// machine profiles (library/machines.toml, synced). Habits that hold
-// everywhere live in ordinary recipe steps; what differs per kind of
+// machine profiles (library/machines.toml, synced). What differs per kind of
 // machine (an H800 box, a GB200 node, a Mac) is scoped to a profile, and
 // each profile can have its own working directory.
 package machine
@@ -69,7 +68,7 @@ func NormalizeGPU(name string) string {
 
 // Detect inspects this machine. It never fails: unknown facts stay empty.
 // $HEARTH_MACHINE (JSON, e.g. {"gpu":"h800"}) overrides detected facts,
-// for testing recipes of other kinds of machines.
+// for testing profiles of other kinds of machines.
 func Detect() Facts {
 	f := detect()
 	if v := os.Getenv("HEARTH_MACHINE"); v != "" {
@@ -80,6 +79,9 @@ func Detect() Facts {
 			}
 			if o.Arch != "" {
 				f.Arch = alias("arch", o.Arch)
+			}
+			if o.GPU == "" && f.GPU == "apple" && (f.OS != "darwin" || f.Arch != "aarch64") {
+				f.GPU, f.GPUName, f.GPUCount = "", "", 0
 			}
 			if o.GPU != "" {
 				f.GPU, f.GPUName, f.GPUCount = o.GPU, o.GPU, max(o.GPUCount, 1)

@@ -60,7 +60,7 @@ func credentialName(name string) bool {
 func ScanSecrets(root string) ([]Finding, error) {
 	var out []Finding
 	// A skill (or the skills dir): files only the owner may read are
-	// credentials by intent. Elsewhere in the library (config, recipes)
+	// credentials by intent. Elsewhere in the library (config, profiles)
 	// Hearth itself writes 0600 files.
 	_, err := os.Stat(filepath.Join(root, "SKILL.md"))
 	skillTree := err == nil || filepath.Base(root) == "skills"
@@ -110,7 +110,7 @@ func ScanSecrets(root string) ([]Finding, error) {
 		for n := 1; sc.Scan(); n++ {
 			// ${secret:NAME} references are the intended way to mention a secret.
 			line := secretRef.ReplaceAllString(sc.Text(), "${}")
-			if strings.Contains(line, "hearth:allow-secret") || recipeRef.MatchString(line) {
+			if strings.Contains(line, "hearth:allow-secret") {
 				continue
 			}
 			for _, r := range secretRules {
@@ -168,9 +168,6 @@ func codeExpr(line string, end int) bool {
 	rest := strings.TrimLeft(line[end:], " ")
 	return strings.HasPrefix(rest, "(") || strings.HasPrefix(rest, "[")
 }
-
-// Recipe keys that name a secret rather than contain one.
-var recipeRef = regexp.MustCompile(`^\s*(secret|stdin_secret|when_secret|unless_secret)\s*=\s*["'][A-Za-z0-9][A-Za-z0-9._-]*["']\s*(#.*)?$`)
 
 var secretRef = regexp.MustCompile(`\$\{secret:[^}]*\}`)
 

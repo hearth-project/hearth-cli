@@ -19,7 +19,7 @@ func libCmd() *cobra.Command {
 	var from string
 	var overwrite bool
 	imp := &cobra.Command{
-		Use:   "import codex|claude|comate",
+		Use:   "import codex|claude|agy|comate",
 		Short: "Copy an agent's existing skills, agents and instructions into the library",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -48,7 +48,7 @@ func libCmd() *cobra.Command {
 			return nil
 		},
 	}
-	imp.Flags().StringVar(&from, "from", "", "agent directory to import from (default: $CODEX_HOME / ~/.claude); a project's .codex or .claude also works")
+	imp.Flags().StringVar(&from, "from", "", "agent directory to import from (default: $CODEX_HOME / ~/.claude / $AGY_HOME); a project's .codex or .claude also works")
 	imp.Flags().BoolVar(&overwrite, "overwrite", false, "replace items already in the library")
 
 	var adopt, dry bool
