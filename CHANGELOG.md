@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- macOS app: remove the inline Terminal SSH and Copy SSH buttons from expanded machine details, and hide the action row when no removal action is available.
+
 ## 0.2.0 — 2026-12-04
 
 Focused Hearth on **multi-agent centralized skills library** (Codex, Claude Code, AGY, Comate) and **multi-machine remote control**, while pruning legacy subsystems, streamlining setup and the macOS menu bar app, and releasing `v0.2.0`.
