@@ -496,28 +496,28 @@ type machinesJSON struct {
 }
 
 type machineJSON struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`            // device (host) name
-	Alias     string         `json:"alias,omitempty"` // the name the user gave it
-	Label     string         `json:"label"`           // "alias (host)"
-	Host      string         `json:"host"`            // SSH host name; sentences about the machine use it
-	This      bool           `json:"this,omitempty"`  // the machine this command runs on
-	Status    string         `json:"status"`          // active, revoked
-	Online    bool           `json:"online"`
-	LastSeen  int64          `json:"last_seen"`
-	IP        string         `json:"ip,omitempty"`
-	OS        string         `json:"os,omitempty"`
-	Arch      string         `json:"arch,omitempty"`
-	GPU       string         `json:"gpu,omitempty"`
+	ID        string                     `json:"id"`
+	Name      string                     `json:"name"`            // device (host) name
+	Alias     string                     `json:"alias,omitempty"` // the name the user gave it
+	Label     string                     `json:"label"`           // "alias (host)"
+	Host      string                     `json:"host"`            // SSH host name; sentences about the machine use it
+	This      bool                       `json:"this,omitempty"`  // the machine this command runs on
+	Status    string                     `json:"status"`          // active, revoked
+	Online    bool                       `json:"online"`
+	LastSeen  int64                      `json:"last_seen"`
+	IP        string                     `json:"ip,omitempty"`
+	OS        string                     `json:"os,omitempty"`
+	Arch      string                     `json:"arch,omitempty"`
+	GPU       string                     `json:"gpu,omitempty"`
 	Tags      []string                   `json:"tags,omitempty"`
 	Resources map[string]any             `json:"resources,omitempty"`
 	Tools     map[string]client.ToolInfo `json:"tools,omitempty"`
 	Version   string                     `json:"version,omitempty"` // Hearth client version
-	Env       string         `json:"env"`               // ok, warn, error, unknown
-	Problems  []problemJSON  `json:"problems"`
-	SSH       string         `json:"ssh,omitempty"` // ok, blocked, down, off, checking, stale
-	SSHAddr   string         `json:"ssh_addr,omitempty"`
-	CheckedAt int64          `json:"checked_at,omitempty"`
+	Env       string                     `json:"env"`               // ok, warn, error, unknown
+	Problems  []problemJSON              `json:"problems"`
+	SSH       string                     `json:"ssh,omitempty"` // ok, blocked, down, off, checking, stale
+	SSHAddr   string                     `json:"ssh_addr,omitempty"`
+	CheckedAt int64                      `json:"checked_at,omitempty"`
 }
 
 type problemJSON struct {

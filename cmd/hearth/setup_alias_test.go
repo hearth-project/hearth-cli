@@ -15,7 +15,7 @@ func TestSetupAliasDefault(t *testing.T) {
 	base := strings.Repeat("a", 80)
 	ds := []api.Device{
 		{ID: "online", Name: "node-1.example", Online: true}, // generated node-1
-		{ID: "offline", Name: "node-1-2", Status: "active"}, // raw host name, leave it alone too
+		{ID: "offline", Name: "node-1-2", Status: "active"},  // raw host name, leave it alone too
 		{ID: "other", Alias: "NODE-1-3"},
 		{ID: "revoked", Alias: "node-1-4", Status: "revoked"},
 		{ID: "self", Alias: "node-1-4", Online: true},
