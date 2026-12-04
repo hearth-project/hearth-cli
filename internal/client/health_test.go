@@ -9,6 +9,11 @@ import (
 func TestMachineHealthDoesNotExposeSecrets(t *testing.T) {
 	en := newEnv(t)
 	m := en.machine("health")
+	// On Linux SSH defaults to enabled; disable it here so the test verifies
+	// readiness does not require any agent/tool CLI installations.
+	if err := SetSSHHere(m.Home, false); err != nil {
+		t.Fatal(err)
+	}
 	r := m.MachineHealth()
 	if r.CheckedAt == 0 {
 		t.Fatalf("incomplete report: %+v", r)

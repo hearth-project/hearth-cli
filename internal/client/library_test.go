@@ -172,8 +172,9 @@ func TestLibraryCredentialsTravelEncrypted(t *testing.T) {
 // must decide where the library is rendered, not the defaults.
 func TestNewMachineRendersOnlySyncedAgents(t *testing.T) {
 	en := newEnv(t)
-	codex, claude, agy := t.TempDir(), t.TempDir(), t.TempDir()
+	codex, ducx, claude, agy := t.TempDir(), t.TempDir(), t.TempDir(), t.TempDir()
 	t.Setenv("CODEX_HOME", codex)
+	t.Setenv("DUCX_HOME", ducx)
 	t.Setenv("CLAUDE_CONFIG_DIR", claude)
 	t.Setenv("AGY_HOME", agy)
 	t.Setenv("HEARTH_AGENTS", "")
@@ -195,6 +196,9 @@ func TestNewMachineRendersOnlySyncedAgents(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(codex, "skills/s1/SKILL.md")); err != nil {
 		t.Fatal("codex did not get the skill")
+	}
+	if _, err := os.Stat(filepath.Join(ducx, "skills/s1")); err == nil {
+		t.Fatal("ducx got the skill although only codex is enabled")
 	}
 	if _, err := os.Stat(filepath.Join(claude, "skills/s1")); err == nil {
 		t.Fatal("claude got the skill although only codex is enabled")
