@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bind credentials to individual skills, preserve tokens for skipped MCP imports, and fetch credential values on demand. macOS logins use Keychain, and logout reports device revocation and temporary credential cleanup.
+
 - macOS app: remove the inline Terminal SSH and Copy SSH buttons from expanded machine details, and hide the action row when no removal action is available.
 
 ## 0.2.0 — 2026-12-04

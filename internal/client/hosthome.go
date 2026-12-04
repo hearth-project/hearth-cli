@@ -111,7 +111,7 @@ func OtherHostHome(ws string) (string, bool) {
 	if homeOfThisHost(base) {
 		return "", false
 	}
-	if cfg, err := LoadConfig(base); err == nil {
+	if cfg, err := readConfig(base); err == nil {
 		return cfg.DeviceName, true
 	}
 	return "", true

@@ -55,12 +55,9 @@ func LoginWithInstallToken(home, server, email, token, device string) (*Config, 
 	if err != nil {
 		return nil, fmt.Errorf("the install command does not decrypt the vault: %w", err)
 	}
-	if err := saveVaultKey(home, vk); err != nil {
-		return nil, err
-	}
 	cfg := &Config{Server: strings.TrimRight(server, "/"), Email: email, DeviceID: resp.DeviceID,
 		DeviceName: device, Token: resp.Token, ExpiresAt: resp.ExpiresAt}
-	return cfg, SaveConfig(home, cfg)
+	return cfg, saveLogin(home, cfg, vk)
 }
 
 func (a *API) InstallLogin(req api.InstallLoginRequest) (api.InstallLoginResponse, error) {

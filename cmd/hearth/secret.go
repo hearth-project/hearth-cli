@@ -96,6 +96,22 @@ func secretCmd() *cobra.Command {
 	restore.Flags().BoolVar(&force, "force", false, "overwrite existing files that differ")
 
 	c.AddCommand(set, restore,
+		&cobra.Command{Use: "bind <skill> <NAME>...", Short: "Replace a skill's credential binding with these stored names", Args: cobra.MinimumNArgs(2),
+			RunE: func(_ *cobra.Command, a []string) error {
+				e, err := engine()
+				if err != nil {
+					return err
+				}
+				return report(e.BindSkill(a[0], a[1:]), "bound credentials to "+a[0])
+			}},
+		&cobra.Command{Use: "unbind <skill>", Short: "Remove a skill's credential binding", Args: cobra.ExactArgs(1),
+			RunE: func(_ *cobra.Command, a []string) error {
+				e, err := engine()
+				if err != nil {
+					return err
+				}
+				return report(e.BindSkill(a[0], nil), "removed binding for "+a[0])
+			}},
 		&cobra.Command{Use: "get <NAME>", Short: "Print a secret's value", Args: cobra.ExactArgs(1),
 			RunE: func(_ *cobra.Command, a []string) error {
 				e, err := engine()
@@ -118,7 +134,7 @@ func secretCmd() *cobra.Command {
 				if err != nil {
 					return err
 				}
-				all, err := e.Secrets()
+				all, err := e.ListSecretMetadata()
 				if err != nil {
 					return err
 				}
@@ -135,7 +151,7 @@ func secretCmd() *cobra.Command {
 					} else if client.IsEnvName(s.Name) {
 						use = "env $" + s.Name
 					}
-					fmt.Fprintf(tw, "%s\t%d B\t%s\t%s\n", s.Name, len(s.Value), use, humanize.Time(time.Unix(s.UpdatedAt, 0)))
+					fmt.Fprintf(tw, "%s\t%d B\t%s\t%s\n", s.Name, s.Size, use, humanize.Time(time.Unix(s.UpdatedAt, 0)))
 				}
 				return tw.Flush()
 			}},
@@ -312,38 +328,29 @@ func printCredUse(us []client.CredUse, ttl time.Duration) {
 // environment and, with --for, the credential files of skills or file
 // secrets in place for the time it runs.
 func secretExecCmd() *cobra.Command {
-	var forItems []string
-	c := &cobra.Command{Use: "exec [--for <skill|NAME>]... -- <command> [args...]",
-		Short: "Run a command with env-style secrets (UPPER_CASE names) in its environment; --for: credential files too, removed after",
+	var skill string
+	c := &cobra.Command{Use: "exec [--for <skill>] -- <command> [args...]",
+		Short: "Run with a skill’s bound credentials (--for), or all environment secrets when omitted",
 		Args:  cobra.MinimumNArgs(1),
-		RunE: func(_ *cobra.Command, a []string) error {
+		RunE: func(c *cobra.Command, a []string) error {
 			e, err := engine()
 			if err != nil {
 				return err
 			}
-			env, err := e.SecretEnv()
-			if err != nil {
-				return err
+			run := func(env []string) error {
+				cmd := exec.Command(a[0], a[1:]...)
+				cmd.Env = append(os.Environ(), env...)
+				cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+				return cmd.Run()
 			}
-			var written map[string]bool
-			if len(forItems) > 0 {
-				us, err := e.UseCredentials(forItems, 0)
-				if err != nil {
-					return err
+			if c.Flags().Changed("for") {
+				err = e.RunWithSkill(skill, run)
+			} else {
+				env, envErr := e.SecretEnv()
+				if envErr != nil {
+					return envErr
 				}
-				written = map[string]bool{}
-				for _, u := range us {
-					if u.Action == "written" {
-						written[u.Path] = true
-					}
-				}
-			}
-			cmd := exec.Command(a[0], a[1:]...)
-			cmd.Env = append(os.Environ(), env...)
-			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-			err = cmd.Run()
-			if len(written) > 0 {
-				_, _ = client.RemoveTempCredentials(e.Home, true, written)
+				err = run(env)
 			}
 			var ee *exec.ExitError
 			if errors.As(err, &ee) {
@@ -351,6 +358,6 @@ func secretExecCmd() *cobra.Command {
 			}
 			return err
 		}}
-	c.Flags().StringArrayVar(&forItems, "for", nil, "also put this skill's (or file secret's) credential files in place while the command runs")
+	c.Flags().StringVar(&skill, "for", "", "inject only this skill's bound Hearth credentials")
 	return c
 }

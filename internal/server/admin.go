@@ -53,7 +53,7 @@ const usageSQL = `SELECT u.id, u.email, u.status, u.created_at, u.quota_bytes,
 	COALESCE((SELECT SUM(size_bytes) FROM sessions s WHERE s.user_id=u.id), 0),
 	COALESCE((SELECT size_bytes FROM libraries l WHERE l.user_id=u.id), 0),
 	(SELECT COUNT(*) FROM secrets x WHERE x.user_id=u.id),
-	COALESCE((SELECT SUM(LENGTH(ciphertext)) FROM secrets x WHERE x.user_id=u.id), 0)
+	COALESCE((SELECT SUM(LENGTH(ciphertext)+COALESCE(LENGTH(metadata),0)) FROM secrets x WHERE x.user_id=u.id), 0)
 	FROM users u`
 
 func (s *Server) scanUsage(rows *sql.Rows) (UserUsage, int64, error) {
@@ -317,7 +317,7 @@ func (s *Server) loadUsage(uid int64) (used, limit int64, err error) {
 	err = s.st.rdb.QueryRow(`SELECT quota_bytes,
 		COALESCE((SELECT SUM(size_bytes) FROM sessions WHERE user_id=?), 0),
 		COALESCE((SELECT size_bytes FROM libraries WHERE user_id=?), 0),
-		COALESCE((SELECT SUM(LENGTH(ciphertext)) FROM secrets WHERE user_id=?), 0)
+		COALESCE((SELECT SUM(LENGTH(ciphertext)+COALESCE(LENGTH(metadata),0)) FROM secrets WHERE user_id=?), 0)
 		FROM users WHERE id=?`, uid, uid, uid, uid).Scan(&q, &sess, &lib, &sec)
 	limit, _ = s.effectiveQuota(q)
 	return sess + lib + sec, limit, err

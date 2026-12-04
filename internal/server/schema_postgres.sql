@@ -164,6 +164,7 @@ CREATE TABLE IF NOT EXISTS secrets (
   user_id    BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   secret_id  TEXT NOT NULL,
   ciphertext BYTEA NOT NULL,
+  metadata BYTEA,
   updated_by TEXT NOT NULL,
   updated_at BIGINT NOT NULL,
   PRIMARY KEY (user_id, secret_id)
@@ -311,3 +312,5 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
   issued_auth_hash BYTEA NOT NULL,
   expires_at BIGINT NOT NULL
 );
+
+ALTER TABLE secrets ADD COLUMN IF NOT EXISTS metadata BYTEA;

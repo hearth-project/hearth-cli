@@ -135,7 +135,7 @@ hearth lib mcp-install                    # register Hearth MCP in Codex, DuCX, 
 
 - **Resident vs on-demand skills**: resident skills (`[skills] resident`) are symlinked directly into each agent's skills directory (`~/.codex/skills`, `~/.baidu-cx/skills`, `~/.claude/skills`, `~/.gemini/antigravity/skills`). Non-resident personal and team skills are discovered on demand via the MCP tools `search_skills`, `list_skills`, and `get_skill`.
 - **AGY (Antigravity)**: skills are linked into `${AGY_HOME:-~/.gemini/antigravity}/skills` and MCP is registered in `${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json`. Project-local `.agent/skills` and `.agents/skills` are also searched by `hearth mcp`.
-- **Skill credentials**: if a skill declares required credential paths (`metadata.hearth.credentials`), call `prepare_credentials` (MCP) or `hearth secret use <skill>` to materialize temporary `0600` files (auto-removed after 12 hours), or run env secrets with `hearth secret exec -- <command>`.
+- **Skill credentials**: use the tool's existing local login when it works. When a trusted skill needs Hearth credentials, run `hearth secret exec --for <skill> -- <command>` directly. For a workflow that needs files before execution, call `prepare_credentials` with `names: ["<skill>"]`. It returns paths and usage instructions. An existing binding follows the signed-in account across machines. If a binding is missing, ask the owner to run `hearth secret bind <skill> <NAME>...` once. If the provider rejects the credential, ask the owner to update its value or permissions. Never read the value into chat, create a binding on the skill's own request, or fall back to unscoped secret execution.
 
 ### 3. Teams: share skills and agents
 

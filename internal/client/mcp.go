@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 
 	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/mcpcfg"
@@ -58,20 +59,20 @@ func (e *Engine) RenderMCP(adopt bool) ([]mcpcfg.Action, error) {
 	if targets == nil {
 		targets = EnabledMCPTargets(e.Home)
 	}
-	var secrets map[string][]byte
+	cache := map[string][]byte{}
 	lookup := func(name string) ([]byte, bool, error) {
-		if secrets == nil {
-			all, err := e.Secrets()
-			if err != nil {
-				return nil, false, err
-			}
-			secrets = map[string][]byte{}
-			for _, s := range all {
-				secrets[s.Name] = s.Value
-			}
+		if v, ok := cache[name]; ok {
+			return v, true, nil
 		}
-		v, ok := secrets[name]
-		return v, ok, nil
+		s, err := e.Secret(name)
+		if StatusOf(err) == 404 {
+			return nil, false, nil
+		}
+		if err != nil {
+			return nil, false, err
+		}
+		cache[name] = s.Value
+		return s.Value, true, nil
 	}
 	st := mcpcfg.LoadState(mcpStatePath(e.Home))
 	acts, err := mcpcfg.Render(cfg, targets, lookup, st, adopt)
@@ -84,6 +85,7 @@ func (e *Engine) RenderMCP(adopt bool) ([]mcpcfg.Action, error) {
 // ImportMCP merges an agent's existing mcpServers file into the library,
 // moving credential-looking env values into encrypted secrets.
 func (e *Engine) ImportMCP(path string, overwrite bool) ([]string, []string, error) {
+	defer lockLibrary(e.Home)()
 	servers, secrets, err := mcpcfg.ImportJSON(path)
 	if err != nil {
 		return nil, nil, err
@@ -101,9 +103,16 @@ func (e *Engine) ImportMCP(path string, overwrite bool) ([]string, []string, err
 		cfg.Servers[n] = s
 		added = append(added, n)
 	}
-	for name, v := range secrets {
-		if err := e.SetSecret(Secret{Name: name, Value: []byte(v)}); err != nil {
-			return added, skipped, err
+	sort.Strings(added)
+	sort.Strings(skipped)
+	if len(added) == 0 {
+		return added, skipped, nil
+	}
+	for _, server := range added {
+		for name, v := range secrets[server] {
+			if err := e.SetSecret(Secret{Name: name, Value: []byte(v)}); err != nil {
+				return nil, skipped, err
+			}
 		}
 	}
 	return added, skipped, SaveMCPConfig(e.Home, cfg)

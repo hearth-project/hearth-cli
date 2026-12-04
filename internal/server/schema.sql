@@ -169,6 +169,7 @@ CREATE TABLE IF NOT EXISTS secrets (
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   secret_id  TEXT NOT NULL,
   ciphertext BLOB NOT NULL,
+  metadata BLOB,
   updated_by TEXT NOT NULL,
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, secret_id)

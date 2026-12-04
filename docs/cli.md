@@ -106,10 +106,12 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth secret`](#hearth-secret) | End-to-end encrypted credentials (tokens, config files, keys) |
 | [`hearth secret set`](#hearth-secret-set) | Store a secret (value from --file, stdin, or a hidden prompt) |
 | [`hearth secret restore`](#hearth-secret-restore) | Write file secrets back to their paths (mode 0600); names: only those |
+| [`hearth secret bind`](#hearth-secret-bind) | Replace a skill's credential binding with these stored names |
+| [`hearth secret unbind`](#hearth-secret-unbind) | Remove a skill's credential binding |
 | [`hearth secret get`](#hearth-secret-get) | Print a secret's value |
 | [`hearth secret list`](#hearth-secret-list) | List secret names (not values) |
 | [`hearth secret rm`](#hearth-secret-rm) | Delete a secret |
-| [`hearth secret exec`](#hearth-secret-exec) | Run a command with env-style secrets (UPPER_CASE names) in its environment; --for: credential files too, removed after |
+| [`hearth secret exec`](#hearth-secret-exec) | Run with a skill’s bound credentials (--for), or all environment secrets when omitted |
 | [`hearth secret use`](#hearth-secret-use) | Write the credentials a skill or file secret needs (0600) for a while; removed after --ttl |
 | [`hearth secret clean`](#hearth-secret-clean) | Remove the credential files written on demand (hearth secret use, prepare_credentials) now |
 | [`hearth init`](#hearth-init) | Make a directory your hearth workspace (state in <dir>/.hearth; --move-login brings the login of ~/.hearth) |
@@ -120,7 +122,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth daemon status`](#hearth-daemon-status) | Show whether the daemon is running |
 | [`hearth self-update`](#hearth-self-update) | Replace this binary (or online machines with --all/--tag/--machines) with the server's build |
 | [`hearth login`](#hearth-login) | Log in and register this machine as a device |
-| [`hearth logout`](#hearth-logout) | Remove local credentials and cached vault key |
+| [`hearth logout`](#hearth-logout) | Revoke this device, clear its local login and clean temporary credentials |
 | [`hearth whoami`](#hearth-whoami) | Show the local identity and this workspace's hearth login |
 | [`hearth passwd`](#hearth-passwd) | Change the master password (other devices keep working) |
 | [`hearth recover`](#hearth-recover) | Reset a forgotten password with a Recovery Key (signs out devices) or an administrator reset code |
@@ -1350,6 +1352,22 @@ Flags:
       --force[=true|false]   overwrite existing files that differ
 ```
 
+## hearth secret bind
+
+Replace a skill's credential binding with these stored names
+
+```text
+hearth secret bind <skill> <NAME>...
+```
+
+## hearth secret unbind
+
+Remove a skill's credential binding
+
+```text
+hearth secret unbind <skill>
+```
+
 ## hearth secret get
 
 Print a secret's value
@@ -1376,13 +1394,13 @@ hearth secret rm <NAME>
 
 ## hearth secret exec
 
-Run a command with env-style secrets (UPPER_CASE names) in its environment; --for: credential files too, removed after
+Run with a skill’s bound credentials (--for), or all environment secrets when omitted
 
 ```text
-hearth secret exec [--for <skill|NAME>]... -- <command> [args...] [flags]
+hearth secret exec [--for <skill>] -- <command> [args...] [flags]
 
 Flags:
-      --for stringArray   also put this skill's (or file secret's) credential files in place while the command runs
+      --for string   inject only this skill's bound Hearth credentials
 ```
 
 ## hearth secret use
@@ -1511,7 +1529,7 @@ Flags:
 
 ## hearth logout
 
-Remove local credentials and cached vault key
+Revoke this device, clear its local login and clean temporary credentials
 
 ```text
 hearth logout

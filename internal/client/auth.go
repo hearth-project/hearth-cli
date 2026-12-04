@@ -72,7 +72,7 @@ func (e ErrOtherLogin) Error() string {
 // CheckSwitch returns ErrOtherLogin when home holds a login for a
 // different account or server than the one requested.
 func CheckSwitch(home, server, email string) error {
-	cfg, err := LoadConfig(home)
+	cfg, err := readConfig(home)
 	if err != nil {
 		return nil
 	}
@@ -116,12 +116,9 @@ func Login(home, server, email string, password []byte, deviceName string) (*Con
 	if err != nil {
 		return nil, fmt.Errorf("cannot decrypt vault key: %w", err)
 	}
-	if err := saveVaultKey(home, vk); err != nil {
-		return nil, err
-	}
 	cfg := &Config{Server: strings.TrimRight(server, "/"), Email: email, DeviceID: resp.DeviceID,
 		DeviceName: deviceName, Token: resp.Token, ExpiresAt: resp.ExpiresAt}
-	return cfg, SaveConfig(home, cfg)
+	return cfg, saveLogin(home, cfg, vk)
 }
 
 // newCredentials derives password material for an existing vault key.
