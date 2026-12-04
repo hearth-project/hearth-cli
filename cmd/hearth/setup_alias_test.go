@@ -14,14 +14,14 @@ import (
 func TestSetupAliasDefault(t *testing.T) {
 	base := strings.Repeat("a", 80)
 	ds := []api.Device{
-		{ID: "online", Name: "node-1.example", Online: true},    // generated node-cpu-1
-		{ID: "offline", Name: "node-cpu-1-2", Status: "active"}, // raw host name, leave it alone too
-		{ID: "other", Alias: "NODE-CPU-1-3"},
-		{ID: "revoked", Alias: "node-cpu-1-4", Status: "revoked"},
-		{ID: "self", Alias: "node-cpu-1-4", Online: true},
+		{ID: "online", Name: "node-1.example", Online: true}, // generated node-1
+		{ID: "offline", Name: "node-1-2", Status: "active"},  // raw host name, leave it alone too
+		{ID: "other", Alias: "NODE-1-3"},
+		{ID: "revoked", Alias: "node-1-4", Status: "revoked"},
+		{ID: "self", Alias: "node-1-4", Online: true},
 		{ID: "long", Alias: base[:63]},
 	}
-	if got := setupAliasDefault("node-cpu-1", ds, "self", nil); got != "node-cpu-1-4" {
+	if got := setupAliasDefault("node-1", ds, "self", nil); got != "node-1-4" {
 		t.Fatalf("default = %q", got)
 	}
 	if got := setupAliasDefault(base, ds, "self", nil); got != base[:61]+"-2" {

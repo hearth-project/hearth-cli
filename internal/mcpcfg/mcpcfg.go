@@ -66,7 +66,7 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("server %q: invalid name or missing command", n)
 		}
 		for _, a := range s.Agents {
-			if a != "codex" && a != "claude" && a != "agy" && a != "comate" {
+			if a != "codex" && a != "ducx" && a != "claude" && a != "agy" && a != "comate" {
 				return fmt.Errorf("server %q: unknown agent %q", n, a)
 			}
 		}
@@ -190,6 +190,9 @@ func DefaultTargets() []Target {
 	ts = append(ts, Target{Agent: "agy", JSONPath: filepath.Join(agyRoot, "mcp_config.json")})
 	if bin, err := Look("codex"); err == nil {
 		ts = append(ts, Target{Agent: "codex", CodexBin: bin})
+	}
+	if bin, err := Look("ducx"); err == nil {
+		ts = append(ts, Target{Agent: "ducx", CodexBin: bin})
 	}
 	return ts
 }

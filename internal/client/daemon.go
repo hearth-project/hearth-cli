@@ -122,3 +122,63 @@ func StopDaemon(home string, timeout time.Duration) error {
 	}
 	return fmt.Errorf("daemon (pid %d) did not exit within %s", pid, timeout)
 }
+
+// RestartDaemon stops any running daemon (escalating from SIGTERM to SIGKILL
+// after grace if it fails to release daemon.lock) and starts exe daemon.
+// An optional delay lets a calling SSH/relay command finish cleanly first.
+func RestartDaemon(home, exe string, delay, grace time.Duration) (int, error) {
+	if delay > 0 {
+		time.Sleep(delay)
+	}
+	if grace <= 0 {
+		grace = 10 * time.Second
+	}
+	if pid := DaemonPID(home); pid != 0 {
+		if err := StopDaemon(home, grace); err != nil {
+			if cur := DaemonPID(home); cur > 0 {
+				_ = syscall.Kill(cur, syscall.SIGKILL)
+				for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+					if DaemonPID(home) == 0 {
+						break
+					}
+				}
+			}
+			if DaemonPID(home) != 0 {
+				return 0, err
+			}
+		}
+	}
+	return StartDaemon(home, exe)
+}
+
+// ScheduleDaemonRestart spawns a detached `exe daemon restart --delay <delay>`
+// process in its own session (Setsid) with stdio disconnected from the caller.
+// This lets `hearth self-update` return exit 0 cleanly over a relay SSH session
+// before the old daemon is stopped and replaced.
+func ScheduleDaemonRestart(home, exe string, delay time.Duration) error {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	logf, err := os.OpenFile(DaemonLog(home), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logf.Close()
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		return err
+	}
+	defer devnull.Close()
+	args := []string{"daemon", "restart"}
+	if delay > 0 {
+		args = append(args, "--delay", delay.String())
+	}
+	cmd := exec.Command(exe, args...)
+	cmd.Env = append(os.Environ(), "HEARTH_HOME="+home)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, logf, logf
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}

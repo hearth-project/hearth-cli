@@ -108,6 +108,10 @@ struct MachineRow: View {
             .accessibilityAction(named: open ? "收起" : "展开", toggle)
             .contextMenu {
                 Button("复制机器名", action: copyName)
+                if !m.isThis && m.online {
+                    Button("复制 SSH 命令", action: copySSH)
+                    Button("在终端打开 SSH", action: openSSH)
+                }
                 Button(open ? "收起" : "展开", action: toggle)
                 if let remove {
                     Divider()
@@ -130,6 +134,16 @@ struct MachineRow: View {
         say("已复制 \(m.host)")
     }
 
+    private func copySSH() {
+        let cmd = "ssh \(m.host)"
+        Actions.copy(cmd)
+        say("已复制 \(cmd)")
+    }
+
+    private func openSSH() {
+        say(Actions.openSSHInTerminal(m.host))
+    }
+
     private var detail: some View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(spacing: 5) {
@@ -144,6 +158,9 @@ struct MachineRow: View {
                 if !f.isEmpty { Fact(label: "系统", value: f) }
                 if m.online, let res = Words.resources(m.resources) {
                     Fact(label: "资源", value: res)
+                }
+                if let tools = m.tools, !tools.isEmpty {
+                    ToolsFactRow(tools: tools, say: say)
                 }
                 Fact(label: "状态", value: m.online ? "在线" : "离线 · " + Words.ago(m.last_seen))
                 if !m.isThis, let s = Words.ssh(m.ssh) {
@@ -183,10 +200,21 @@ struct MachineRow: View {
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.surfaceMuted))
             }
 
-            if let remove {
-                HStack {
+            let canSSH = !m.isThis && m.online
+            if canSSH || remove != nil {
+                HStack(spacing: 8) {
+                    if canSSH {
+                        Button(action: openSSH) {
+                            Label("终端 SSH", systemImage: "terminal")
+                        }
+                        Button(action: copySSH) {
+                            Label("复制 SSH", systemImage: "doc.on.doc")
+                        }
+                    }
                     Spacer()
-                    Button(role: .destructive, action: remove) { Text("移除…") }
+                    if let remove {
+                        Button(role: .destructive, action: remove) { Text("移除…") }
+                    }
                 }
                 .controlSize(.small)
             }
@@ -423,6 +451,76 @@ struct Badge: View {
             .background(Capsule().fill(color.opacity(0.14)))
             .foregroundStyle(color)
             .fixedSize()
+    }
+}
+
+/// Informational CLI probe row (`ducc`, `ducx`, `agy`) with one-click copy
+/// of official install commands for `ducc` and `ducx`.
+struct ToolsFactRow: View {
+    var tools: [String: ToolProbe]
+    var say: (String) -> Void
+
+    private static let order = ["ducc", "ducx", "agy"]
+
+    private var entries: [(name: String, info: ToolProbe)] {
+        Self.order.compactMap { name in
+            guard let info = tools[name] else { return nil }
+            return (name, info)
+        }
+    }
+
+    var body: some View {
+        if !entries.isEmpty {
+            HStack(alignment: .top, spacing: 10) {
+                Text("工具")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                    .padding(.top, 2)
+                Flow(spacing: 5) {
+                    ForEach(entries, id: \.name) { item in
+                        toolPill(name: item.name, info: item.info)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func toolPill(name: String, info: ToolProbe) -> some View {
+        let label: String = {
+            if !info.installed { return "\(name) 未安装" }
+            if let v = info.version, !v.isEmpty { return "\(name) \(v)" }
+            return "\(name) 已安装"
+        }()
+        if let cmd = Actions.toolInstallCommands[name] {
+            Button {
+                Actions.copy(cmd)
+                say("已复制 \(name) 安装命令")
+            } label: {
+                HStack(spacing: 4) {
+                    Text(label)
+                        .font(.system(size: 10.5, weight: info.installed ? .medium : .regular))
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Color.primary.opacity(info.installed ? 0.07 : 0.045)))
+                .foregroundStyle(info.installed ? Color.primary : Color.secondary)
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("点击复制 \(name) 安装命令\n\(cmd)")
+        } else {
+            Text(label)
+                .font(.system(size: 10.5, weight: info.installed ? .medium : .regular))
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(Capsule().fill(Color.primary.opacity(info.installed ? 0.07 : 0.045)))
+                .foregroundStyle(info.installed ? Color.primary : Color.secondary)
+                .fixedSize()
+        }
     }
 }
 

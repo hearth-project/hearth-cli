@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -40,6 +41,32 @@ func WorkspaceUsable(p string) bool {
 	}
 	fi, err := os.Stat(filepath.Dir(filepath.Clean(p)))
 	return err == nil && fi.IsDir()
+}
+
+var (
+	maskedGPU = regexp.MustCompile(`^cf-[a-z]+-([a-z]+?)z+\d*(?:-|$)`)
+	modelRE   = regexp.MustCompile(`^([a-z]+)(\d+)`)
+)
+
+// gpuFamily turns a normalised GPU model into its accelerator family (gb, b, h800, ...).
+func gpuFamily(gpu string) string {
+	gpu = strings.ToLower(gpu)
+	switch {
+	case gpu == "" || gpu == "none" || gpu == "apple":
+		return ""
+	case maskedGPU.MatchString(gpu): // masked model names: cf-ng-gbzz2-o-l -> gb
+		return maskedGPU.FindStringSubmatch(gpu)[1]
+	}
+	if m := modelRE.FindStringSubmatch(gpu); m != nil {
+		switch m[1] {
+		case "gb", "gh":
+			return m[1]
+		case "b":
+			return "b"
+		}
+		return m[1] + m[2]
+	}
+	return nonAliasRE.ReplaceAllString(gpu, "-")
 }
 
 // SuggestWorkspace picks the workspace of the most alike, most recently

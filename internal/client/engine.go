@@ -3,6 +3,7 @@ package client
 import (
 	"log"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/hearth-project/hearth-cli/internal/crypto"
@@ -45,8 +46,25 @@ func NewEngine(home string) (*Engine, error) {
 		return nil, err
 	}
 	targets := EnabledLibTargets(home)
+	apiClient := NewAPI(cfg.Server, cfg.Token, hc)
+	var expMu sync.Mutex
+	apiClient.OnTokenExpires = func(exp int64) {
+		expMu.Lock()
+		defer expMu.Unlock()
+		now := time.Now().Unix()
+		if exp <= cfg.ExpiresAt {
+			return
+		}
+		// Persist when previously expired or advanced by at least an hour,
+		// avoiding unnecessary config.json writes on every request.
+		if cfg.ExpiresAt > now && exp-cfg.ExpiresAt < 3600 {
+			return
+		}
+		cfg.ExpiresAt = exp
+		_ = SaveConfig(home, cfg)
+	}
 	return &Engine{
-		Home: home, Cfg: cfg, API: NewAPI(cfg.Server, cfg.Token, hc), Vault: v,
+		Home: home, Cfg: cfg, API: apiClient, Vault: v,
 		LibTargets: targets, autoTargets: targets, Logf: log.Printf,
 	}, nil
 }

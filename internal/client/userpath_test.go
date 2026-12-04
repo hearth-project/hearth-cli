@@ -26,8 +26,8 @@ func TestEnsureUserPath(t *testing.T) {
 	if strings.Count(os.Getenv("PATH"), bin) != 1 {
 		t.Fatal("added twice")
 	}
-	if v := commandVersion(filepath.Join(bin, "codex")); v != "codex-cli 9.9.9" {
-		t.Fatalf("version %q", v)
+	if p, err := LookTool("codex"); err != nil || p != filepath.Join(bin, "codex") {
+		t.Fatalf("LookTool: %q %v", p, err)
 	}
 }
 
@@ -99,17 +99,17 @@ func TestLookToolFallbacks(t *testing.T) {
 	}
 	// Codex shipped with the ChatGPT app: the wrapper and the nested app.
 	nested := mk("ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex")
-	if p, err := lookTool("codex"); err != nil || p != nested {
+	if p, err := LookTool("codex"); err != nil || p != nested {
 		t.Fatalf("nested CodexCLI.app: %q %v", p, err)
 	}
 	wrapper := mk("ChatGPT.app/Contents/Resources/codex-cli/bin/codex")
-	if p, _ := lookTool("codex"); p != wrapper {
+	if p, _ := LookTool("codex"); p != wrapper {
 		t.Fatalf("wrapper not preferred: %q", p)
 	}
 	// Elsewhere in an app: found by walking apps named like the tool.
 	os.RemoveAll(filepath.Join(h, "Applications"))
 	odd := mk("Codex Beta.app/Contents/Resources/app/bin/codex")
-	if p, _ := lookTool("codex"); p != odd {
+	if p, _ := LookTool("codex"); p != odd {
 		t.Fatalf("walk: %q", p)
 	}
 }

@@ -50,6 +50,7 @@ func TestAgentInstalledHereSupportsAGY(t *testing.T) {
 	if err := os.WriteFile(agyBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("HEARTH_NO_LOGIN_PATH", "1")
 	t.Setenv("PATH", binDir)
 	t.Setenv("HOME", t.TempDir())
 	if !AgentInstalledHere("agy") {
@@ -57,5 +58,45 @@ func TestAgentInstalledHereSupportsAGY(t *testing.T) {
 	}
 	if AgentInstalledHere("unknown-agent") {
 		t.Fatal("expected unknown agent not to be detected")
+	}
+}
+
+func TestAgentCLIAndLibTargetsForDucxAndDucc(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("HEARTH_NO_LOGIN_PATH", "1")
+	t.Setenv("PATH", "/nonexistent")
+
+	// Without ducx binary or ~/.baidu-cx, ducx is not added to EnabledLibTargets.
+	hearthHome := filepath.Join(home, ".hearth")
+	for _, tg := range EnabledLibTargets(hearthHome) {
+		if tg.Name == "ducx" {
+			t.Fatalf("unexpected ducx target when not installed: %+v", tg)
+		}
+	}
+
+	// Installing ducc (without claude) satisfies AgentInstalledHere("claude"),
+	// and installing ducx satisfies AgentInstalledHere("ducx") + EnabledLibTargets.
+	ccBin := filepath.Join(home, ".baidu-cc", "baidu-cc", "bin")
+	cxBin := filepath.Join(home, ".baidu-cx", "baidu-cx", "bin")
+	os.MkdirAll(ccBin, 0o755)
+	os.MkdirAll(cxBin, 0o755)
+	os.WriteFile(filepath.Join(ccBin, "ducc"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	os.WriteFile(filepath.Join(cxBin, "ducx"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+
+	if p, err := LookAgentCLI("claude"); err != nil || filepath.Base(p) != "ducc" {
+		t.Fatalf("claude fallback to ducc: %q %v", p, err)
+	}
+	if p, err := LookAgentCLI("ducx"); err != nil || filepath.Base(p) != "ducx" {
+		t.Fatalf("ducx lookup: %q %v", p, err)
+	}
+	foundDucx := false
+	for _, tg := range EnabledLibTargets(hearthHome) {
+		if tg.Name == "ducx" && tg.Root == filepath.Join(home, ".baidu-cx") {
+			foundDucx = true
+		}
+	}
+	if !foundDucx {
+		t.Fatal("expected ducx target (~/.baidu-cx) when ducx is installed")
 	}
 }

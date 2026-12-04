@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/client"
 	"github.com/hearth-project/hearth-cli/internal/library"
+	"github.com/hearth-project/hearth-cli/internal/mcpserver"
 )
 
 func statusCmd() *cobra.Command {
@@ -77,9 +79,21 @@ func printStatus() error {
 		exp := time.Unix(cfg.ExpiresAt, 0)
 		left := time.Until(exp)
 		valid := fmt.Sprintf("login valid until %s", exp.Format("2006-01-02"))
-		if left < 0 {
+		loginFailed := false
+		for _, n := range st.Next {
+			if n.ID == "login" {
+				loginFailed = true
+				break
+			}
+		}
+		switch {
+		case loginFailed:
+			valid = "login EXPIRED (run: hearth setup)"
+		case left < 0 && st.ServerReachable != nil && *st.ServerReachable:
+			valid = "login active (renews automatically)"
+		case left < 0:
 			valid = "login EXPIRED (it renews itself while the server is reachable; else: hearth setup)"
-		} else if left < 72*time.Hour {
+		case left < 72*time.Hour:
 			valid += " (" + humanize.Time(exp) + ")"
 		}
 		t.add("device", cfg.DeviceName+" · "+valid)
@@ -110,6 +124,9 @@ func printStatus() error {
 	if res := client.FormatResources(client.SampleResources(home)); res != "" {
 		t.add("resources", res)
 	}
+	if tools := client.FormatTools(client.ProbeLocalTools()); tools != "" {
+		t.add("tools", tools)
+	}
 	if hb := client.LoadDaemonStatus(home); hb.LastError != "" && st.DaemonRunning {
 		t.add("", "last error "+agoUnix(hb.ErrorAt)+": "+truncW(hb.LastError, termWidth()-30))
 	}
@@ -126,21 +143,16 @@ func printStatus() error {
 		first := true
 		for _, a := range client.SupportedAgents {
 			s, ok := st.Agents[a]
-			if !ok || (!s.Installed && !s.Enabled) {
+			if !ok || !s.Installed {
 				continue
 			}
 			label := "agents"
 			if !first {
 				label = ""
 			}
-			state := "disabled"
-			switch {
-			case s.Enabled && s.Installed:
+			state := fmt.Sprintf("installed, not synced here (hearth agents pull %s)", a)
+			if s.Enabled {
 				state = "enabled"
-			case s.Enabled:
-				state = "enabled (not installed here)"
-			case s.Installed:
-				state = fmt.Sprintf("installed, not synced here (hearth agents pull %s)", a)
 			}
 			line := fmt.Sprintf("%-7s %s", a, state)
 			if s.MCPRegistered {
@@ -308,7 +320,15 @@ func daemonCmd() *cobra.Command {
 			}
 			t := time.NewTicker(interval)
 			defer t.Stop()
-			for {
+			runTick := func() (done bool, retErr error) {
+				defer func() {
+					if p := recover(); p != nil {
+						log.Printf("daemon tick panic: %v\n%s", p, debug.Stack())
+					}
+				}()
+				if ctx.Err() != nil {
+					return true, nil
+				}
 				if time.Since(lastUsage) >= time.Hour {
 					lastUsage = time.Now()
 					for _, team := range client.AutoShareTeams(e.Home) {
@@ -323,6 +343,9 @@ func daemonCmd() *cobra.Command {
 				// Credential files written on demand whose time is up.
 				if removed, rerr := client.RemoveTempCredentials(e.Home, false, nil); rerr == nil && len(removed) > 0 {
 					log.Printf("removed %d credential file(s) written on demand", len(removed))
+				}
+				if ctx.Err() != nil {
+					return true, nil
 				}
 				// sshd for the user's devices: running, current keys, endpoint published.
 				{
@@ -346,6 +369,9 @@ func daemonCmd() *cobra.Command {
 						log.Printf("identity block placed at the end of %s", strings.Join(ch, ", "))
 					}
 				}
+				if ctx.Err() != nil {
+					return true, nil
+				}
 				// Team repositories this machine syncs (every 2 min: a member's
 				// "sync now" is picked up quickly; each binding syncs daily).
 				if time.Since(lastRepos) >= 2*time.Minute {
@@ -358,7 +384,10 @@ func daemonCmd() *cobra.Command {
 						log.Printf("ssh config: %v", err)
 					}
 				}
-				// Publish this machine's architecture, agent readiness, and live resource snapshot.
+				if ctx.Err() != nil {
+					return true, nil
+				}
+				// Publish this machine's architecture, CLI probes, and live resource snapshot.
 				if time.Since(lastHealth) >= 5*time.Minute || lastHealth.IsZero() {
 					health = e.MachineHealth()
 					lastHealth = time.Now()
@@ -366,14 +395,17 @@ func daemonCmd() *cobra.Command {
 					health.Resources = client.SampleResources(e.Home)
 				}
 				h := health
-				if _, err := e.API.HeartbeatReport(map[string]any{"facts": h.Machine, "profiles": h.Profiles, "workspace": h.Workspace}, map[string]any{"status": h.Status, "client": h.Client, "agents": h.Agents, "tools": h.Tools, "issues": h.Issues, "ssh": h.SSH, "resources": h.Resources, "checked_at": h.CheckedAt}); err != nil {
+				if _, err := e.API.HeartbeatReport(map[string]any{"facts": h.Machine, "profiles": h.Profiles, "workspace": h.Workspace}, map[string]any{"status": h.Status, "client": h.Client, "tools": h.Tools, "issues": h.Issues, "ssh": h.SSH, "resources": h.Resources, "checked_at": h.CheckedAt}); err != nil {
 					if client.IsDeviceRemoved(err) {
-						return daemonDecommission(e, lock)
+						return true, daemonDecommission(e, lock)
 					}
 					log.Printf("health heartbeat: %v", err)
 				} else if !proxySaved {
 					proxySaved = true
 					client.RememberProxy(e.Home) // reached the server: commands from shells without the proxy reuse it
+				}
+				if ctx.Err() != nil {
+					return true, nil
 				}
 				if hbState, herr := e.API.HeartbeatState(); herr == nil {
 					if hbState.TeamRevision != "" {
@@ -395,10 +427,9 @@ func daemonCmd() *cobra.Command {
 					}
 				}
 				hb.LastScan = time.Now().Unix()
-				if time.Since(lastLib) >= libInterval {
+				if ctx.Err() == nil && time.Since(lastLib) >= libInterval {
 					lastLib = time.Now()
-					// An agent installed after setup (e.g. Codex during the
-					// environment restore) gets the hearth skill too.
+					// An agent installed after setup gets the hearth skill too.
 					if ts := skillTargets(); fmt.Sprint(len(ts), ts) != skillTargetsSeen {
 						skillTargetsSeen = fmt.Sprint(len(ts), ts)
 						if got, err := installSetupSkillTo(false, false); err != nil {
@@ -469,15 +500,25 @@ func daemonCmd() *cobra.Command {
 					}
 				}
 				_ = client.SaveDaemonStatus(e.Home, hb)
-				if updateInterval > 0 && time.Since(lastUpdate) >= updateInterval {
+				if ctx.Err() == nil && updateInterval > 0 && time.Since(lastUpdate) >= updateInterval {
 					lastUpdate = time.Now()
 					if exe != "" && daemonUpdate(e, exe) {
 						lock.Close()
 						// Same pid, args and environment: the new build takes over.
 						err := syscall.Exec(exe, os.Args, os.Environ())
 						log.Printf("restart on the new build failed: %v; exiting (start it again: hearth daemon start)", err)
+						return true, err
+					}
+				}
+				return false, nil
+			}
+			for {
+				if done, err := runTick(); done {
+					if err != nil {
 						return err
 					}
+					_ = e.API.SignOff()
+					return nil
 				}
 				select {
 				case <-ctx.Done():
@@ -491,6 +532,42 @@ func daemonCmd() *cobra.Command {
 	c.Flags().DurationVar(&interval, "interval", 60*time.Second, "heartbeat and SSH check interval")
 	c.Flags().DurationVar(&libInterval, "lib-interval", 20*time.Minute, "library sync interval")
 	c.Flags().DurationVar(&updateInterval, "update-interval", defaultUpdateInterval, "how often to install a new hearth build from the server (0 = never; hearth self-update --auto off)")
+	var restartDelay, restartGrace time.Duration
+	var restartDetached bool
+	restartCmd := &cobra.Command{
+		Use:   "restart",
+		Short: "Restart the background daemon (safe over relay SSH with --detached)",
+		RunE: func(*cobra.Command, []string) error {
+			home := client.Home()
+			if _, err := client.LoadConfig(home); err != nil {
+				return err
+			}
+			exe, err := selfExe()
+			if err != nil {
+				return err
+			}
+			if restartDetached {
+				if restartDelay <= 0 {
+					restartDelay = time.Second
+				}
+				if err := client.ScheduleDaemonRestart(home, exe, restartDelay); err != nil {
+					return err
+				}
+				fmt.Println("daemon restart scheduled")
+				return nil
+			}
+			pid, err := client.RestartDaemon(home, exe, restartDelay, restartGrace)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("daemon restarted (pid %d), log %s\n", pid, client.DaemonLog(home))
+			return nil
+		},
+	}
+	restartCmd.Flags().DurationVar(&restartDelay, "delay", 0, "wait before stopping the running daemon")
+	restartCmd.Flags().DurationVar(&restartGrace, "grace", 10*time.Second, "how long to wait for SIGTERM before SIGKILL")
+	restartCmd.Flags().BoolVar(&restartDetached, "detached", false, "detach the restart into its own session so an SSH/relay caller can exit cleanly first")
+
 	c.AddCommand(&cobra.Command{
 		Use: "start", Short: "Start the daemon in the background",
 		RunE: func(*cobra.Command, []string) error {
@@ -508,7 +585,7 @@ func daemonCmd() *cobra.Command {
 			fmt.Println("daemon stopped")
 			return nil
 		},
-	}, &cobra.Command{
+	}, restartCmd, &cobra.Command{
 		Use: "status", Short: "Show whether the daemon is running",
 		RunE: func(*cobra.Command, []string) error {
 			switch pid := client.DaemonPID(client.Home()); {
@@ -550,15 +627,53 @@ const pruneEvery = 6 * time.Hour
 // reachable machine routes.
 const sshConfigInterval = 5 * time.Minute
 
+func isSSHContext() bool {
+	return os.Getenv("SSH_CONNECTION") != "" || os.Getenv("SSH_CLIENT") != "" || os.Getenv("SSH_TTY") != ""
+}
+
 func selfUpdateCmd() *cobra.Command {
-	var server, auto string
+	var server, auto, tag string
+	var machines []string
+	var all bool
+	var concurrency int
 	c := &cobra.Command{
 		Use:   "self-update",
-		Short: "Replace this binary with the server's build for this platform (checksum verified)",
+		Short: "Replace this binary (or online machines with --all/--tag/--machines) with the server's build",
 		Long: "The background daemon also does this by itself every few hours (after the server publishes a new build).\n" +
 			"Turn that off on this machine with --auto off; a server admin can turn it off for everyone with\n" +
-			"`hearth server --no-client-auto-update`.",
-		RunE: func(*cobra.Command, []string) error {
+			"`hearth server --no-client-auto-update`.\n\n" +
+			"Pass --all, --tag, or --machines to trigger self-update concurrently across your online machines;\n" +
+			"over SSH (including relay tunnels), daemon restarts are detached so the SSH session exits cleanly first.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if all || len(machines) > 0 || strings.TrimSpace(tag) != "" {
+				if auto != "" {
+					return errors.New("--auto applies to this machine only (omit --all/--tag/--machines)")
+				}
+				e, err := engine()
+				if err != nil {
+					return err
+				}
+				remoteCmd := `export PATH="$HOME/.local/bin:$PATH"; hearth self-update`
+				if server != "" {
+					remoteCmd += " --server " + shellQuote(server)
+				}
+				res, err := runOnMachines(cmd.Context(), e, mcpserver.BatchExecRequest{
+					Machines:    machines,
+					Tag:         tag,
+					All:         all,
+					Command:     remoteCmd,
+					Concurrency: concurrency,
+					TimeoutSec:  120,
+				})
+				if err != nil {
+					return err
+				}
+				os.Stdout.WriteString(formatBatchCLI(res))
+				if res.Failed > 0 {
+					return fmt.Errorf("%d of %d machine(s) failed to update", res.Failed, res.Total)
+				}
+				return nil
+			}
 			home := client.Home()
 			switch auto {
 			case "":
@@ -604,26 +719,35 @@ func selfUpdateCmd() *cobra.Command {
 				fmt.Printf("note: replaced %s; the daemon would have kept it: %s\n", version, why)
 			}
 			fmt.Printf("updated %s to %s (%s)\n", r.Path, client.PlatformBinary(), describeBuild(r))
-			if client.DaemonPID(home) != 0 {
-				if err := client.StopDaemon(home, 30*time.Second); err != nil {
-					return fmt.Errorf("restart the daemon yourself: %w", err)
-				}
-				if err := startDaemon(); err != nil {
-					return err
-				}
-				fmt.Println("daemon restarted on the new binary")
-			}
-			// The new binary carries the current skills: refresh them.
+			// Refresh bundled skills before restarting the daemon (which may close a relay SSH session).
 			if out, err := refreshSkills(r.Path); err != nil {
 				fmt.Printf("skills: %v\n%s", err, out)
 			} else {
 				fmt.Print(out)
+			}
+			if client.DaemonPID(home) != 0 {
+				if isSSHContext() {
+					if err := client.ScheduleDaemonRestart(home, r.Path, time.Second); err != nil {
+						return fmt.Errorf("restart the daemon yourself: %w", err)
+					}
+					fmt.Println("daemon restart scheduled on the new binary")
+				} else {
+					pid, err := client.RestartDaemon(home, r.Path, 0, 10*time.Second)
+					if err != nil {
+						return fmt.Errorf("restart the daemon yourself: %w", err)
+					}
+					fmt.Printf("daemon restarted on the new binary (pid %d)\n", pid)
+				}
 			}
 			return nil
 		},
 	}
 	c.Flags().StringVar(&server, "server", "", "server URL (default: the one you are logged in to)")
 	c.Flags().StringVar(&auto, "auto", "", "on | off | status: whether the daemon installs new builds by itself on this machine")
+	c.Flags().BoolVar(&all, "all", false, "update all online machines concurrently")
+	c.Flags().StringSliceVar(&machines, "machines", nil, "update these machines concurrently (comma-separated or repeated)")
+	c.Flags().StringVar(&tag, "tag", "", "update all online machines with this tag")
+	c.Flags().IntVar(&concurrency, "concurrency", defaultBatchConcurrency, "max concurrent updates with --all/--tag/--machines")
 	return c
 }
 

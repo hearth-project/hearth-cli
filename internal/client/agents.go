@@ -11,12 +11,13 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
-// SupportedAgents are the agents hearth can integrate with. Codex, Claude Code
-// and Antigravity (agy) are enabled by default; others are opt-in.
-var SupportedAgents = []string{"codex", "claude", "agy", "comate"}
+// SupportedAgents are the agents hearth can integrate with. Codex, DuCX,
+// Claude Code (including ducc) and Antigravity (agy) are enabled by default;
+// others are opt-in.
+var SupportedAgents = []string{"codex", "ducx", "claude", "agy", "comate"}
 
 // DefaultAgents are enabled when nothing is configured.
-var DefaultAgents = []string{"codex", "claude", "agy"}
+var DefaultAgents = []string{"codex", "ducx", "claude", "agy"}
 
 type agentsFile struct {
 	Enabled []string          `json:"enabled,omitempty"`
@@ -24,7 +25,7 @@ type agentsFile struct {
 }
 
 // agentHomeEnv is the variable each agent reads its config dir from.
-var agentHomeEnv = map[string]string{"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR", "agy": "AGY_HOME", "comate": "HEARTH_COMATE_HOME"}
+var agentHomeEnv = map[string]string{"codex": "CODEX_HOME", "ducx": "DUCX_HOME", "claude": "CLAUDE_CONFIG_DIR", "agy": "AGY_HOME", "comate": "HEARTH_COMATE_HOME"}
 
 // AgentHomes returns per-user agent config dirs from config.toml, falling
 // back to the old library/agents.json.
@@ -195,13 +196,22 @@ func enabledSet(home string) map[string]bool {
 
 // EnabledLibTargets filters library render targets by the enabled agents.
 // Only this machine's agents (MachineAgents) are rendered into.
+// For ducx, rendering is skipped on machines where neither ~/.baidu-cx nor the
+// ducx CLI exists unless the user explicitly selected it in agents.local.json.
 func EnabledLibTargets(home string) []library.Target {
 	on := machineSet(home)
+	explicit := HasMachineAgents(home)
 	var out []library.Target
 	for _, t := range library.DefaultTargets() {
-		if on[t.Name] {
-			out = append(out, t)
+		if !on[t.Name] {
+			continue
 		}
+		if t.Name == "ducx" && !explicit {
+			if _, err := os.Stat(t.Root); err != nil && !AgentInstalledHere("ducx") {
+				continue
+			}
+		}
+		out = append(out, t)
 	}
 	return out
 }

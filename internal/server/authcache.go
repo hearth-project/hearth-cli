@@ -14,11 +14,12 @@ type authCache struct {
 }
 
 type authEntry struct {
-	uid     int64
-	did     string
-	checked time.Time // last validation against the database
-	touched time.Time // last expiry/last_seen write
-	hash    []byte
+	uid       int64
+	did       string
+	expiresAt int64
+	checked   time.Time // last validation against the database
+	touched   time.Time // last expiry/last_seen write
+	hash      []byte
 }
 
 const (
@@ -29,19 +30,19 @@ const (
 
 func newAuthCache() *authCache { return &authCache{entries: map[string]*authEntry{}} }
 
-func (c *authCache) check(s *Server, hash []byte) (int64, string, error) {
+func (c *authCache) check(s *Server, hash []byte) (int64, string, int64, error) {
 	now := s.cfg.Now()
 	key := string(hash)
 	c.mu.RLock()
 	e := c.entries[key]
 	c.mu.RUnlock()
 	if e == nil || now.Sub(e.checked) > revalidateEvery {
-		uid, did, err := s.st.lookupToken(hash, now.Unix())
+		uid, did, exp, err := s.st.lookupToken(hash, now.Unix())
 		if err != nil {
 			c.mu.Lock()
 			delete(c.entries, key)
 			c.mu.Unlock()
-			return 0, "", err
+			return 0, "", 0, err
 		}
 		c.mu.Lock()
 		if len(c.entries) >= maxAuthEntries {
@@ -51,7 +52,7 @@ func (c *authCache) check(s *Server, hash []byte) (int64, string, error) {
 			e = &authEntry{hash: hash}
 			c.entries[key] = e
 		}
-		e.uid, e.did, e.checked = uid, did, now
+		e.uid, e.did, e.expiresAt, e.checked = uid, did, exp, now
 		c.mu.Unlock()
 	}
 	c.mu.Lock()
@@ -59,14 +60,21 @@ func (c *authCache) check(s *Server, hash []byte) (int64, string, error) {
 	if needTouch {
 		e.touched = now
 	}
-	uid, did := e.uid, e.did
+	uid, did, exp := e.uid, e.did, e.expiresAt
 	c.mu.Unlock()
 	if needTouch {
-		if err := s.st.touchToken(hash, did, now.Unix(), int64(s.cfg.TokenTTL.Seconds())); err != nil {
-			return 0, "", err
+		ttl := int64(s.cfg.TokenTTL.Seconds())
+		if err := s.st.touchToken(hash, did, now.Unix(), ttl); err != nil {
+			return 0, "", 0, err
 		}
+		exp = now.Unix() + ttl
+		c.mu.Lock()
+		if cur := c.entries[key]; cur != nil {
+			cur.expiresAt = exp
+		}
+		c.mu.Unlock()
 	}
-	return uid, did, nil
+	return uid, did, exp, nil
 }
 
 // purgeUser drops cached tokens of a user (device revoked, account reset).

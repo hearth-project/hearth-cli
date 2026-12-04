@@ -89,18 +89,19 @@ func (s *store) createToken(hash []byte, userID int64, deviceID string, expires 
 	return err
 }
 
-// lookupToken resolves a token hash to (user, device) if valid and the
-// device has not been revoked.
-func (s *store) lookupToken(hash []byte, now int64) (int64, string, error) {
+// lookupToken resolves a token hash to (user, device, expiresAt) if valid and
+// the device has not been revoked.
+func (s *store) lookupToken(hash []byte, now int64) (int64, string, int64, error) {
 	var uid int64
 	var did string
-	err := s.rdb.QueryRow(`SELECT t.user_id, t.device_id FROM tokens t JOIN devices d ON d.id = t.device_id
+	var expiresAt int64
+	err := s.rdb.QueryRow(`SELECT t.user_id, t.device_id, t.expires_at FROM tokens t JOIN devices d ON d.id = t.device_id
 		JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = ? AND t.expires_at > ? AND d.status = 'active' AND u.status = 'active'`, hash, now).Scan(&uid, &did)
+		WHERE t.token_hash = ? AND t.expires_at > ? AND d.status = 'active' AND u.status = 'active'`, hash, now).Scan(&uid, &did, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", errNotFound
+		return 0, "", 0, errNotFound
 	}
-	return uid, did, err
+	return uid, did, expiresAt, err
 }
 
 // tokenRemoved reports whether hash is an unexpired token of a device its

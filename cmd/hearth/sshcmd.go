@@ -61,7 +61,7 @@ func sshCmd() *cobra.Command {
 					return nil
 				}
 				t := &table{}
-				t.add("MACHINE", "STATE", "SSH HOST (ssh, Codex / VS Code / Cursor)")
+				t.add("MACHINE", "STATE", "SSH HOST (ssh, VS Code, Cursor)")
 				aliases := sshAliases(e, eps)
 				for i, ep := range eps {
 					st := "offline"
@@ -73,9 +73,9 @@ func sshCmd() *cobra.Command {
 				t.fit()
 				t.print()
 				if n, path, err := writeSSHConfig(e, false); err == nil && n > 0 {
-					fmt.Printf("in %s with their host keys: ssh <host>, or pick them in Codex Desktop (Connections > SSH), VS Code or Cursor\n", path)
+					fmt.Printf("in %s with their host keys: ssh <host>, or pick them in VS Code / Cursor Remote-SSH\n", path)
 				} else {
-					fmt.Println("hearth ssh config adds them to ~/.ssh/config (with host keys) for ssh, scp, rsync and Codex Desktop / VS Code / Cursor; hearth ssh <host> works either way")
+					fmt.Println("hearth ssh config adds them to ~/.ssh/config (with host keys) for ssh, scp, rsync and VS Code / Cursor; hearth ssh <host> works either way")
 				}
 				return nil
 			}
@@ -228,7 +228,7 @@ func sshCmd() *cobra.Command {
 					fmt.Printf("  %-40s %s\n", m[0], m[1])
 				}
 			}
-			fmt.Println("connect: ssh <host>; in Codex Desktop add them once under Connections > SSH (VS Code / Cursor: Remote-SSH lists them)")
+			fmt.Println("connect: ssh <host> (also listed in VS Code / Cursor Remote-SSH)")
 			return nil
 		}},
 	)

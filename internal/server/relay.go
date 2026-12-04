@@ -144,7 +144,7 @@ func (s *Server) handleRelayAgent(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-tick.C:
-			if _, _, err := s.auth.check(s, th); err != nil { // logged out, removed or disabled meanwhile
+			if _, _, _, err := s.auth.check(s, th); err != nil { // logged out, removed or disabled meanwhile
 				c.Close(websocket.StatusPolicyViolation, "the login of this machine ended")
 				return
 			}

@@ -32,10 +32,10 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth transfer list`](#hearth-transfer-list) | Tasks submitted from this machine (--all: every task on the service) |
 | [`hearth transfer status`](#hearth-transfer-status) | State, progress and error of one task |
 | [`hearth transfer cancel`](#hearth-transfer-cancel) | Cancel a task (only your own, unless --force) |
-| [`hearth machine`](#hearth-machine) | Kinds of machines (H800, GB200, Mac, ...) with their own setup steps and working directory |
-| [`hearth machine list`](#hearth-machine-list) | List your machines, tags, live resources and agent readiness |
+| [`hearth machine`](#hearth-machine) | List machines, tags, live resources, health checks and default workspaces |
+| [`hearth machine list`](#hearth-machine-list) | List your machines, tags, live resources, tools and status |
 | [`hearth machine inspect`](#hearth-machine-inspect) | Show a machine's public health report |
-| [`hearth machine check`](#hearth-machine-check) | Check this machine's environment now and report it (the daemon does it every 5 minutes) |
+| [`hearth machine check`](#hearth-machine-check) | Check this machine's health now and report it (the daemon does it every 5 minutes) |
 | [`hearth machine add`](#hearth-machine-add) | Add or update a profile (--here: match machines like this one) |
 | [`hearth machine tag`](#hearth-machine-tag) | View or update tags on a machine (synced via config.toml [ssh.tags]) |
 | [`hearth machine install-command`](#hearth-machine-install-command) | Print a one-time command that installs hearth on a new machine and logs it in (30 minutes, once) |
@@ -116,8 +116,9 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth daemon`](#hearth-daemon) | Continuously sync skills library, SSH connectivity, and machine heartbeat in the foreground |
 | [`hearth daemon start`](#hearth-daemon-start) | Start the daemon in the background |
 | [`hearth daemon stop`](#hearth-daemon-stop) | Stop the background daemon |
+| [`hearth daemon restart`](#hearth-daemon-restart) | Restart the background daemon (safe over relay SSH with --detached) |
 | [`hearth daemon status`](#hearth-daemon-status) | Show whether the daemon is running |
-| [`hearth self-update`](#hearth-self-update) | Replace this binary with the server's build for this platform (checksum verified) |
+| [`hearth self-update`](#hearth-self-update) | Replace this binary (or online machines with --all/--tag/--machines) with the server's build |
 | [`hearth login`](#hearth-login) | Log in and register this machine as a device |
 | [`hearth logout`](#hearth-logout) | Remove local credentials and cached vault key |
 | [`hearth whoami`](#hearth-whoami) | Show the local identity and this workspace's hearth login |
@@ -589,10 +590,9 @@ Flags:
 
 ## hearth machine
 
-Profiles live in the synced library (library/machines.toml) and match machines by os, arch, gpu,
-hostname or label ($HEARTH_LABELS). Recipe steps without conditions run everywhere (common habits);
-steps with when = { profile = "h800" } (or gpu / arch / os / hostname / label) only where they match.
-A profile's workspace becomes ${WORKSPACE} on matching machines unless `hearth init` set one.
+Inspect your machines, assign synced tags, and optionally define machine profiles in
+library/machines.toml (matching by os, arch, gpu, hostname or $HEARTH_LABELS) to set a default
+working directory (${WORKSPACE}) on matching machines unless `hearth init` set one.
 
 ```text
 hearth machine
@@ -600,7 +600,7 @@ hearth machine
 
 ## hearth machine list
 
-List your machines, tags, live resources and agent readiness
+List your machines, tags, live resources, tools and status
 
 ```text
 hearth machine list [flags]
@@ -621,7 +621,7 @@ hearth machine inspect <machine>
 
 ## hearth machine check
 
-Check this machine's environment now and report it (the daemon does it every 5 minutes)
+Check this machine's health now and report it (the daemon does it every 5 minutes)
 
 ```text
 hearth machine check
@@ -742,10 +742,10 @@ hearth lib
 Copy an agent's existing skills, agents and instructions into the library
 
 ```text
-hearth lib import codex|claude|comate [flags]
+hearth lib import codex|ducx|claude|agy|comate [flags]
 
 Flags:
-      --from string              agent directory to import from (default: $CODEX_HOME / ~/.claude); a project's .codex or .claude also works
+      --from string              agent directory to import from (default: $CODEX_HOME / ~/.claude / $AGY_HOME); a project's .codex or .claude also works
       --overwrite[=true|false]   replace items already in the library
 ```
 
@@ -1450,6 +1450,19 @@ Stop the background daemon
 hearth daemon stop
 ```
 
+## hearth daemon restart
+
+Restart the background daemon (safe over relay SSH with --detached)
+
+```text
+hearth daemon restart [flags]
+
+Flags:
+      --delay duration          wait before stopping the running daemon
+      --detached[=true|false]   detach the restart into its own session so an SSH/relay caller can exit cleanly first
+      --grace duration          how long to wait for SIGTERM before SIGKILL (default 10s)
+```
+
 ## hearth daemon status
 
 Show whether the daemon is running
@@ -1464,12 +1477,19 @@ The background daemon also does this by itself every few hours (after the server
 Turn that off on this machine with --auto off; a server admin can turn it off for everyone with
 `hearth server --no-client-auto-update`.
 
+Pass --all, --tag, or --machines to trigger self-update concurrently across your online machines;
+over SSH (including relay tunnels), daemon restarts are detached so the SSH session exits cleanly first.
+
 ```text
 hearth self-update [flags]
 
 Flags:
-      --auto string     on | off | status: whether the daemon installs new builds by itself on this machine
-      --server string   server URL (default: the one you are logged in to)
+      --all[=true|false]   update all online machines concurrently
+      --auto string        on | off | status: whether the daemon installs new builds by itself on this machine
+      --concurrency int    max concurrent updates with --all/--tag/--machines (default 5)
+      --machines strings   update these machines concurrently (comma-separated or repeated)
+      --server string      server URL (default: the one you are logged in to)
+      --tag string         update all online machines with this tag
 ```
 
 ## hearth login
@@ -1572,11 +1592,8 @@ Flags:
       --db string                            metadata database: empty = SQLite in --data, sqlite:///path, or postgres://user:pass@host/db [$HEARTH_DB]
       --device-days int                      forget machines not seen for N days (offline, reclaimed or revoked: their entry, health report and login; 0 = keep) [$HEARTH_DEVICE_DAYS] (default 7)
       --dist-dir string                      directory with client builds hearth-<os>-<arch> for other platforms (scripts/build-dist.sh; default <data>/dist) [$HEARTH_DIST_DIR]
-      --expire-days int                      mark sessions expired after N days without access (default 30)
       --gc-interval duration                 how often to run expiry (default 1h0m0s)
-      --grace-days int                       delete expired sessions after N more days (default 7)
       --no-client-auto-update[=true|false]   client daemons do not install new builds by themselves (hearth self-update still works) [$HEARTH_NO_CLIENT_AUTO_UPDATE=1]
-      --no-version-check[=true|false]        do not look up the latest Codex CLI / Claude Code releases (npm registry; every 6 hours, through $HTTPS_PROXY; $HEARTH_NPM_REGISTRY for a mirror) for the machines' environment check [$HEARTH_NO_VERSION_CHECK=1]
       --pin-install[=true|false]             self-signed certificate: put --pinnedpubkey in the install one-liner, so even the first download is verified (default: plain -k; the installer then pins the certificate) [$HEARTH_PIN_INSTALL=1]
       --public-url string                    URL clients use to reach this server; enables /install.sh [$HEARTH_PUBLIC_URL]
       --quota string                         default storage quota per user, e.g. 10GiB (per-user: hearth server admin quota) [$HEARTH_QUOTA] (default "unlimited")

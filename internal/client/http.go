@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -40,9 +41,10 @@ func StatusOf(err error) int {
 
 // API is a thin typed client for the server's HTTP API.
 type API struct {
-	Base  string
-	Token string
-	HC    *http.Client
+	Base           string
+	Token          string
+	HC             *http.Client
+	OnTokenExpires func(int64) // called when the server reports an updated sliding expiry
 }
 
 // NewAPI builds a client. hc may be nil for the default HTTP client.
@@ -267,6 +269,13 @@ func (a *API) do(method, path string, in any, raw []byte, hdr map[string]string,
 		he := &HTTPError{Status: resp.StatusCode}
 		_ = json.Unmarshal(data, &he.Body)
 		return resp.Header, he
+	}
+	if a.OnTokenExpires != nil {
+		if raw := resp.Header.Get(api.HeaderTokenExpires); raw != "" {
+			if exp, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64); err == nil && exp > 0 {
+				a.OnTokenExpires(exp)
+			}
+		}
 	}
 	switch o := out.(type) {
 	case nil:

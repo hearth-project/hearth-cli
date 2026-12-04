@@ -382,7 +382,7 @@ func setupCmd() *cobra.Command {
 			}
 			// The user's apps on this machine (a Mac) list the other machines.
 			if n, path, err := writeSSHConfig(e, false); err == nil && n > 0 {
-				out.line("ssh config", fmt.Sprintf("%s in %s (Codex Desktop, VS Code, Cursor)", plural(n, "machine", "machines"), path))
+				out.line("ssh config", fmt.Sprintf("%s in %s (ssh, VS Code, Cursor)", plural(n, "machine", "machines"), path))
 			}
 			// On a Mac the menu bar app comes with the command line: one setup,
 			// both installed. A server that has no app to hand out is not an error.

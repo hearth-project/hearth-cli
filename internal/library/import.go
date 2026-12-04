@@ -109,7 +109,7 @@ func Import(lib Library, t Target, manifestPath string, overwrite bool) ([]Actio
 			return acts, err
 		}
 		var a *Agent
-		if t.Name == "codex" {
+		if t.Name == "codex" || t.Name == "ducx" {
 			a, err = ParseCodexAgent(data)
 		} else {
 			a, err = ParseClaudeAgent(data)

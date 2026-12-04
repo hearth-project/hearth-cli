@@ -109,7 +109,7 @@ func serverCmd() *cobra.Command {
 			cfg.Grace = time.Duration(graceDays) * 24 * time.Hour
 			cfg.GCInterval = gcInterval
 			cfg.Dist = dist
-			cfg.VersionCheck = !noVersionCheck
+			_ = noVersionCheck
 			q, err := parseQuota(quota)
 			if err != nil {
 				return err
@@ -195,16 +195,19 @@ func serverCmd() *cobra.Command {
 	c.Flags().StringVar(&registration, "registration", envOr("HEARTH_REGISTRATION", server.RegistrationInvite), "who may register: invite, open, approval (admin approves each account) or closed; an admin can change it in the Hearth app [$HEARTH_REGISTRATION]")
 	c.Flags().StringVar(&tlsCert, "tls-cert", "", "TLS certificate file")
 	c.Flags().StringVar(&tlsKey, "tls-key", "", "TLS key file")
-	c.Flags().BoolVar(&noVersionCheck, "no-version-check", os.Getenv("HEARTH_NO_VERSION_CHECK") == "1", "do not look up the latest Codex CLI / Claude Code releases (npm registry; every 6 hours, through $HTTPS_PROXY; $HEARTH_NPM_REGISTRY for a mirror) for the machines' environment check [$HEARTH_NO_VERSION_CHECK=1]")
+	c.Flags().BoolVar(&noVersionCheck, "no-version-check", os.Getenv("HEARTH_NO_VERSION_CHECK") == "1", "deprecated no-op (agent CLI version checks have been removed)")
+	_ = c.Flags().MarkHidden("no-version-check")
 	c.Flags().BoolVar(&pinInstall, "pin-install", os.Getenv("HEARTH_PIN_INSTALL") == "1", "self-signed certificate: put --pinnedpubkey in the install one-liner, so even the first download is verified (default: plain -k; the installer then pins the certificate) [$HEARTH_PIN_INSTALL=1]")
 	c.Flags().BoolVar(&noAutoUpdate, "no-client-auto-update", os.Getenv("HEARTH_NO_CLIENT_AUTO_UPDATE") == "1", "client daemons do not install new builds by themselves (hearth self-update still works) [$HEARTH_NO_CLIENT_AUTO_UPDATE=1]")
 	c.Flags().StringVar(&bootstrapAddr, "bootstrap-addr", os.Getenv("HEARTH_BOOTSTRAP_ADDR"), "optional HTTP listen address for verified offline install bundles, on the public URL host (e.g. 10.0.0.5:8788) [$HEARTH_BOOTSTRAP_ADDR]")
 	c.Flags().StringVar(&distDir, "dist-dir", os.Getenv("HEARTH_DIST_DIR"), "directory with client builds hearth-<os>-<arch> for other platforms (scripts/build-dist.sh; default <data>/dist) [$HEARTH_DIST_DIR]")
 	c.Flags().StringVar(&publicURL, "public-url", os.Getenv("HEARTH_PUBLIC_URL"), "URL clients use to reach this server; enables /install.sh [$HEARTH_PUBLIC_URL]")
 	c.Flags().StringVar(&quota, "quota", envOr("HEARTH_QUOTA", "unlimited"), "default storage quota per user, e.g. 10GiB (per-user: hearth server admin quota) [$HEARTH_QUOTA]")
-	c.Flags().IntVar(&expireDays, "expire-days", 30, "mark sessions expired after N days without access")
+	c.Flags().IntVar(&expireDays, "expire-days", 30, "deprecated: legacy session expiry days")
 	c.Flags().IntVar(&deviceDays, "device-days", envInt("HEARTH_DEVICE_DAYS", 7), "forget machines not seen for N days (offline, reclaimed or revoked: their entry, health report and login; 0 = keep) [$HEARTH_DEVICE_DAYS]")
-	c.Flags().IntVar(&graceDays, "grace-days", 7, "delete expired sessions after N more days")
+	c.Flags().IntVar(&graceDays, "grace-days", 7, "deprecated: legacy session grace days")
+	_ = c.Flags().MarkHidden("expire-days")
+	_ = c.Flags().MarkHidden("grace-days")
 	c.Flags().DurationVar(&gcInterval, "gc-interval", time.Hour, "how often to run expiry")
 	c.AddCommand(inviteCmd(), gencertCmd(), migrateCmd(), backupCmd(), adminCmd(),
 		serverStartCmd(), serverStopCmd(), serverRestartCmd(), serverStatusCmd(), superviseCmd(), serverInstallServiceCmd())

@@ -30,6 +30,8 @@ func userBinDirs() []string {
 	}
 	dirs := []string{
 		filepath.Join(h, ".local", "bin"), filepath.Join(h, "bin"), filepath.Join(h, ".npm-global", "bin"),
+		filepath.Join(h, ".baidu-cc", "baidu-cc", "bin"), filepath.Join(h, ".baidu-cx", "baidu-cx", "bin"),
+		filepath.Join(h, ".comate", "baidu-cc", "bin"),
 		filepath.Join(h, ".cargo", "bin"), filepath.Join(h, ".bun", "bin"), filepath.Join(h, ".claude", "local"),
 		filepath.Join(h, ".volta", "bin"), filepath.Join(h, "Library", "pnpm"), filepath.Join(h, ".local", "share", "pnpm"),
 		filepath.Join(h, ".yarn", "bin"),

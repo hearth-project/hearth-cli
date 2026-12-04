@@ -17,6 +17,7 @@ func AgentSkillDirs(home string) SkillDirs {
 	h, _ := os.UserHomeDir()
 	d := SkillDirs{
 		"codex":  {filepath.Join(h, ".agents", "skills")},
+		"ducx":   {filepath.Join(h, ".agents", "skills")},
 		"claude": nil,
 		"comate": nil,
 	}
@@ -25,6 +26,7 @@ func AgentSkillDirs(home string) SkillDirs {
 			ws = os.Getenv("HEARTH_WORKSPACE")
 		}
 		d["codex"] = append(d["codex"], filepath.Join(ws, ".codex", "skills"), filepath.Join(ws, ".agents", "skills"))
+		d["ducx"] = append(d["ducx"], filepath.Join(ws, ".codex", "skills"), filepath.Join(ws, ".agents", "skills"))
 		d["claude"] = append(d["claude"], filepath.Join(ws, ".claude", "skills"))
 		d["comate"] = append(d["comate"], filepath.Join(ws, ".comate", "skills"))
 	}

@@ -70,7 +70,7 @@ func skillTargets() map[string]string {
 	out := map[string]string{}
 	for _, t := range library.DefaultTargets() {
 		if _, err := os.Stat(t.Root); err != nil {
-			if _, err := client.LookTool(t.Name); err != nil {
+			if _, err := client.LookAgentCLI(t.Name); err != nil {
 				continue // agent not on this machine
 			}
 		}
@@ -94,7 +94,7 @@ func mcpRegistered(agent string) bool {
 		_, ok := doc.MCPServers["hearth"]
 		return ok
 	}
-	bin, err := client.LookTool(agent)
+	bin, err := client.LookAgentCLI(agent)
 	if err != nil {
 		return false
 	}
@@ -230,13 +230,13 @@ func collectOnboard() onboardStatus {
 			return st
 		}
 	}
-	for _, a := range []string{"codex", "claude", "agy"} {
+	for _, a := range []string{"codex", "ducx", "claude", "agy"} {
 		if s := st.Agents[a]; s.Installed && s.Enabled && !s.MCPRegistered {
-			add(nextStep{ID: "mcp", Why: "let Codex, Claude Code and AGY search skills and control remote machines via MCP", Command: "hearth lib mcp-install"})
+			add(nextStep{ID: "mcp", Why: "let Codex, DuCX, Claude Code (ducc) and AGY search skills and control remote machines via MCP", Command: "hearth lib mcp-install"})
 			break
 		}
 	}
-	for _, a := range []string{"codex", "claude", "agy"} {
+	for _, a := range []string{"codex", "ducx", "claude", "agy"} {
 		if s := st.Agents[a]; s.Installed && s.Enabled && s.SkillPath == "" {
 			add(nextStep{ID: "skill", Why: "install the hearth skill so the user can just ask their agent", Command: "hearth onboard install-skill"})
 			break
@@ -247,8 +247,8 @@ func collectOnboard() onboardStatus {
 	}
 	// Machines this one can SSH to but that the user's apps do not list.
 	if missing := sshConfigMissing(e); len(missing) > 0 {
-		add(nextStep{ID: "ssh-config", Why: fmt.Sprintf("%d of your machines are not in ~/.ssh/config, so Codex Desktop / VS Code / Cursor do not list them (%s)", len(missing), joinMax(missing, 3)),
-			Command: "hearth ssh config   # then in Codex Desktop: Connections > SSH, add them once"})
+		add(nextStep{ID: "ssh-config", Why: fmt.Sprintf("%d of your machines are not in ~/.ssh/config for ssh / VS Code / Cursor (%s)", len(missing), joinMax(missing, 3)),
+			Command: "hearth ssh config"})
 	}
 	return st
 }
@@ -353,7 +353,7 @@ func onboardCmd() *cobra.Command {
 			} else {
 				fmt.Println("account:   not logged in")
 			}
-			for _, a := range []string{"codex", "claude", "agy"} {
+			for _, a := range []string{"codex", "ducx", "claude", "agy"} {
 				s := st.Agents[a]
 				fmt.Printf("%-10s installed %s, enabled %s, mcp %s, setup skill %s\n", a+":", yes(s.Installed), yes(s.Enabled), yes(s.MCPRegistered), yes(s.SkillPath != ""))
 			}
@@ -486,7 +486,7 @@ func installSetupSkillTo(verbose, hint bool) ([]string, error) {
 		}
 	}
 	if len(installed) == 0 {
-		fmt.Println("skills: no coding agent found on this machine (codex, claude, agy, comate); run `hearth onboard install-skill` after installing one")
+		fmt.Println("skills: no coding agent found on this machine (codex, ducx, claude/ducc, agy, comate); run `hearth onboard install-skill` after installing one")
 		return nil, nil
 	}
 	var names []string
@@ -507,6 +507,8 @@ func agentLabel(a string) string {
 	switch a {
 	case "codex":
 		return "Codex"
+	case "ducx":
+		return "DuCX"
 	case "claude":
 		return "Claude Code"
 	case "agy":
