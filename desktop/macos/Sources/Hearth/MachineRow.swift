@@ -200,21 +200,10 @@ struct MachineRow: View {
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.surfaceMuted))
             }
 
-            let canSSH = !m.isThis && m.online
-            if canSSH || remove != nil {
+            if let remove {
                 HStack(spacing: 8) {
-                    if canSSH {
-                        Button(action: openSSH) {
-                            Label("终端 SSH", systemImage: "terminal")
-                        }
-                        Button(action: copySSH) {
-                            Label("复制 SSH", systemImage: "doc.on.doc")
-                        }
-                    }
                     Spacer()
-                    if let remove {
-                        Button(role: .destructive, action: remove) { Text("移除…") }
-                    }
+                    Button(role: .destructive, action: remove) { Text("移除…") }
                 }
                 .controlSize(.small)
             }
