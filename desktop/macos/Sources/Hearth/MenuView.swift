@@ -16,6 +16,7 @@ struct MenuView: View {
     @State private var aboutOpen = false
     @State private var checkingUpdate = false
     @State private var aboutMenu = SideMenu()
+    @State private var menuWindow = MenuWindowAnchor.Reference()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var listHeight: CGFloat = 0
 
@@ -28,7 +29,7 @@ struct MenuView: View {
         }
         .frame(width: 360)
         .background(snapshot ? AnyView(Color(nsColor: .windowBackgroundColor)) : AnyView(Color.clear))
-        .background(snapshot ? nil : MenuWindowAnchor())
+        .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
         .alert("发现 Hearth 新版本", isPresented: $confirmUpdate) {
             Button("更新") { Task { await updates.install() } }
             Button("稍后", role: .cancel) {}
@@ -206,7 +207,10 @@ struct MenuView: View {
 
     private var footer: some View {
         VStack(spacing: 0) {
-            MenuRow(icon: "macwindow", title: "打开控制台…", action: { openConsole(nil) })
+            MenuRow(icon: "macwindow", title: "打开控制台…", action: {
+                menuWindow.tracker?.window?.orderOut(nil)
+                openConsole(nil)
+            })
             MenuRow(icon: "plus.rectangle.on.rectangle", title: "新增开发机", action: copyInstallCommand) {
                 if copying { ProgressView().controlSize(.small).scaleEffect(0.7) }
             }
@@ -350,6 +354,12 @@ struct MenuRowLabel<Trailing: View>: View {
 }
 
 struct MenuWindowAnchor: NSViewRepresentable {
+    final class Reference {
+        weak var tracker: Tracker?
+    }
+
+    let reference: Reference
+
     final class Tracker: NSView {
         private static let logger = Logger(subsystem: "io.github.hearth-project.menubar", category: "menu")
         private var top: CGFloat?
@@ -430,7 +440,11 @@ struct MenuWindowAnchor: NSViewRepresentable {
         }
     }
 
-    func makeNSView(context: Context) -> Tracker { Tracker() }
+    func makeNSView(context: Context) -> Tracker {
+        let tracker = Tracker()
+        reference.tracker = tracker
+        return tracker
+    }
     func updateNSView(_ nsView: Tracker, context: Context) {}
 }
 
