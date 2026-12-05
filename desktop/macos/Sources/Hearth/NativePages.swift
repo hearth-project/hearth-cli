@@ -5,12 +5,11 @@ struct MachinesPage: View {
     @ObservedObject var portal: PortalStore
 
     @AppStorage("machines.showConnectionMap") private var showMap = true
-    @State private var expanded: String?
+    @State private var path: [String] = []
     @State private var query = ""
     @State private var selectedTag: String? = nil
     @State private var copying = false
     @State private var removing: Machine?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var removingID: String?
     @State private var gone: Set<String> = []
     @State private var result: String?
@@ -33,6 +32,56 @@ struct MachinesPage: View {
     }
 
     var body: some View {
+        NavigationStack(path: $path) {
+            collection
+                .navigationDestination(for: String.self) { id in
+                    if let machine = store.list?.machines.first(where: { $0.id == id }) {
+                        MachineDetail(machine: machine, info: portal.device(machine),
+                                      rename: { try await store.rename(machine, to: $0) },
+                                      updateTags: { try await store.setTags(machine, tags: $0) },
+                                      remove: { removing = machine })
+                    }
+                }
+        }
+        .onChange(of: store.list?.machines.map(\.id)) { ids in
+            if let id = path.last, ids?.contains(id) != true { path = [] }
+        }
+        .confirmationDialog("移除这台机器？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { m in
+            Button("移除 \(m.title)", role: .destructive) {
+                Task {
+                    removingID = m.id
+                    let ok = await portal.call("DELETE", "/v1/me/devices/" + adminPath(m.id), reload: false) != nil
+                    removingID = nil
+                    if ok {
+                        gone.insert(m.id)
+                        if path.last == m.id { path = [] }
+                        result = "已移除 \(m.title)。" + (m.online ? "它会在约 30 秒内停止同步并清理 Hearth 自己的数据。" : "它下次上线时会完成清理。")
+                    } else {
+                        result = "没有移除 \(m.title)：" + (portal.notice ?? "未知错误") + "\n请稍后重试。"
+                        portal.notice = nil
+                    }
+                    await store.refresh()
+                    await portal.refresh()
+                    if let list = store.list, !list.machines.contains(where: { $0.id == m.id }) { gone.remove(m.id) }
+                }
+            }
+        } message: { _ in
+            Text("这台机器会被退出登录。它在线时，上面的 Hearth 会在约 30 秒内停止同步，关掉自己启动的 sshd，撤下自己写入的 SSH 配置和授权公钥，并删除本地保存的私人数据（登录信息、密钥、库缓存）。其他工具的文件不会动。离线的机器会在下次上线时完成清理。要再次使用，需要在它上面重新运行 hearth setup。")
+        }
+        .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
+            Button("好") { result = nil }
+        }
+        .overlay(alignment: .top) {
+            if removingID != nil {
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在移除…").font(.system(size: 12)) }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(.regularMaterial, in: Capsule())
+                    .padding(.top, 8)
+            }
+        }
+    }
+
+    private var collection: some View {
         PageScroll(title: "机器", trailing: store.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) }) {
             HStack(spacing: 10) {
                 Picker("机器视图", selection: $showMap) {
@@ -80,46 +129,10 @@ struct MachinesPage: View {
                     Text("没有匹配的机器").font(.system(size: 12)).foregroundStyle(.tertiary)
                 }
             } else if showMap {
-                MachineMap(machines: all, local: store.list?.machines.first(where: \.isThis), selected: $expanded)
-                if let machine = all.first(where: { $0.id == expanded }) {
-                    group("机器详情", [machine])
-                }
+                MachineMap(machines: all, local: store.list?.machines.first(where: \.isThis), select: { path = [$0.id] })
             } else {
                 group("在线", all.filter(\.online))
                 group("离线", all.filter { !$0.online })
-            }
-        }
-        .confirmationDialog("移除这台机器？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { m in
-            Button("移除 \(m.title)", role: .destructive) {
-                Task {
-                    removingID = m.id
-                    let ok = await portal.call("DELETE", "/v1/me/devices/" + adminPath(m.id), reload: false) != nil
-                    removingID = nil
-                    if ok {
-                        gone.insert(m.id)
-                        if expanded == m.id { expanded = nil }
-                        result = "已移除 \(m.title)。" + (m.online ? "它会在约 30 秒内停止同步并清理 Hearth 自己的数据。" : "它下次上线时会完成清理。")
-                    } else {
-                        result = "没有移除 \(m.title)：" + (portal.notice ?? "未知错误") + "\n请稍后重试。"
-                        portal.notice = nil
-                    }
-                    await store.refresh()
-                    await portal.refresh()
-                    if let list = store.list, !list.machines.contains(where: { $0.id == m.id }) { gone.remove(m.id) }
-                }
-            }
-        } message: { _ in
-            Text("这台机器会被退出登录。它在线时，上面的 Hearth 会在约 30 秒内停止同步，关掉自己启动的 sshd，撤下自己写入的 SSH 配置和授权公钥，并删除本地保存的私人数据（登录信息、密钥、库缓存）。其他工具的文件不会动。离线的机器会在下次上线时完成清理。要再次使用，需要在它上面重新运行 hearth setup。")
-        }
-        .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
-            Button("好") { result = nil }
-        }
-        .overlay(alignment: .top) {
-            if removingID != nil {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在移除…").font(.system(size: 12)) }
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
-                    .padding(.top, 8)
             }
         }
     }
@@ -132,12 +145,8 @@ struct MachinesPage: View {
                         if i > 0 { Divider().opacity(0.5) }
                         MachineRow(
                             m: m,
-                            open: expanded == m.id,
-                            toggle: {
-                                withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) {
-                                    expanded = expanded == m.id ? nil : m.id
-                                }
-                            },
+                            open: false,
+                            toggle: { path = [m.id] },
                             say: { msg in Toasts.shared.show(msg, error: false) },
                             rename: { try await store.rename(m, to: $0) },
                             updateTags: { try await store.setTags(m, tags: $0) },
