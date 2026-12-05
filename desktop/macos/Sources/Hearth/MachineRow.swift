@@ -163,7 +163,7 @@ struct MachineRow: View {
                     ToolsFactRow(tools: tools, say: say)
                 }
                 Fact(label: "状态", value: m.online ? "在线" : "离线 · " + Words.ago(m.last_seen))
-                if !m.isThis, let s = Words.ssh(m.ssh) {
+                if !m.isThis, let s = Words.ssh(m) {
                     Fact(label: "连接", value: s)
                 }
                 if let v = m.version, !v.isEmpty {

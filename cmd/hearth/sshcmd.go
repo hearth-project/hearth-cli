@@ -442,9 +442,10 @@ func writeSSHConfigResult(e *client.Engine, create bool) (sshConfigResult, error
 // sshHostRoute is what a machine's Host entry gets: the address, and a
 // ProxyCommand only when the relay is the way to it.
 type sshHostRoute struct {
-	host  string
-	proxy string
-	skip  bool // nothing reaches it: not written
+	direct bool // a published endpoint answered from this client
+	host   string
+	proxy  string
+	skip   bool // nothing reaches it: not written
 }
 
 // sshConfigRoutes decides the entries of the managed block. A machine whose
@@ -483,6 +484,7 @@ func sshConfigRoutes(home, self string, eps []client.SSHEndpoint, relayDevices f
 	var asked, known bool
 	for k, ep := range eps {
 		if reachable[k] {
+			routes[k].direct = ep.DeviceID != self
 			continue
 		}
 		if relayOff {

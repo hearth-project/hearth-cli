@@ -61,6 +61,7 @@ struct Machine: Decodable, Identifiable, Hashable {
     var env: String
     var problems: [Problem]
     var ssh: String?
+    var ssh_route: String?
     var ssh_addr: String?
     var checked_at: Int64?
 
@@ -69,7 +70,7 @@ struct Machine: Decodable, Identifiable, Hashable {
     /// The short name shown first: the user's name for it, else the host.
     var title: String { (alias?.isEmpty == false ? alias! : name) }
     var subtitleHost: String? { alias?.isEmpty == false ? name : nil }
-    var isRelayed: Bool { !isThis && ssh == "blocked" }
+    var isRelayed: Bool { !isThis && online && ssh_route == "relay" }
     var failing: Bool { online && env == "error" }
     var needsAttention: Bool { online && (env == "error" || env == "warn") }
 }
@@ -119,7 +120,7 @@ enum HearthCLI {
 
     /// Runs `hearth <args>` and returns its standard output.
     /// Drains stdout and stderr concurrently to avoid pipe-buffer deadlocks.
-    static func run(_ args: [String], timeout: TimeInterval = 20) async throws -> Data {
+    static func run(_ args: [String], timeout: TimeInterval = 20, probeRoutes: Bool = false) async throws -> Data {
         guard let bin = binary else { throw Failure.notInstalled }
         return try await withCheckedThrowingContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -127,6 +128,7 @@ enum HearthCLI {
                 p.executableURL = URL(fileURLWithPath: bin)
                 p.arguments = args
                 var env = ProcessInfo.processInfo.environment
+                if probeRoutes { env["HEARTH_PROBE_SSH_ROUTES"] = "1" }
                 env["PATH"] = (env["PATH"] ?? "/usr/bin:/bin") + ":" + (bin as NSString).deletingLastPathComponent
                 env["NO_COLOR"] = "1"
                 p.environment = env
@@ -335,7 +337,7 @@ final class MachineStore: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            let data = try await HearthCLI.run(["machine", "list", "--json"])
+            let data = try await HearthCLI.run(["machine", "list", "--json"], probeRoutes: true)
             list = try JSONDecoder().decode(MachineList.self, from: data)
             error = nil
             loginExpired = false

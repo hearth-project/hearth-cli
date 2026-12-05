@@ -130,7 +130,11 @@ func machineCmd() *cobra.Command {
 			ds = filtered
 		}
 		if listJSON {
-			return printJSON(machineRows(e, ds, listAll))
+			rows := machineRows(e, ds, listAll)
+			if os.Getenv("HEARTH_PROBE_SSH_ROUTES") == "1" {
+				machineRoutes(e, ds, rows.Machines)
+			}
+			return printJSON(rows)
 		}
 		t := &table{}
 		t.add("MACHINE", "STATE", "FACTS", "RESOURCES", "TOOLS", "TAGS", "ENVIRONMENT", "SSH HOST")
@@ -515,7 +519,8 @@ type machineJSON struct {
 	Version   string                     `json:"version,omitempty"` // Hearth client version
 	Env       string                     `json:"env"`               // ok, warn, error, unknown
 	Problems  []problemJSON              `json:"problems"`
-	SSH       string                     `json:"ssh,omitempty"` // ok, blocked, down, off, checking, stale
+	SSH       string                     `json:"ssh,omitempty"`       // ok, blocked, down, off, checking, stale
+	SSHRoute  string                     `json:"ssh_route,omitempty"` // locally probed direct, relay or unreachable
 	SSHAddr   string                     `json:"ssh_addr,omitempty"`
 	CheckedAt int64                      `json:"checked_at,omitempty"`
 }
@@ -581,6 +586,58 @@ func machineRows(e *client.Engine, ds []api.Device, all bool) machinesJSON {
 		out.Machines = append(out.Machines, m)
 	}
 	return out
+}
+
+// The server checks SSH readiness from its own network. For the desktop map,
+// probe the advertised addresses from here with the same policy as SSH config.
+func machineRoutes(e *client.Engine, ds []api.Device, rows []machineJSON) {
+	reports := make(map[string]map[string]any, len(ds))
+	for _, d := range ds {
+		reports[d.ID], _ = d.Health["ssh"].(map[string]any)
+	}
+	var eps []client.SSHEndpoint
+	var indexes []int
+	for i, m := range rows {
+		if m.This || !m.Online || m.Status != "active" {
+			continue
+		}
+		switch m.SSH {
+		case "ok", "blocked", "checking":
+		default:
+			continue
+		}
+		report := reports[m.ID]
+		address, _ := report["address"].(string)
+		port, _ := report["port"].(float64)
+		if address == "" || port < 1 || port > 65535 {
+			continue
+		}
+		ep := client.SSHEndpoint{DeviceID: m.ID, Address: address, Port: int(port)}
+		addrs, _ := report["addresses"].([]any)
+		for _, a := range addrs {
+			if ip, ok := a.(string); ok && ip != "" {
+				ep.Addresses = append(ep.Addresses, ip)
+			}
+		}
+		eps = append(eps, ep)
+		indexes = append(indexes, i)
+	}
+	for i, r := range sshConfigRoutes(e.Home, e.Cfg.DeviceID, eps, e.RelayDevices, true) {
+		rows[indexes[i]].SSHRoute = r.mapRoute()
+	}
+}
+
+func (r sshHostRoute) mapRoute() string {
+	switch {
+	case r.direct:
+		return "direct"
+	case r.proxy != "":
+		return "relay"
+	case r.skip:
+		return "unreachable"
+	default:
+		return ""
+	}
 }
 
 func printJSON(v any) error {
