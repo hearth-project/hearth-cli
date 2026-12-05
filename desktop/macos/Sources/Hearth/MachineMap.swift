@@ -30,7 +30,7 @@ private struct MapRoute {
 struct MachineMap: View {
     let machines: [Machine]
     let local: Machine?
-    @Binding var selected: String?
+    var select: (Machine) -> Void
     @State private var page = 0
     private let pageSize = 5
     private var peers: [Machine] { machines.filter { !$0.isThis } }
@@ -128,7 +128,7 @@ struct MachineMap: View {
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(.primary)
                 .padding(.horizontal, 12).frame(width: rootWidth, height: 44)
                 .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
-                .overlay(Capsule().strokeBorder(local != nil && selected == local?.id ? Theme.accent : .secondary.opacity(0.45)))
+                .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.45)))
             }
             .buttonStyle(.plain).disabled(local == nil || !machines.contains(where: \.isThis))
             .position(x: sourceX - rootWidth / 2, y: midY)
@@ -160,7 +160,7 @@ struct MachineMap: View {
                     .padding(.horizontal, 12).frame(width: peerWidth, height: 57)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(
-                        selected == machine.id ? route.color : Color.primary.opacity(0.18)))
+                        Color.primary.opacity(0.18)))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(machine.title)，\(route.label)，机器详情")
@@ -171,8 +171,6 @@ struct MachineMap: View {
         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
         .frame(width: width, height: height)
     }
-
-    private func select(_ machine: Machine) { selected = selected == machine.id ? nil : machine.id }
 
     private func legend(_ title: String, dashed: Bool) -> some View {
         HStack(spacing: 5) {

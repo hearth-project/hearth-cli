@@ -105,20 +105,20 @@ struct MachineRow: View {
             .onTapGesture(perform: toggle)
             .accessibilityElement(children: .contain)
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction(named: open ? "收起" : "展开", toggle)
+            .accessibilityAction(named: detailAction, toggle)
             .contextMenu {
                 Button("复制机器名", action: copyName)
                 if !m.isThis && m.online {
                     Button("复制 SSH 命令", action: copySSH)
                     Button("在终端打开 SSH", action: openSSH)
                 }
-                Button(open ? "收起" : "展开", action: toggle)
+                Button(detailAction, action: toggle)
                 if let remove {
                     Divider()
                     Button("移除这台机器…", role: .destructive, action: remove)
                 }
             }
-            .help("\(m.host)\n单击展开详情，悬停或右键可复制机器名")
+            .help("\(m.host)\n单击查看详情，悬停或右键可复制机器名")
 
             if open {
                 detail.transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -128,6 +128,8 @@ struct MachineRow: View {
         .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hover)
         .onHover { hover = $0 }
     }
+
+    private var detailAction: String { compact ? (open ? "收起" : "展开") : "查看详情" }
 
     private func copyName() {
         Actions.copy(m.host)
