@@ -17,6 +17,7 @@ struct MenuView: View {
     @State private var checkingUpdate = false
     @State private var aboutMenu = SideMenu()
     @State private var menuWindow = MenuWindowAnchor.Reference()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var listHeight: CGFloat = 0
 
@@ -27,8 +28,8 @@ struct MenuView: View {
             Divider().opacity(0.5)
             footer
         }
-        .frame(width: 360)
-        .background(snapshot ? AnyView(Color(nsColor: .windowBackgroundColor)) : AnyView(Color.clear))
+        .frame(width: 384)
+        .background(snapshot || reduceTransparency ? AnyView(Color(nsColor: .windowBackgroundColor)) : AnyView(Color.clear))
         .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
         .alert("发现 Hearth 新版本", isPresented: $confirmUpdate) {
             Button("更新") { Task { await updates.install() } }
@@ -64,19 +65,16 @@ struct MenuView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            AppTile(size: 30)
+            AppTile(size: 36)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Hearth").font(.system(size: 13.5, weight: .semibold))
-                Text(summary).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("Hearth").font(.title3.weight(.semibold))
+                Text(summary).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            if (store.loading && store.list != nil) || store.syncing {
-                ProgressView().controlSize(.small).scaleEffect(0.78)
-            }
+            aboutRow
         }
         .padding(.horizontal, 14)
-        .padding(.top, 12)
-        .padding(.bottom, 9)
+        .padding(.vertical, 14)
         .help(store.list.map { "\($0.email) · \($0.server)" } ?? "")
     }
 
@@ -135,7 +133,7 @@ struct MenuView: View {
                     if store.hiddenCount > 0 {
                         Text("另有 \(store.hiddenCount) 台离线超过 12 小时，在控制台查看")
                             .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
+                            .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                     }
                 }
@@ -206,56 +204,61 @@ struct MenuView: View {
     }
 
     private var footer: some View {
-        VStack(spacing: 0) {
-            MenuRow(icon: "macwindow", title: "打开控制台…", action: {
+        HStack(spacing: 12) {
+            Button {
                 menuWindow.tracker?.window?.orderOut(nil)
                 openConsole(nil)
-            })
-            MenuRow(icon: "plus.rectangle.on.rectangle", title: "新增开发机", action: copyInstallCommand) {
-                if copying { ProgressView().controlSize(.small).scaleEffect(0.7) }
+            } label: {
+                Label("打开控制台", systemImage: "macwindow")
             }
-            .disabled(copying || store.loginExpired)
-            .help("复制一条一次性命令，在新机器上运行即安装 Hearth 并登录")
-            MenuRow(icon: "arrow.triangle.2.circlepath", title: "同步与刷新", action: triggerSync) {
-                if store.syncing || store.loading {
-                    ProgressView().controlSize(.small).scaleEffect(0.7)
-                } else if let err = store.error, store.list != nil {
-                    Label("刷新失败", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 11)).foregroundStyle(Theme.warn).help(err)
-                } else if let u = store.updated, !store.loginExpired {
-                    Text("更新于 " + u.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "zh_CN"))))
-                        .font(.system(size: 11)).foregroundStyle(.tertiary)
+            .buttonStyle(.borderedProminent)
+            Button(action: copyInstallCommand) {
+                Label { Text("新增开发机") } icon: {
+                    if copying { ProgressView().controlSize(.small) } else { Image(systemName: "plus") }
                 }
             }
+            .disabled(copying || store.loginExpired)
+            .help("复制一条一次性安装命令")
+            Spacer(minLength: 0)
+            Button(action: triggerSync) {
+                Group {
+                    if store.syncing || store.loading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: store.error == nil ? "arrow.triangle.2.circlepath" : "exclamationmark.arrow.circlepath")
+                    }
+                }
+                .frame(width: 18, height: 18)
+            }
             .disabled(store.syncing || store.loading || store.loginExpired)
-            .help("同步本机技能、Agent 与配置，并刷新机器状态")
-            aboutRow
-            Divider().opacity(0.5).padding(.horizontal, 8).padding(.vertical, 4)
-            MenuRow(icon: "power", title: "退出 Hearth", action: { NSApp.terminate(nil) })
+            .accessibilityLabel("同步与刷新")
+            .help(store.error ?? store.updated.map { "同步与刷新 · 更新于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "同步与刷新")
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 14).padding(.vertical, 11)
         .task(id: note) {
             if note != nil {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
                 withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note = nil }
             }
         }
     }
 
     private var aboutRow: some View {
-        MenuRow(icon: "info.circle", title: "关于", active: aboutOpen, action: openAboutMenu) {
-            if checkingUpdate || updates.updating {
-                ProgressView().controlSize(.small).scaleEffect(0.7)
-            } else if updates.info?.available == true {
-                Text("有新版本").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.accent)
-            } else if !updates.currentVersion.isEmpty {
-                Text(updates.currentVersion).font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+        Button(action: openAboutMenu) {
+            HStack(spacing: 5) {
+                if checkingUpdate || updates.updating {
+                    ProgressView().controlSize(.small)
+                } else if updates.info?.available == true {
+                    Text("有新版本").font(.caption)
+                }
+                Image(systemName: "ellipsis.circle").font(.title3)
             }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.tertiary)
+            .padding(5)
+            .background(aboutOpen ? Theme.surfaceMuted : .clear, in: Capsule())
         }
+        .buttonStyle(RowPressStyle())
+        .accessibilityLabel("更多操作")
+        .help("关于 Hearth、更新与退出")
         .background(SideMenuAnchor(menu: aboutMenu))
     }
 
@@ -264,9 +267,10 @@ struct MenuView: View {
         let items = [
             SideMenu.Item(title: updateTitle, icon: "arrow.down.circle",
                           enabled: !updates.updating && !checkingUpdate, action: checkForUpdates),
-            SideMenu.Item(title: "关于 Hearth", icon: "info.circle", action: Actions.showAbout),
+            SideMenu.Item(title: "关于 Hearth " + updates.currentVersion, icon: "info.circle", action: Actions.showAbout),
             SideMenu.Item(title: "GitHub 开源", icon: "chevron.left.forwardslash.chevron.right",
-                          separatorBefore: true, action: Actions.openGitHub),
+                          action: Actions.openGitHub),
+            SideMenu.Item(title: "退出 Hearth", icon: "power", separatorBefore: true, action: { NSApp.terminate(nil) }),
         ]
         Task { @MainActor in
             aboutMenu.show(items)
@@ -303,53 +307,6 @@ struct MenuView: View {
             }
             withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note = s }
         }
-    }
-}
-
-struct MenuRow<Trailing: View>: View {
-    var icon: String
-    var title: String
-    var active = false
-    var action: () -> Void
-    @ViewBuilder var trailing: () -> Trailing
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            MenuRowLabel(icon: icon, title: title, hover: hover || active, trailing: trailing)
-        }
-        .buttonStyle(RowPressStyle())
-        .onHover { hover = $0 }
-    }
-}
-
-extension MenuRow where Trailing == EmptyView {
-    init(icon: String, title: String, action: @escaping () -> Void) {
-        self.init(icon: icon, title: title, action: action, trailing: { EmptyView() })
-    }
-}
-
-struct MenuRowLabel<Trailing: View>: View {
-    var icon: String
-    var title: String
-    var hover: Bool
-    @ViewBuilder var trailing: () -> Trailing
-
-    var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-            Text(title).font(.system(size: 13))
-            Spacer(minLength: 8)
-            trailing()
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 28)
-        .contentShape(Rectangle())
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.primary.opacity(hover ? 0.08 : 0)))
-        .animation(Theme.hover, value: hover)
     }
 }
 

@@ -7,19 +7,19 @@ struct PageScroll<Content: View>: View {
     @ViewBuilder var content: () -> Content
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 20) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(title).font(.system(size: 24, weight: .bold))
+                    Text(title).font(.largeTitle.weight(.semibold)).accessibilityAddTraits(.isHeader)
                     Spacer()
-                    if let t = trailing { Text(t).font(.system(size: 11)).foregroundStyle(.tertiary) }
+                    if let t = trailing { Text(t).font(.callout).foregroundStyle(.secondary) }
                 }
                 content()
             }
-            .padding(.horizontal, 26).padding(.top, 8).padding(.bottom, 26)
+            .padding(.horizontal, 28).padding(.top, 18).padding(.bottom, 32)
             .frame(maxWidth: 1000, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .scrollIndicators(.never)
+        .scrollIndicators(.automatic)
     }
 }
 
@@ -28,13 +28,15 @@ struct Panel<Content: View>: View {
     var title: String? = nil
     @ViewBuilder var content: () -> Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let t = title { Text(t).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary) }
-            content()
+        VStack(alignment: .leading, spacing: 9) {
+            if let title {
+                Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 12) { content() }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .cardSurface()
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .cardSurface()
     }
 }
 
@@ -78,18 +80,19 @@ struct KPI: View {
     var tint: Color
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(tint.opacity(0.14)).frame(width: 34, height: 34)
-                .overlay(Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(tint))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(value).font(.system(size: 18, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
-                    .contentTransition(.numericText())
-                    .animation(Theme.motion(Theme.spring, reduce: reduceMotion), value: value)
-                Text(title).font(.system(size: 11)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 9) {
+            Label {
+                Text(title).foregroundStyle(.secondary)
+            } icon: {
+                Image(systemName: icon).foregroundStyle(tint)
             }
-            Spacer(minLength: 0)
+            .font(.callout.weight(.medium))
+            Text(value).font(.title2.weight(.semibold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8)
+                .contentTransition(.numericText())
+                .animation(Theme.motion(Theme.spring, reduce: reduceMotion), value: value)
         }
-        .padding(12)
+        .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .cardSurface()
     }
@@ -205,20 +208,26 @@ struct OverviewPage: View {
         }
     }
 
+    @ViewBuilder private func metrics(_ me: Me, all: [Machine], online: [Machine]) -> some View {
+        let lib = portal.library?.items ?? []
+        KPI(title: "在线机器", value: "\(online.count) / \(all.filter { $0.status == "active" }.count)", icon: "desktopcomputer", tint: Theme.ok)
+        KPI(title: "Skills", value: "\(lib.filter { $0.type == "skill" }.count)", icon: "books.vertical", tint: Theme.accent)
+        KPI(title: "Agents", value: "\(lib.filter { $0.type == "agent" }.count)", icon: "sparkles", tint: Theme.purple)
+        KPI(title: "已用空间", value: Fmt.bytes(me.used_bytes) + (me.account.quota_bytes.map { $0 > 0 ? " / " + Fmt.bytes($0) : "" } ?? ""), icon: "externaldrive", tint: Theme.blue)
+    }
+
     @ViewBuilder private func loaded(_ me: Me) -> some View {
         let all = machines.list?.machines ?? []
         let online = all.filter(\.online)
-        let lib = portal.library?.items ?? []
-        let kpiCols = Array(repeating: GridItem(.flexible(), spacing: Columns.spacing), count: 4)
         if let n = me.pending_changes, n > 0 {
             Label("有 \(n) 项改动等待你的机器应用，装有 hearth 的机器约一分钟内生效", systemImage: "bolt.fill")
                 .font(.system(size: 12)).foregroundStyle(Theme.warn)
         }
-        LazyVGrid(columns: kpiCols, spacing: Columns.spacing) {
-            KPI(title: "在线机器", value: "\(online.count) / \(all.filter { $0.status == "active" }.count)", icon: "desktopcomputer", tint: Theme.ok)
-            KPI(title: "Skills", value: "\(lib.filter { $0.type == "skill" }.count)", icon: "books.vertical", tint: Theme.accent)
-            KPI(title: "Agents", value: "\(lib.filter { $0.type == "agent" }.count)", icon: "sparkles", tint: Theme.purple)
-            KPI(title: "已用空间", value: Fmt.bytes(me.used_bytes) + (me.account.quota_bytes.map { $0 > 0 ? " / " + Fmt.bytes($0) : "" } ?? ""), icon: "externaldrive", tint: Theme.blue)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: Columns.spacing) { metrics(me, all: all, online: online) }.frame(minWidth: 620)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: Columns.spacing) {
+                metrics(me, all: all, online: online)
+            }
         }
         CardRow(spans: [2, 1]) {
             Panel(title: "每日上传") { UploadChart(series: me.series) }

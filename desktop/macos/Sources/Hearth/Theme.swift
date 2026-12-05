@@ -55,6 +55,8 @@ extension View {
 /// Menu rows and similar plain buttons: the press shows on pointer-down with
 /// no delay and eases away on release, like a native menu item.
 struct RowPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .overlay(
@@ -62,7 +64,7 @@ struct RowPressStyle: ButtonStyle {
                     .fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0))
                     .allowsHitTesting(false)
             )
-            .animation(configuration.isPressed ? nil : Theme.hover, value: configuration.isPressed)
+            .animation(configuration.isPressed ? nil : Theme.motion(Theme.hover, reduce: reduceMotion), value: configuration.isPressed)
     }
 }
 

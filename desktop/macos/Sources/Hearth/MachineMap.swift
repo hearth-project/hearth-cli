@@ -82,9 +82,9 @@ struct MachineMap: View {
     }
 
     private func diagram(_ nodes: [Machine], width: CGFloat, height: CGFloat) -> some View {
-        let padding = width * 0.065
-        let rootWidth = min(190, width * 0.26)
-        let peerWidth = min(260, width * 0.34)
+        let padding = width * 0.045
+        let rootWidth = min(190, width * 0.24)
+        let peerWidth = min(350, width * 0.40)
         let sourceX = padding + rootWidth
         let targetX = width - padding - peerWidth
         let midY = (height + 20) / 2
@@ -94,12 +94,6 @@ struct MachineMap: View {
 
         return ZStack(alignment: .topLeading) {
             Canvas { context, size in
-                for x in stride(from: 12.0, to: size.width, by: 18) {
-                    for y in stride(from: 12.0, to: size.height, by: 18) {
-                        context.fill(Path(ellipseIn: CGRect(x: x, y: y, width: 1.5, height: 1.5)),
-                                     with: .color(.secondary.opacity(0.22)))
-                    }
-                }
                 for (i, machine) in nodes.enumerated() {
                     let route = MapRoute(machine)
                     let targetY = rowY(i)
@@ -130,7 +124,7 @@ struct MachineMap: View {
                 .background(Capsule().fill(Color(nsColor: .controlBackgroundColor)))
                 .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.45)))
             }
-            .buttonStyle(.plain).disabled(local == nil || !machines.contains(where: \.isThis))
+            .buttonStyle(RowPressStyle()).disabled(local == nil || !machines.contains(where: \.isThis))
             .position(x: sourceX - rootWidth / 2, y: midY)
 
             if nodes.isEmpty {
@@ -150,24 +144,25 @@ struct MachineMap: View {
                     HStack(spacing: 10) {
                         MachineIcon(m: machine)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(machine.title).font(.system(size: 13, weight: .semibold))
+                            Text(machine.title).font(.headline)
                                 .foregroundStyle(.primary).lineLimit(1).truncationMode(.middle)
                             Text(machine.online ? Words.facts(machine) : "上次在线 · " + Words.ago(machine.last_seen))
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.horizontal, 12).frame(width: peerWidth, height: 57)
+                    .padding(.horizontal, 12).frame(width: peerWidth, height: 62)
                     .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(
                         Color.primary.opacity(0.18)))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RowPressStyle())
                 .accessibilityLabel("\(machine.title)，\(route.label)，机器详情")
                 .help("\(machine.name) · \(route.label)")
                 .position(x: targetX + peerWidth / 2, y: rowY(i))
             }
         }
+        .background(Theme.surfaceMuted)
         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
         .frame(width: width, height: height)
     }
