@@ -120,7 +120,6 @@ struct NativeRoot: View {
     @ObservedObject var portal: PortalStore
     @ObservedObject var admin: AdminStore
     @ObservedObject var nav: NavModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var refreshing = false
 
@@ -131,29 +130,32 @@ struct NativeRoot: View {
         NavigationSplitView {
             VStack(spacing: 0) {
                 List(selection: Binding<Dest?>(get: { nav.dest }, set: { if let d = $0 { nav.dest = d } })) {
-                    ForEach(NativePage.allCases) { p in
-                        HStack {
-                            Label { Text(p.title) } icon: { Image(systemName: p.icon).foregroundStyle(p.tint) }
-                            Spacer()
-                            sidebarBadge(for: p)
+                    Section("工作区") {
+                        ForEach(NativePage.allCases) { p in
+                            HStack {
+                                Label { Text(p.title) } icon: { Image(systemName: p.icon).foregroundStyle(.secondary) }
+                                Spacer()
+                                sidebarBadge(for: p)
+                            }
+                            .tag(Dest.user(p))
                         }
-                        .tag(Dest.user(p))
                     }
                     if isAdmin {
                         Section("管理") {
                             ForEach(AdminPage.allCases) { p in
-                                Label { Text(p.title) } icon: { Image(systemName: p.icon).foregroundStyle(p.tint) }
+                                Label { Text(p.title) } icon: { Image(systemName: p.icon).foregroundStyle(.secondary) }
                                     .tag(Dest.admin(p))
                             }
                         }
                     }
                 }
                 .listStyle(.sidebar)
+                .environment(\.defaultMinListRowHeight, 32)
 
                 if let email = machines.list?.email ?? portal.me?.email {
                     Divider().opacity(0.4)
                     HStack(spacing: 8) {
-                        AppTile(size: 22)
+                        AppTile(size: 28)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(email)
                                 .font(.system(size: 11, weight: .medium))
@@ -161,7 +163,7 @@ struct NativeRoot: View {
                                 .truncationMode(.middle)
                             if let server = machines.list?.server {
                                 Text(server.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))
-                                    .font(.system(size: 9.5))
+                                    .font(.caption)
                                     .foregroundStyle(.tertiary)
                                     .lineLimit(1)
                                     .truncationMode(.middle)
@@ -173,7 +175,7 @@ struct NativeRoot: View {
                     .padding(.vertical, 9)
                 }
             }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 240)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 216, max: 260)
         } detail: {
             Group {
                 if portal.loginExpired || machines.loginExpired || (admin.error?.contains("登录已过期") == true) {
@@ -196,9 +198,7 @@ struct NativeRoot: View {
                 }
             }
             .id(nav.dest)
-            .transition(.opacity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(Theme.motion(.easeOut(duration: 0.15), reduce: reduceMotion), value: nav.dest)
             .background(Color(nsColor: .windowBackgroundColor))
             .toastHost(root: true)
             .toolbar {

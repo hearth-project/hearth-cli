@@ -25,62 +25,73 @@ struct MachineRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                MachineIcon(m: m)
+                Button(action: toggle) {
+                    HStack(spacing: 10) {
+                        MachineIcon(m: m)
 
-                VStack(alignment: .leading, spacing: 1.5) {
-                    HStack(spacing: 5) {
-                        Text(m.title)
-                            .font(.system(size: 13, weight: m.failing ? .semibold : .medium))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                        if m.isThis { Badge(text: "本机", color: .secondary) }
-                        if m.isRelayed && m.online { Badge(text: "中继", color: Theme.teal) }
-                        if !compact {
-                            ForEach(m.tagList.prefix(3), id: \.self) { t in
-                                Badge(text: "#\(t)", color: Theme.blue)
-                            }
-                        }
-                    }
-                    if compact {
-                        let tags = m.tagList
-                        let facts = Words.facts(m)
-                        if !tags.isEmpty || !facts.isEmpty {
+                        VStack(alignment: .leading, spacing: 1.5) {
                             HStack(spacing: 5) {
-                                if !facts.isEmpty {
-                                    Text(facts)
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.tertiary)
-                                        .lineLimit(1)
-                                }
-                                ForEach(tags.prefix(2), id: \.self) { t in
-                                    Text("#\(t)")
-                                        .font(.system(size: 10, weight: .medium))
-                                        .foregroundStyle(Theme.blue.opacity(0.85))
-                                        .lineLimit(1)
-                                        .fixedSize()
+                                Text(m.title)
+                                    .font(.system(size: 13, weight: m.failing ? .semibold : .medium))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                if m.isThis { Badge(text: "本机", color: .secondary) }
+                                if m.isRelayed && m.online { Badge(text: "中继", color: Theme.teal) }
+                                if !compact {
+                                    ForEach(m.tagList.prefix(3), id: \.self) { t in
+                                        Badge(text: "#\(t)", color: Theme.blue)
+                                    }
                                 }
                             }
+                            if compact {
+                                let tags = m.tagList
+                                let facts = Words.facts(m)
+                                if !tags.isEmpty || !facts.isEmpty {
+                                    HStack(spacing: 5) {
+                                        if !facts.isEmpty {
+                                            Text(facts)
+                                                .font(.system(size: 10.5))
+                                                .foregroundStyle(.secondary)
+                                                .lineLimit(1)
+                                        }
+                                        ForEach(tags.prefix(2), id: \.self) { t in
+                                            Text("#\(t)")
+                                                .font(.system(size: 10, weight: .medium))
+                                                .foregroundStyle(Theme.blue.opacity(0.85))
+                                                .lineLimit(1)
+                                                .fixedSize()
+                                        }
+                                    }
+                                }
+                            } else if let sub = m.subtitleHost {
+                                Text(sub)
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
                         }
-                    } else if let sub = m.subtitleHost {
-                        Text(sub)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
+                        .layoutPriority(1)
+
+                        Spacer(minLength: 6)
+
+                        if !m.online {
+                            Text(Words.ago(m.last_seen))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.tertiary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                        EnvGlyph(m: m)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(open ? 90 : 0))
                     }
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
                 }
-                .layoutPriority(1)
-
-                Spacer(minLength: 6)
-
-                if !m.online {
-                    Text(Words.ago(m.last_seen))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-
+                .buttonStyle(RowPressStyle())
+                .accessibilityHint(detailAction)
                 // Hover copy button (always laid out so hovering never shifts text).
                 Button(action: copyName) {
                     Image(systemName: "doc.on.doc").font(.system(size: 11))
@@ -91,34 +102,22 @@ struct MachineRow: View {
                 .allowsHitTesting(hover)
                 .accessibilityHidden(!hover)
                 .help("复制 \(m.host)")
-
-                EnvGlyph(m: m)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                    .rotationEffect(.degrees(open ? 90 : 0))
-                    .animation(Theme.motion(Theme.spring, reduce: reduceMotion), value: open)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: toggle)
-            .accessibilityElement(children: .contain)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction(named: open ? "收起" : "展开", toggle)
+            .padding(.vertical, compact ? 5 : 8)
             .contextMenu {
                 Button("复制机器名", action: copyName)
                 if !m.isThis && m.online {
                     Button("复制 SSH 命令", action: copySSH)
                     Button("在终端打开 SSH", action: openSSH)
                 }
-                Button(open ? "收起" : "展开", action: toggle)
+                Button(detailAction, action: toggle)
                 if let remove {
                     Divider()
                     Button("移除这台机器…", role: .destructive, action: remove)
                 }
             }
-            .help("\(m.host)\n单击展开详情，悬停或右键可复制机器名")
+            .help("\(m.host)\n单击查看详情，悬停或右键可复制机器名")
 
             if open {
                 detail.transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
@@ -128,6 +127,8 @@ struct MachineRow: View {
         .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hover)
         .onHover { hover = $0 }
     }
+
+    private var detailAction: String { compact ? (open ? "收起" : "展开") : "查看详情" }
 
     private func copyName() {
         Actions.copy(m.host)
