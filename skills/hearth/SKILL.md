@@ -35,10 +35,10 @@ Re-run `hearth onboard status --json` after each step; it is cheap and is the so
 
 ## A. Install
 
-Ask the user for the install command their admin gave them (`curl -fsSL [-k] https://<server>/install.sh | sh -s -- …`), or only the server URL if the server has a normal HTTPS certificate. Install without logging in so you keep control:
+Ask the user for the install command their admin gave them (`setup=$(curl -fsSL --connect-timeout 10 -m 60 [-k] https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh …`), or only the server URL if the server has a normal HTTPS certificate. Install without logging in so you keep control:
 
 ```bash
-curl -fsSL <same curl options> https://<server>/install.sh | sh -s -- --install-only
+setup=$(curl -fsSL --connect-timeout 10 -m 60 <same curl options> https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --install-only
 export PATH="$HOME/.local/bin:$PATH"
 hearth onboard status --json
 ```

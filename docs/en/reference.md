@@ -263,12 +263,12 @@ scripts/build-dist.sh $D/dist
 
 ```bash
 # First machine of a new user: also creates the account (prints the recovery key once)
-curl -fsSL -k https://hearth.example.com:8787/install.sh | sh -s -- --invite inv-...
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://hearth.example.com:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --invite inv-...
 # ... or on a server with --registration open:
-curl -fsSL -k https://hearth.example.com:8787/install.sh | sh -s -- --new
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://hearth.example.com:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --new
 
 # Every later / replacement machine
-curl -fsSL -k https://hearth.example.com:8787/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://hearth.example.com:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 The server prints the exact command at startup. `-k` only covers the first download; the installer then trusts exactly the embedded certificate. `server --pin-install` adds `--pinnedpubkey` to verify the first download too. The script embeds the server certificate as `~/.hearth/ca.pem`, downloads the binary over that trusted channel, checks its SHA-256, installs it to `~/.local/bin/hearth` and runs `hearth setup`, which:

@@ -181,21 +181,13 @@ func newDist(d *Distribution) (*distState, error) {
 
 // InstallCommand is the one-liner to run on a new machine.
 func (s *Server) InstallCommand() string {
-	gets := s.installerDownloads(false)
-	switch len(gets) {
-	case 0:
-		return ""
-	case 1:
-		return gets[0] + " | sh"
-	default:
-		return "{ " + strings.Join(gets, " || ") + "; } | sh"
-	}
+	return s.installCommand(false)
 }
 
-func (s *Server) installerDownloads(pin bool) []string {
+func (s *Server) installCommand(pin bool) string {
 	d := s.dist
 	if d == nil {
-		return nil
+		return ""
 	}
 	flags := ""
 	if d.pin != "" {
@@ -204,7 +196,8 @@ func (s *Server) installerDownloads(pin bool) []string {
 			flags += " --pinnedpubkey '" + d.pin + "'"
 		}
 	}
-	return []string{"curl -fsSL" + flags + " " + d.PublicURL + "/install.sh"}
+	// The final sh supplies $0 so appended setup arguments reach "$@".
+	return `setup=$(curl -fsSL --connect-timeout 10 -m 60` + flags + " " + d.PublicURL + `/install.sh) && sh -c "${setup:?empty Hearth installer}" sh`
 }
 
 const installTemplate = `#!/bin/sh
@@ -239,19 +232,11 @@ BIN_DIR="${HEARTH_BIN_DIR:-$HOME/.local/bin}"
 AS_HOME="${HEARTH_HOME:-$HOME/.hearth}"
 mkdir -p "$BIN_DIR" "$AS_HOME"
 chmod 700 "$AS_HOME"
-CURL="curl -fsSL"
 @CA_BLOCK@
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-printf 'Downloading hearth for %s-%s ...' "$os" "$arch"
-@FETCH@ || {
-  rc=$?
-  echo >&2
-  if [ "$rc" -eq 35 ]; then
-    echo "Hearth could not download $BIN. Check server access and curl support for TLS 1.2 or newer." >&2
-  fi
-  exit "$rc"
-}
+printf 'Downloading hearth for %s-%s ...\n' "$os" "$arch"
+@FETCH@
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp" | cut -d' ' -f1); else got=$(shasum -a 256 "$tmp" | cut -d' ' -f1); fi
 if [ "$got" != "$SHA256" ]; then
   echo; echo "hearth: checksum mismatch for downloaded binary" >&2
@@ -260,7 +245,6 @@ fi
 chmod 755 "$tmp"
 mv "$tmp" "$BIN_DIR/hearth"
 trap - EXIT
-echo " done"
 echo "Installed hearth $("$BIN_DIR/hearth" --version 2>/dev/null | sed 's/^hearth version //') to $BIN_DIR/hearth"
 
 # Make "hearth" available in new terminals: a link in a directory already on
@@ -322,14 +306,32 @@ func (s *Server) handleInstall(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
-	io.WriteString(w, d.installer(`$CURL -o "$tmp" "$URL/download/$BIN"`))
+	io.WriteString(w, d.installer(onlineFetch))
 }
 
+const onlineFetch = `download_binary() {
+  if [ -n "$install_ca" ]; then
+    set -- --cacert "$install_ca"
+  fi
+  curl -fsSL --connect-timeout 10 --speed-limit 1 --speed-time 60 --retry 1 "$@" -o "$tmp" "$URL/download/$BIN"
+}
+download_binary || {
+  rc=$?
+  echo "Failed to download $BIN from $URL (curl $rc)." >&2
+  case "$rc" in
+    5|6) echo "Check DNS for the server or proxy on this machine." >&2 ;;
+    7|28) echo "Check connectivity from this machine to the server and its proxy settings (https_proxy, no_proxy)." >&2 ;;
+    35) echo "TLS handshake failed. Check the proxy tunnel and TLS configuration." >&2 ;;
+    60) echo "Check the server certificate and the CA trusted on this machine." >&2 ;;
+  esac
+  exit "$rc"
+}`
+
 func (d *distState) installer(fetch string) string {
-	caBlock := ""
+	caBlock := "install_ca="
 	if len(d.CertPEM) > 0 {
 		caBlock = "umask 077\ncat > \"$AS_HOME/ca.pem\" <<'HEARTH_CA'\n" + strings.TrimSpace(string(d.CertPEM)) +
-			"\nHEARTH_CA\numask 022\nCURL=\"$CURL --cacert $AS_HOME/ca.pem\""
+			"\nHEARTH_CA\numask 022\ninstall_ca=\"$AS_HOME/ca.pem\""
 	}
 	var cases strings.Builder
 	for _, n := range d.names() {
@@ -367,7 +369,7 @@ func (s *Server) handleOnboardSkill(w http.ResponseWriter, _ *http.Request) {
 	if s.dist != nil {
 		cmd := s.InstallCommand()
 		note := "\n> This server: " + s.dist.PublicURL + ". Install command (step A):\n> `" +
-			strings.Replace(cmd, "| sh", "| sh -s -- --install-only", 1) + "`\n"
+			cmd + " --install-only`\n"
 		if i := strings.Index(body, "\n# Hearth\n"); i >= 0 {
 			body = body[:i] + note + body[i:]
 		}

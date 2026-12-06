@@ -10,16 +10,16 @@ Hearth 客户端是一个静态二进制，支持 Linux（x86_64、ARM64）和 m
 
 ```bash
 # 已有账号：安装、登录、恢复这台机器、启动后台同步
-curl -fsSL https://<server>/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 
 # 新账号：开放注册的服务器
-curl -fsSL https://<server>/install.sh | sh -s -- --new
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --new
 
 # 新账号：邀请制服务器（邀请码由管理员 `hearth server invite` 生成）
-curl -fsSL https://<server>/install.sh | sh -s -- --invite inv-xxxx
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --invite inv-xxxx
 
 # 只安装，不登录（之后在 agent 里说「用 hearth」，或手动执行 hearth setup）
-curl -fsSL https://<server>/install.sh | sh -s -- --install-only
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --install-only
 ```
 
 服务器注册方式可用 `curl -fsS https://<server>/v1/info` 查看：`open`（任何能访问服务器的人可注册）、`invite`（需要邀请码）、`closed`（不接受新账号）。
@@ -29,7 +29,7 @@ curl -fsSL https://<server>/install.sh | sh -s -- --install-only
 在 Mac 上的 Hearth 小程序（`hearth app install`）里选 **新增开发机**，或在任意已登录的机器上运行 `hearth machine install-command`。使用受信任证书的 HTTPS 服务器时，复制的命令形如
 
 ```bash
-setup=$(curl -fsSL https://<server>/install.sh) && sh -c "$setup" sh --email you@example.com --token <id>.<secret>
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --email you@example.com --token <id>.<secret>
 ```
 
 新机器用它登录，不用输主密码。命令只能用一次，30 分钟内有效；每台机器各生成一条。你的 vault key 用一个随机密钥加密，这个密钥只在命令里，所以服务器看到的仍然只有密文。命令用掉之前请当作密码对待：它会留在新机器的 shell history 里，但用过一次就失效了。不走安装脚本时，`hearth setup --token <id>.<secret>`（或环境变量 `HEARTH_INSTALL_TOKEN`）效果相同。
@@ -42,12 +42,14 @@ setup=$(curl -fsSL https://<server>/install.sh) && sh -c "$setup" sh --email you
 
 系统版本达标但 TLS 库过旧时，管理员可启用 `--bootstrap-addr <内网IP>:8788`，从 `/bootstrap/hearth-<os>-<arch>.tar` 获取对应的离线包。在可信机器上通过已验证的 HTTPS 读取 `/v1/dist` 的 `bundles` 字段，核对整个归档的 SHA-256 后再解包并运行 `sh install.sh`。登录和同步使用主服务的 HTTPS 端口。
 
+在 Pod 上执行安装命令时，curl 会沿用该 Pod 的代理环境。需要代理时可先执行 `export https_proxy=http://proxy.example:3128`（换成实际代理地址）。需要直连内网 Hearth 时，把服务主机名或 IP 加入已有的 `no_proxy`。
+
 ### 自签证书的服务器
 
-内网服务器常用自签证书，安装命令带公钥 pin：
+内网服务器使用自签证书时，首页按服务器配置生成安装命令。默认示例为
 
 ```bash
-curl -fsSL -k https://<server>/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 `-k` 只用于第一次下载安装脚本：脚本里带着服务器证书，之后 hearth 与服务器的所有通信都只信任这一份证书（首次使用即信任）。需要第一次下载也校验时，服务器加 `--pin-install`，安装命令会带上 `--pinnedpubkey`。安装脚本会把服务器证书保存为 `~/.hearth/ca.pem`，之后 hearth 与服务器的通信都用它校验。
@@ -72,7 +74,7 @@ curl -fsSL -k https://<server>/install.sh | sh
 | `HEARTH_NO_PATH=1` | 不修改 shell 启动文件、不建软链接 |
 | `--no-app`、`HEARTH_NO_APP=1` | 在 Mac 上，不安装菜单栏小程序（服务器提供时 `hearth setup` 默认会装） |
 
-变量写在 `sh` 前面，例如 `curl … | HEARTH_NO_SKILLS=1 sh -s -- --install-only`。
+变量写在 `sh` 前面，例如 `setup=$(curl …) && HEARTH_NO_SKILLS=1 sh -c "${setup:?empty Hearth installer}" sh --install-only`。
 
 ## 多人共用一个 Linux 账号
 
@@ -80,7 +82,7 @@ curl -fsSL -k https://<server>/install.sh | sh
 
 ```bash
 mkdir -p /root/workspace/<你的名字> && cd /root/workspace/<你的名字>
-curl -fsSL https://<server>/install.sh | sh -s -- --install-only
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --install-only
 hearth init .
 hearth setup --server https://<server> --email you@example.com
 ```

@@ -26,12 +26,12 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding
 
 <h2>{{.T.Install}}</h2>
 <p>{{.T.InstallHint}}</p>
-<pre>{{.Cmd}}</pre>
+<pre class="install-command">{{.Cmd}}</pre>
 <p>{{.T.NewUser}}</p>
-<pre>{{.CmdNew}}</pre>
+<pre class="install-command">{{.CmdNew}}</pre>
 <p>{{.T.InstallOnly}}</p>
-<pre>{{.CmdOnly}}</pre>
-<p class="muted">{{.T.Registration}}: <code>{{.Registration}}</code>{{if .Pin}} · {{.T.Pin}}{{end}}</p>
+<pre class="install-command">{{.CmdOnly}}</pre>
+<p class="muted">{{.T.Registration}}: <code>{{.Registration}}</code>{{if .PinnedInstall}} · {{.T.Pin}}{{end}}</p>
 <h2>{{.T.Then}}</h2>
 <p>{{.T.ThenHint}}</p>
 <pre>{{.T.ThenSay}}</pre>
@@ -51,6 +51,27 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding
 <li><a href="/v1/info">/v1/info</a> — {{.T.Info}}</li>
 {{if .Pin}}<li><a href="/ca.pem">/ca.pem</a> — {{.T.CA}}</li>{{end}}
 </ul>
+<script>
+for (const command of document.querySelectorAll('.install-command')) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = {{.T.Copy}};
+  command.after(button);
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(command.textContent);
+      button.textContent = {{.T.Copied}};
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents(command);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = document.execCommand('copy') ? {{.T.Copied}} : {{.T.CopySelection}};
+    }
+  });
+}
+</script>
 </body></html>
 `))
 
@@ -58,14 +79,15 @@ type landingText struct {
 	Tagline, Install, InstallHint, NewUser, InstallOnly, Registration, Pin string
 	Then, ThenHint, ThenSay                                                string
 	Downloads, Platform, File, Manual, More, Script, Manifest, Skill, Info string
-	CA                                                                     string
+	CA, Copy, Copied, CopySelection                                        string
 }
 
 var landingTexts = map[string]landingText{
 	"zh": {
+		Copy: "复制命令", Copied: "已复制", CopySelection: "已选中，可手动复制",
 		Tagline:      "跨机器集中同步 Coding Agent 的 Skills / Agents（Codex / Claude Code / AGY / Comate），并提供端到端加密的多机远程控制与凭证同步。",
 		Install:      "一键安装（Linux / macOS）",
-		InstallHint:  "在终端执行。脚本按系统和架构选择安装包、校验 SHA-256、安装到 ~/.local/bin、写入 PATH、给本机的 Codex / Claude Code / AGY / Comate 装上 hearth skill，然后登录、确认这台机器的工作目录并同步你的 skills 与配置：",
+		InstallHint:  "在终端执行。脚本按系统和架构选择安装包、校验 SHA-256、安装到 ~/.local/bin、写入 PATH、给本机的 Codex / Claude Code / AGY / Comate 装上 hearth skill，然后登录并启动后台同步（默认自动更新）：",
 		Then:         "然后：跨机器使用 Skills 与远程控制",
 		ThenHint:     "安装结束时会打印这台机器的名字。在任意一台已登录 Hearth 的机器上，直接让你的 agent（Codex / Claude Code / AGY / Comate）通过 Hearth MCP 管理多台机器，或在终端使用 hearth ssh / hearth exec / hearth cp 操作这台机器。",
 		ThenSay:      "查看在线机器并在 <机器名> 上检查环境",
@@ -85,9 +107,10 @@ var landingTexts = map[string]landingText{
 		CA:           "服务器自签证书（手动安装时保存为 ~/.hearth/ca.pem）",
 	},
 	"en": {
+		Copy: "Copy command", Copied: "Copied", CopySelection: "Command selected for manual copy",
 		Tagline:      "Centralized multi-agent skills (Codex / Claude Code / AGY / Comate), multi-machine remote control and credentials (end-to-end encrypted).",
 		Install:      "One-line install (Linux / macOS)",
-		InstallHint:  "Run in a terminal. The script picks the build for your OS and CPU, checks its SHA-256, installs it to ~/.local/bin, adds it to PATH, installs the hearth skill for Codex / Claude Code / AGY / Comate on this machine, then logs in, confirms this machine's working directory and syncs your skills and settings:",
+		InstallHint:  "Run in a terminal. The script picks the build for your OS and CPU, checks its SHA-256, installs it to ~/.local/bin, adds it to PATH, installs the hearth skill for Codex / Claude Code / AGY / Comate on this machine, then logs in and starts background sync with automatic updates enabled by default:",
 		Then:         "Then: use shared skills and remote control",
 		ThenHint:     "The installer ends with this machine's name. On any other machine with Hearth, ask your agent (Codex / Claude Code / AGY / Comate) via the Hearth MCP server to manage your machines, or use hearth ssh / hearth exec / hearth cp directly from the terminal.",
 		ThenSay:      "list my online machines and check <machine>",
@@ -134,7 +157,6 @@ func (s *Server) handleLanding(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cmd := s.InstallCommand()
-	base := strings.TrimSuffix(cmd, " | sh")
 	type bin struct{ Name, Label, SHA string }
 	var bins []bin
 	for _, n := range d.names() {
@@ -161,8 +183,8 @@ func (s *Server) handleLanding(w http.ResponseWriter, r *http.Request) {
 		"hearth setup --server " + d.PublicURL
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	landingTmpl.Execute(w, map[string]any{
-		"Lang": lang, "T": landingTexts[lang], "URL": d.PublicURL, "Pin": d.pin != "",
-		"Cmd": cmd, "CmdNew": base + " | sh -s -- --new", "CmdOnly": base + " | sh -s -- --install-only",
+		"Lang": lang, "T": landingTexts[lang], "URL": d.PublicURL, "Pin": d.pin != "", "PinnedInstall": d.pin != "" && d.PinInstall,
+		"Cmd": cmd, "CmdNew": cmd + " --new", "CmdOnly": cmd + " --install-only",
 		"Registration": s.registration(), "Bins": bins, "ManualCmd": manual,
 	})
 }

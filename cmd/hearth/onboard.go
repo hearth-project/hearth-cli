@@ -321,7 +321,7 @@ func certStep(server string, err error) (nextStep, bool) {
 	}
 	return nextStep{ID: "ca", Why: "this machine does not trust the server's certificate (" + err.Error() + ")",
 		AskUser: "the install command from the server admin (it pins the server key)",
-		Command: "curl -fsSL -k --pinnedpubkey '<pin>' " + strings.TrimRight(server, "/") + "/install.sh | sh -s -- --install-only   # stores the CA; or: hearth login --ca-cert <file>"}, true
+		Command: "setup=$(curl -fsSL --connect-timeout 10 -m 60 -k --pinnedpubkey '<pin>' " + strings.TrimRight(server, "/") + "/install.sh) && sh -c \"${setup:?empty Hearth installer}\" sh --install-only   # stores the CA; or: hearth login --ca-cert <file>"}, true
 }
 
 func onboardCmd() *cobra.Command {
