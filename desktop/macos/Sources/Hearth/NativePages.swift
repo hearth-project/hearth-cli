@@ -14,20 +14,18 @@ struct MachinesPage: View {
     @State private var gone: Set<String> = []
     @State private var result: String?
 
-    private var all: [Machine] {
+    private var filteredMachines: [Machine] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return (store.list?.machines ?? []).filter { m in
-            guard !gone.contains(m.id) else { return false }
-            if let tag = selectedTag, !m.tagList.contains(tag) { return false }
+        guard let list = store.list else { return [] }
+        return list.displayOrder.compactMap { index in
+            let m = list.machines[index]
+            guard !gone.contains(m.id) else { return nil }
+            if let tag = selectedTag, !m.tagList.contains(tag) { return nil }
             if !q.isEmpty {
                 let hay = ([m.title, m.name, m.host, m.ip ?? ""] + m.tagList).joined(separator: " ").lowercased()
-                if !hay.contains(q) { return false }
+                if !hay.contains(q) { return nil }
             }
-            return true
-        }.sorted { a, b in
-            if a.online != b.online { return a.online }
-            if a.isThis != b.isThis { return a.isThis }
-            return a.title.localizedStandardCompare(b.title) == .orderedAscending
+            return m
         }
     }
 
@@ -119,7 +117,7 @@ struct MachinesPage: View {
                         selectedTag = nil
                     }
                     ForEach(store.allTags, id: \.self) { tag in
-                        let c = (store.list?.machines ?? []).filter { $0.tagList.contains(tag) }.count
+                        let c = store.list?.tagCounts[tag] ?? 0
                         FilterChip(title: "#\(tag)", selected: selectedTag == tag, count: c) {
                             selectedTag = (selectedTag == tag) ? nil : tag
                         }
@@ -138,6 +136,7 @@ struct MachinesPage: View {
                     Button("重试") { Task { await store.refresh() } }.disabled(store.loading)
                 }
             }
+            let all = filteredMachines
             if store.list == nil {
                 if store.error == nil && !store.loginExpired {
                     HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)

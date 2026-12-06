@@ -101,14 +101,15 @@ struct MenuView: View {
         }
         if store.machines.isEmpty { return "没有在线的机器" }
         var s = "\(store.onlineCount) 台在线"
-        let bad = store.machines.filter(\.failing).count
+        let bad = store.list?.failingCount ?? 0
         if bad > 0 { s += " · \(bad) 台异常" } else if store.attentionCount == 0 { s += " · 状态正常" }
         return s
     }
 
     private var groups: [(title: String, machines: [Machine])] {
-        let on = store.machines.filter(\.online)
-        let off = store.machines.filter { !$0.online }
+        let machines = store.machines
+        let on = machines.filter(\.online)
+        let off = machines.filter { !$0.online }
         return [("在线", on), ("最近离线", off)].filter { !$0.1.isEmpty }
     }
 
