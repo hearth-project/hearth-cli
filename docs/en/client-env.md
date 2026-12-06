@@ -16,7 +16,7 @@ Download names per architecture: `x86_64` → `x64` / `x86_64`, `aarch64` (ARM s
 
 ## 1. Hearth client
 
-- Install / restore a new machine: the one-line command on the server's download page (`curl -fsSL <server>/install.sh | sh`). It installs `hearth`, the hearth skill for each agent, logs in and restores your data.
+- Install / restore a new machine: the one-line command on the server's download page (`setup=$(curl -fsSL --connect-timeout 10 -m 60 <server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh`). It installs `hearth`, the hearth skill for each agent, logs in and restores your data.
 - Check: `hearth status` (version, account, background sync).
 - Latest version: the server's download page (`<server>/`) or <https://github.com/hearth-project/hearth-cli/releases>; installed clients: `hearth self-update` (checked every 30 minutes by default).
 

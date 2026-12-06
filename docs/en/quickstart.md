@@ -51,7 +51,7 @@ hearth server start --data $D --addr 0.0.0.0:8787 \
 `hearth server start` runs the server in the background under a supervisor (restarted if it exits or hangs; log in `$D/server.log`, rotated). Its output contains the **install command**, like:
 
 ```text
-curl -fsSL -k https://<server-host>:8787/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 ### 1.3 Check it
@@ -72,7 +72,7 @@ Open `https://<server-host>:8787/` in a browser: the download page shows this se
 Run the install command from the download page. On an open server, setup creates the account when there is none (it asks for the password a second time); on invite-only servers append `-s -- --invite <code>`:
 
 ```bash
-curl -fsSL -k https://<server-host>:8787/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 The installer:
@@ -109,7 +109,7 @@ hearth machine list           # online machines, live GPU/CPU/RAM/disk, tags, SS
 **3.1 On the new machine**, run the same install command:
 
 ```bash
-curl -fsSL -k https://<server-host>:8787/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 After the master password, setup proposes the working directory from your machines of the same kind (same GPU model / family / OS & CPU), then:

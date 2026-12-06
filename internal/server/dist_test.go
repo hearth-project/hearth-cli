@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -69,8 +70,20 @@ func TestInstallerAndDownloadWithSelfSignedCert(t *testing.T) {
 			t.Fatalf("install.sh missing %q (status %d)", want, code)
 		}
 	}
+	for _, lang := range []string{"en", "zh"} {
+		code, page := get("/?lang=" + lang)
+		if code != 200 || !strings.Contains(page, "</html>") {
+			t.Fatalf("incomplete %s download page (HTTP %d)", lang, code)
+		}
+		for _, suffix := range []string{"", " --new", " --install-only"} {
+			command := `<pre class="install-command">` + srv.InstallCommand() + suffix + "</pre>"
+			if !strings.Contains(html.UnescapeString(page), command) {
+				t.Fatalf("missing %s install command with suffix %q", lang, suffix)
+			}
+		}
+	}
 	// Default: plain -k (the installer pins the embedded cert afterwards).
-	if c := srv.InstallCommand(); c != "curl -fsSL -k "+ts.URL+"/install.sh | sh" && !strings.HasSuffix(c, "/install.sh | sh") || strings.Contains(c, "pinnedpubkey") {
+	if c := srv.InstallCommand(); !strings.Contains(c, " -k "+srv.dist.PublicURL+"/install.sh)") || strings.Contains(c, "pinnedpubkey") {
 		t.Fatalf("default install command: %s", c)
 	}
 	srv.dist.PinInstall = true
@@ -230,7 +243,7 @@ func TestInstallerPicksPlatformBuild(t *testing.T) {
 		os.WriteFile(filepath.Join(shim, "uname"), []byte("#!/bin/sh\ncase \"$1\" in -s) echo "+unameS+";; -m) echo "+unameM+";; -r) echo "+release+";; esac\n"), 0o755)
 		os.WriteFile(filepath.Join(shim, "sw_vers"), []byte("#!/bin/sh\necho "+macOS+"\n"), 0o755)
 		home := t.TempDir()
-		cmd := exec.Command("sh", "-c", "curl -fsSL "+ts.URL+"/install.sh | sh -s -- "+args)
+		cmd := exec.Command("sh", "-c", srv.InstallCommand()+" "+args)
 		cmd.Env = []string{"PATH=" + shim + ":" + os.Getenv("PATH"), "HOME=" + home, "HEARTH_PASSWORD=x", "HEARTH_LINK_DIRS=" + linkDir}
 		out, err := cmd.CombinedOutput()
 		lastHome = home
@@ -254,7 +267,7 @@ func TestInstallerPicksPlatformBuild(t *testing.T) {
 	if out, _ := exec.Command("bash", "-c", "HOME="+lastHome+"; . "+lastHome+"/.bashrc; command -v hearth").Output(); !strings.Contains(string(out), "/.local/bin/hearth") {
 		t.Fatalf("new shell does not find hearth: %q", out)
 	}
-	cmd := exec.Command("sh", "-c", "curl -fsSL "+ts.URL+"/install.sh | sh -s -- --install-only")
+	cmd := exec.Command("sh", "-c", srv.InstallCommand()+" --install-only")
 	cmd.Env = []string{"PATH=" + linkDir + ":" + os.Getenv("PATH"), "HOME=" + lastHome, "HEARTH_LINK_DIRS=" + linkDir}
 	cmd.CombinedOutput()
 	rc, _ = os.ReadFile(filepath.Join(lastHome, ".bashrc"))

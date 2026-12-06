@@ -52,7 +52,7 @@ func TestMakeInstallCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	prefix := "curl -fsSL " + ts.URL + "/install.sh | sh -s -- --email dev@example.com --token "
+	prefix := `setup=$(curl -fsSL --connect-timeout 10 -m 60 ` + ts.URL + `/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --email dev@example.com --token `
 	if !ic.OneTime || ic.ExpiresAt == 0 || !strings.HasPrefix(ic.Command, prefix) {
 		t.Fatalf("command %+v", ic)
 	}

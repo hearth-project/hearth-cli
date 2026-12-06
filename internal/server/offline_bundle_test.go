@@ -31,7 +31,7 @@ func TestOfflineBundlesAndPairing(t *testing.T) {
 	}
 	defer s.Close()
 	cmdline := s.installForConsole()
-	if want := `setup=$(curl -fsSL ` + d.PublicURL + `/install.sh) && sh -c "$setup" sh`; cmdline != want {
+	if want := `setup=$(curl -fsSL --connect-timeout 10 -m 60 ` + d.PublicURL + `/install.sh) && sh -c "${setup:?empty Hearth installer}" sh`; cmdline != want {
 		t.Fatalf("copied command: got %q, want %q", cmdline, want)
 	}
 	if !strings.Contains(cmdline, d.PublicURL+"/install.sh") || strings.Contains(cmdline, d.BootstrapURL) || strings.Contains(cmdline, ".tar") {
@@ -100,8 +100,14 @@ func TestOfflineBundlesAndPairing(t *testing.T) {
 	install := exec.Command("sh", "-s", "--", "--install-only")
 	install.Env = []string{"PATH=" + shim + ":" + os.Getenv("PATH"), "HOME=" + homeDir}
 	install.Stdin = strings.NewReader(r.Body.String())
-	if out, err := install.CombinedOutput(); err == nil || !strings.Contains(string(out), "TLS 1.2 or newer") {
+	if out, err := install.CombinedOutput(); err == nil || !strings.Contains(string(out), "Check the proxy tunnel") {
 		t.Fatalf("installer download diagnostic: %v %s", err, out)
+	}
+	if err := os.WriteFile(curl, []byte("#!/bin/sh\nexit 0\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err == nil || !strings.Contains(out, "empty Hearth installer") {
+		t.Fatalf("empty download: %v %s", err, out)
 	}
 	if err := os.WriteFile(curl, []byte("#!/bin/sh\ncat <<'SCRIPT'\nprintf '%s\\n' \"$@\"\nSCRIPT\n"), 0755); err != nil {
 		t.Fatal(err)

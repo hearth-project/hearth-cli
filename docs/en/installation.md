@@ -10,16 +10,16 @@ The Hearth client is one static binary for Linux (x86_64, ARM64) and macOS (Appl
 
 ```bash
 # existing account: install, log in, restore this machine, start background sync
-curl -fsSL https://<server>/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 
 # new account on an open server
-curl -fsSL https://<server>/install.sh | sh -s -- --new
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --new
 
 # new account on an invite-only server (codes come from `hearth server invite`)
-curl -fsSL https://<server>/install.sh | sh -s -- --invite inv-xxxx
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --invite inv-xxxx
 
 # install only (then tell your agent "use hearth", or run hearth setup yourself)
-curl -fsSL https://<server>/install.sh | sh -s -- --install-only
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --install-only
 ```
 
 `curl -fsS https://<server>/v1/info` tells the registration mode: `open` (anyone who can reach the server may sign up), `invite` (an invite code is needed) or `closed`.
@@ -29,7 +29,7 @@ curl -fsSL https://<server>/install.sh | sh -s -- --install-only
 In the Hearth app on a Mac (`hearth app install`) choose **Add machine**, or run `hearth machine install-command` on any logged-in machine. For an HTTPS server with a publicly trusted certificate, the copied command looks like this
 
 ```bash
-setup=$(curl -fsSL https://<server>/install.sh) && sh -c "$setup" sh --email you@example.com --token <id>.<secret>
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --email you@example.com --token <id>.<secret>
 ```
 
 and logs the new machine in without the master password. It works once and for 30 minutes; make a new one for each machine. Your vault key is wrapped with a key derived from a random secret that only the command holds, so the server still sees ciphertext only. Treat the command like a password until it has been used: it stays in the new machine's shell history, but it no longer works after its first use. `hearth setup --token <id>.<secret>` (or `HEARTH_INSTALL_TOKEN`) does the same without the installer.
@@ -42,12 +42,14 @@ Reinstalling from outside your workspace? If setup finds one local login for thi
 
 For a supported machine with an older TLS library, an operator can enable `--bootstrap-addr <internal-ip>:8788` and manually transfer a matching archive from `/bootstrap/hearth-<os>-<arch>.tar`. Obtain its SHA-256 from the `bundles` field of `/v1/dist` over trusted HTTPS on a signed-in machine. Verify the entire archive before extracting it and running `sh install.sh`. Login and sync use the main HTTPS server.
 
+In a Pod, curl uses the proxy environment of that Pod. If the server requires a proxy, run `export https_proxy=http://proxy.example:3128` with your proxy address first. For direct access to an internal Hearth server, add its hostname or IP to the existing `no_proxy` list.
+
 ### Self-signed servers
 
-Internal servers often use a self-signed certificate; the install command then carries a key pin:
+The server’s download page generates the command for its certificate configuration. The default for a self-signed server is
 
 ```bash
-curl -fsSL -k https://<server>/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 `-k` is used for the first download only: the script carries the server certificate, and every later connection trusts exactly that certificate (trust on first use). To verify the first download as well, start the server with `--pin-install`; the command then includes `--pinnedpubkey`. The script stores the server certificate as `~/.hearth/ca.pem`; hearth verifies the server with it from then on.
@@ -72,7 +74,7 @@ curl -fsSL -k https://<server>/install.sh | sh
 | `HEARTH_NO_PATH=1` | do not touch shell startup files or create links |
 | `--no-app`, `HEARTH_NO_APP=1` | on a Mac, do not install the menu bar app that `hearth setup` otherwise installs when the server has one |
 
-Variables go before `sh`, e.g. `curl … | HEARTH_NO_SKILLS=1 sh -s -- --install-only`.
+Variables go before `sh`, e.g. `setup=$(curl …) && HEARTH_NO_SKILLS=1 sh -c "${setup:?empty Hearth installer}" sh --install-only`.
 
 ## Several people on one Unix account
 
@@ -80,7 +82,7 @@ On shared machines (everyone logs in as `root`, say) each person needs their own
 
 ```bash
 mkdir -p /root/workspace/<you> && cd /root/workspace/<you>
-curl -fsSL https://<server>/install.sh | sh -s -- --install-only
+setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --install-only
 hearth init .
 hearth setup --server https://<server> --email you@example.com
 ```

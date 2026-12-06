@@ -96,8 +96,8 @@ Invite users with `hearth server invite --data <dir>` (not needed with `--regist
 Copy the command from the server's download page; it looks like this:
 
 ```bash
-curl -fsSL -k https://<server>:8787/install.sh | sh                          # existing account, or open registration
-curl -fsSL -k https://<server>:8787/install.sh | sh -s -- --invite <code>    # first machine on an invite-only server
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh                          # existing account, or open registration
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --invite <code>    # first machine on an invite-only server
 ```
 
 `-k` is only for the first download from a self-signed server; after that the client trusts exactly that server's certificate. On a Mac the same command also installs the menu bar app (`--no-app` or `HEARTH_NO_APP=1` skips it).

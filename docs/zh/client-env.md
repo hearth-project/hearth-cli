@@ -16,7 +16,7 @@ type -a codex              # 同名命令（有的镜像自带别的 codex）排
 
 ## 1. Hearth 客户端
 
-- 安装 / 新机器恢复：服务器下载页上的一行命令（`curl -fsSL <server>/install.sh | sh`），会装好 `hearth`、给各 agent 装 hearth skill、登录并同步数据。
+- 安装 / 新机器恢复：服务器下载页上的一行命令（`setup=$(curl -fsSL --connect-timeout 10 -m 60 <server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh`），会装好 `hearth`、给各 agent 装 hearth skill、登录并同步数据。
 - 检查：`hearth status`（版本、账号、后台同步）。
 - 最新版本：服务器下载页（`<server>/`），或 GitHub Releases <https://github.com/hearth-project/hearth-cli/releases>；已安装的用 `hearth self-update`（默认每 30 分钟自动检查）。
 

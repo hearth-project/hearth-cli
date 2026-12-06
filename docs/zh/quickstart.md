@@ -51,7 +51,7 @@ hearth server start --data $D --addr 0.0.0.0:8787 \
 `hearth server start` 在后台运行服务器并自动守护（异常退出或无响应时重启，日志在 `$D/server.log`，自动轮转）。启动输出里有一行**安装命令**，形如：
 
 ```text
-curl -fsSL -k https://<server-host>:8787/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 ### 1.3 确认服务正常
@@ -72,7 +72,7 @@ curl -fsSk https://<server-host>:8787/healthz           # 输出 ok
 在开发机终端执行下载页上的安装命令。开放注册的服务器上，账号不存在时 setup 会让你再输一次密码并直接创建账号（邀请制服务器在末尾加 `-s -- --invite <邀请码>`）：
 
 ```bash
-curl -fsSL -k https://<server-host>:8787/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 安装脚本会：
@@ -109,7 +109,7 @@ hearth machine list           # 在线机器、实时 GPU/CPU/内存/磁盘、�
 **3.1 在新机器上**执行同一条安装命令：
 
 ```bash
-curl -fsSL -k https://<server-host>:8787/install.sh | sh
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh
 ```
 
 输入主密码后，setup 会推荐工作目录（按同 GPU 型号 / 同 GPU 系列 / 同系统架构匹配），并自动完成：

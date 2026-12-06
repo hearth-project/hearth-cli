@@ -96,8 +96,8 @@ hearth server install-service --data /var/lib/hearth …                  # 打�
 从服务器下载页复制安装命令，形如：
 
 ```bash
-curl -fsSL -k https://<服务器>:8787/install.sh | sh                          # 已有账号，或开放注册
-curl -fsSL -k https://<服务器>:8787/install.sh | sh -s -- --invite <邀请码>  # 邀请制服务器上的第一台机器
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<服务器>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh                          # 已有账号，或开放注册
+setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<服务器>:8787/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --invite <邀请码>  # 邀请制服务器上的第一台机器
 ```
 
 `-k` 只用于第一次从自签名服务器下载；之后客户端只信任这台服务器的证书。在 Mac 上，这条命令还会装上菜单栏小程序（`--no-app` 或 `HEARTH_NO_APP=1` 跳过）。

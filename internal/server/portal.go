@@ -525,20 +525,7 @@ func (s *Server) teamHeat(teamID int64, ps []packageRow) []teamPkg {
 // installForConsole is the one-line installer for a new machine ("" when
 // the server does not serve builds).
 func (s *Server) installForConsole() string {
-	if s.dist == nil {
-		return ""
-	}
-	if !strings.HasPrefix(s.dist.PublicURL, "https://") {
-		return s.InstallCommand()
-	}
-	// An old CLI appends setup arguments directly to a command that does not
-	// end in "| sh". The final "sh" supplies $0 so all of them reach $@.
-	// Only invoke the installer after one complete, successful transfer.
-	gets := s.installerDownloads(len(s.dist.bundles) != 0)
-	for i, get := range gets {
-		gets[i] = "setup=$(" + get + ")"
-	}
-	return strings.Join(gets, " || ") + ` && sh -c "$setup" sh`
+	return s.installCommand(s.dist != nil && strings.HasPrefix(s.dist.PublicURL, "https://") && len(s.dist.bundles) != 0)
 }
 
 type feedItem struct {
