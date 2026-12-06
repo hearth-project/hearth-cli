@@ -2,9 +2,47 @@ import Foundation
 
 // The data `hearth machine list --json` prints (cmd/hearth/machine.go).
 struct MachineList: Decodable {
-    var server: String
-    var email: String
-    var machines: [Machine]
+    let server: String
+    let email: String
+    let machines: [Machine]
+    let displayOrder: [Int]
+    let onlineCount: Int
+    let attentionCount: Int
+    let failingCount: Int
+    let allTags: [String]
+    let tagCounts: [String: Int]
+
+    private enum CodingKeys: String, CodingKey { case server, email, machines }
+
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        server = try data.decode(String.self, forKey: .server)
+        email = try data.decode(String.self, forKey: .email)
+        let rows = try data.decode([Machine].self, forKey: .machines)
+        machines = rows
+        displayOrder = rows.indices.sorted { left, right in
+            let a = rows[left], b = rows[right]
+            if a.online != b.online { return a.online }
+            if a.isThis != b.isThis { return a.isThis }
+            return a.title.localizedStandardCompare(b.title) == .orderedAscending
+        }
+        onlineCount = rows.lazy.filter(\.online).count
+        attentionCount = rows.lazy.filter(\.needsAttention).count
+        failingCount = rows.lazy.filter(\.failing).count
+        var counts = [String: Int]()
+        for machine in rows {
+            for tag in Set(machine.tagList) where !tag.isEmpty {
+                counts[tag, default: 0] += 1
+            }
+        }
+        tagCounts = counts
+        allTags = counts.keys.sorted()
+    }
+
+    static func load() async throws -> MachineList {
+        let data = try await HearthCLI.run(["machine", "list", "--json"], probeRoutes: true)
+        return try JSONDecoder().decode(MachineList.self, from: data)
+    }
 }
 
 struct Problem: Decodable, Hashable {
@@ -297,30 +335,22 @@ final class MachineStore: ObservableObject {
     /// seen within the last 12 hours.
     var machines: [Machine] {
         let cutoff = now().timeIntervalSince1970 - Self.staleAfter
-        return (list?.machines ?? []).filter { m in
-            m.online || m.isThis || TimeInterval(m.last_seen) >= cutoff
-        }.sorted { a, b in
-            if a.online != b.online { return a.online }
-            if a.isThis != b.isThis { return a.isThis }
-            return a.title.localizedStandardCompare(b.title) == .orderedAscending
+        guard let list else { return [] }
+        return list.displayOrder.compactMap { index in
+            let m = list.machines[index]
+            return m.online || m.isThis || TimeInterval(m.last_seen) >= cutoff ? m : nil
         }
     }
-    /// How many machines are left out for being offline too long.
-    var hiddenCount: Int { (list?.machines.count ?? 0) - machines.count }
-    var onlineCount: Int { machines.filter(\.online).count }
-    var attentionCount: Int { machines.filter(\.needsAttention).count }
-    var hasError: Bool { machines.contains(where: \.failing) }
+    var hiddenCount: Int {
+        let cutoff = now().timeIntervalSince1970 - Self.staleAfter
+        return list?.machines.lazy.filter { !$0.online && !$0.isThis && TimeInterval($0.last_seen) < cutoff }.count ?? 0
+    }
+    var onlineCount: Int { list?.onlineCount ?? 0 }
+    var attentionCount: Int { list?.attentionCount ?? 0 }
+    var hasError: Bool { (list?.failingCount ?? 0) > 0 }
+    var allTags: [String] { list?.allTags ?? [] }
     @Published var syncing = false
     private var runningRefresh: Task<Void, Never>?
-
-    /// All distinct tags across known machines, sorted alphabetically.
-    var allTags: [String] {
-        var set = Set<String>()
-        for m in list?.machines ?? [] {
-            for t in m.tagList where !t.isEmpty { set.insert(t) }
-        }
-        return set.sorted()
-    }
 
     func refresh() async {
         if let runningRefresh {
@@ -337,8 +367,7 @@ final class MachineStore: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            let data = try await HearthCLI.run(["machine", "list", "--json"], probeRoutes: true)
-            list = try JSONDecoder().decode(MachineList.self, from: data)
+            list = try await MachineList.load()
             error = nil
             loginExpired = false
             updated = Date()
@@ -365,15 +394,13 @@ final class MachineStore: ObservableObject {
 
     /// Copies the command that adds a machine (one-time, 30 minutes) without
     /// showing it; returns what to tell the user.
-    func copyInstallCommand() async -> String {
-        do {
-            let data = try await HearthCLI.run(["machine", "install-command", "--json"], timeout: 30)
-            let c = try JSONDecoder().decode(InstallCommand.self, from: data)
-            Actions.copy(c.command)
-            return c.one_time ? "已复制新增机器的命令，30 分钟内可用一次" : "已复制新增机器的命令，新机器上需要输入主密码"
-        } catch {
-            return error.localizedDescription
+    func copyInstallCommand() async throws -> String {
+        let data = try await HearthCLI.run(["machine", "install-command", "--json"], timeout: 30)
+        let command = try JSONDecoder().decode(InstallCommand.self, from: data)
+        guard !command.command.isEmpty, Actions.copy(command.command) else {
+            throw HearthCLI.Failure.failed("未能复制接入命令，请重试。")
         }
+        return command.one_time ? "已复制，请在新机器的终端运行。30 分钟内可用一次。" : "已复制，请在新机器的终端运行并输入主密码。"
     }
 
     /// Names a machine (`hearth device rename <id> <name>`; "" clears it),

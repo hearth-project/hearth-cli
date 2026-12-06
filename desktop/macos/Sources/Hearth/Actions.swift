@@ -73,8 +73,9 @@ enum Actions {
         return "已在终端打开 \(host)"
     }
 
-    static func copy(_ s: String) {
+    @discardableResult
+    static func copy(_ s: String) -> Bool {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
+        return NSPasteboard.general.setString(s, forType: .string)
     }
 }

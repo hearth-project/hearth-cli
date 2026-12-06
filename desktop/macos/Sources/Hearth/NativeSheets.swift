@@ -127,48 +127,55 @@ struct ShareSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            SheetHeader(icon: "square.and.arrow.up", title: title, subtitle: "选择要发布到的团队，成员的机器会收到这些版本。", close: close)
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(teams) { t in
-                    let shared = items.filter { item in
-                        t.packages.contains { $0.type == item.type && $0.name == item.name }
-                    }.count
-                    Toggle(isOn: Binding(get: { picked.contains(t.name) }, set: { on in
-                        if on { picked.insert(t.name) } else { picked.remove(t.name) }
-                    })) {
-                        HStack(spacing: 6) {
-                            Text(t.name).font(.system(size: 13))
-                            if shared == items.count {
-                                Badge(text: "已共享", color: Theme.blue)
-                            } else if shared > 0 {
-                                Badge(text: "已共享 \(shared)/\(items.count)", color: Theme.blue)
+            SheetHeader(icon: "square.and.arrow.up", title: title, subtitle: "选择要发布到的团队，成员的机器会收到这些版本。", close: { if !busy { close() } })
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(items) { item in
+                        Label(item.name, systemImage: item.type == "skill" ? "books.vertical" : "sparkles")
+                            .accessibilityLabel(item.type + " " + item.name)
+                    }
+                    Divider()
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(teams) { t in
+                            let shared = items.filter { item in
+                                t.packages.contains { $0.type == item.type && $0.name == item.name }
+                            }.count
+                            Toggle(isOn: Binding(get: { picked.contains(t.name) }, set: { on in
+                                if on { picked.insert(t.name) } else { picked.remove(t.name) }
+                            })) {
+                                HStack(spacing: 6) {
+                                    Text(t.name).font(.system(size: 13))
+                                    if shared == items.count {
+                                        Badge(text: "已共享", color: Theme.blue)
+                                    } else if shared > 0 {
+                                        Badge(text: "已共享 \(shared)/\(items.count)", color: Theme.blue)
+                                    }
+                                }
                             }
+                            .toggleStyle(.checkbox)
+                            .disabled(busy)
                         }
                     }
-                    .toggleStyle(.checkbox)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+                    ForEach(results, id: \.id) { r in
+                        let item = r.item.map { "\($0)：" } ?? ""
+                        Text(item + (r.error.map { "\(r.team)：失败，\($0)" }
+                             ?? "\(r.team)：" + ((r.created ?? false) ? "已发布为 v\(r.version ?? 0)" : "内容没有变化（v\(r.version ?? 0)）")))
+                            .font(.system(size: 12)).foregroundStyle(r.error == nil ? Theme.ok : Theme.bad)
+                    }
                 }
             }
-            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
-            ForEach(results, id: \.id) { r in
-                let item = r.item.map { "\($0)：" } ?? ""
-                Text(item + (r.error.map { "\(r.team)：失败，\($0)" }
-                     ?? "\(r.team)：" + ((r.created ?? false) ? "已发布为 v\(r.version ?? 0)" : "内容没有变化（v\(r.version ?? 0)）")))
-                    .font(.system(size: 12)).foregroundStyle(r.error == nil ? Theme.ok : Theme.bad)
-            }
+            .frame(idealHeight: 280, maxHeight: 400)
             HStack {
                 Spacer()
-                Button("取消", action: close)
-                Button { Task { await share() } } label: { busy ? AnyView(ProgressView().controlSize(.small)) : AnyView(Text("共享")) }
-                    .keyboardShortcut(.defaultAction).disabled(picked.isEmpty || busy)
+                Button(results.isEmpty ? "取消" : "完成", action: close).disabled(busy)
+                Button { Task { await share() } } label: { busy ? AnyView(ProgressView().controlSize(.small)) : AnyView(Text("将 \(items.count) 项共享到 \(picked.count) 个团队")) }
+                    .keyboardShortcut(.defaultAction).disabled(items.isEmpty || picked.isEmpty || busy)
             }
         }
         .padding(18).frame(width: 420)
-        .onAppear {
-            picked = Set(teams.filter { t in
-                items.contains { item in !t.packages.contains { $0.type == item.type && $0.name == item.name } }
-            }.map(\.name))
-        }
+        .interactiveDismissDisabled(busy)
     }
 
     private func share() async {

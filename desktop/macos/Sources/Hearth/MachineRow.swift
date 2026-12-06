@@ -17,6 +17,10 @@ struct MachineRow: View {
     /// Remove the machine from the account (console window only).
     var remove: (() -> Void)? = nil
 
+    var recheck: (() async -> Void)? = nil
+
+    @State private var editing = false
+    @State private var checking = false
     @State private var hover = false
     @State private var draft = ""
     @State private var saving = false
@@ -147,13 +151,45 @@ struct MachineRow: View {
 
     private var detail: some View {
         VStack(alignment: .leading, spacing: 10) {
-            VStack(spacing: 5) {
-                if m.online { nameField }
-                if let updateTags {
-                    TagEditorRow(tags: m.tagList, onSave: updateTags, say: say)
-                } else if !m.tagList.isEmpty {
-                    Fact(label: "标签", value: m.tagList.map { "#\($0)" }.joined(separator: "  "))
+            HStack {
+                let status = m.online ? "在线" : "离线 · " + Words.ago(m.last_seen)
+                let connection = m.online && !m.isThis ? Words.ssh(m) : nil
+                Text([status, connection].compactMap { $0 }.joined(separator: " · "))
+                    .font(.callout.weight(.medium))
+                Spacer()
+                if let recheck {
+                    Button(checking ? "检测中…" : "重新检测") {
+                        checking = true
+                        Task { await recheck(); checking = false }
+                    }
+                    .controlSize(.small).disabled(checking)
                 }
+            }
+            let problems = m.problems.filter { !(m.online && m.ssh == "down" && m.ssh_route == nil && $0.code == "ssh_down") }
+            if !problems.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(problems.prefix(5), id: \.self) { p in
+                        HStack(alignment: .firstTextBaseline, spacing: 7) {
+                            Image(systemName: p.level == "error" ? "xmark.circle.fill" : "exclamationmark.circle.fill")
+                                .font(.system(size: 10))
+                                .foregroundStyle(!m.online ? Theme.idle : p.level == "error" ? Theme.bad : Theme.warn)
+                            Text(Words.problem(p))
+                                .font(.system(size: 11.5))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    if problems.count > 5 {
+                        Text("还有 \(problems.count - 5) 项，在控制台查看")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.surfaceMuted))
+            }
+
+            VStack(spacing: 5) {
                 Fact(label: "主机", value: m.name, selectable: true)
                 let f = Words.facts(m)
                 if !f.isEmpty { Fact(label: "系统", value: f) }
@@ -162,10 +198,6 @@ struct MachineRow: View {
                 }
                 if let tools = m.tools, !tools.isEmpty {
                     ToolsFactRow(tools: tools, say: say)
-                }
-                Fact(label: "状态", value: m.online ? "在线" : "离线 · " + Words.ago(m.last_seen))
-                if !m.isThis, let s = Words.ssh(m) {
-                    Fact(label: "连接", value: s)
                 }
                 if let v = m.version, !v.isEmpty {
                     Fact(label: "版本", value: "Hearth \(v)")
@@ -178,28 +210,15 @@ struct MachineRow: View {
                 }
             }
 
-            if !m.problems.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
-                    ForEach(m.problems.prefix(5), id: \.self) { p in
-                        HStack(alignment: .firstTextBaseline, spacing: 7) {
-                            Image(systemName: p.level == "error" ? "xmark.circle.fill" : "exclamationmark.circle.fill")
-                                .font(.system(size: 10))
-                                .foregroundStyle(!m.online ? Theme.idle : p.level == "error" ? Theme.bad : Theme.warn)
-                            Text(Words.problem(p))
-                                .font(.system(size: 11.5))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    if m.problems.count > 5 {
-                        Text("还有 \(m.problems.count - 5) 项，在控制台查看")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
-                    }
+            DisclosureGroup("编辑名称和标签", isExpanded: $editing) {
+                if m.online { nameField }
+                if let updateTags {
+                    TagEditorRow(tags: m.tagList, onSave: updateTags, say: say)
+                } else if !m.tagList.isEmpty {
+                    Fact(label: "标签", value: m.tagList.map { "#\($0)" }.joined(separator: "  "))
                 }
-                .padding(9)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.surfaceMuted))
             }
+            .font(.caption)
 
             if let remove {
                 HStack(spacing: 8) {

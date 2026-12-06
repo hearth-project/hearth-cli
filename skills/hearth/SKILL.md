@@ -126,8 +126,7 @@ Skills are stored once in the Hearth library (`hearth lib skills-dir` shows the 
 hearth agents list                        # supported and enabled agents
 hearth agents enable|disable <agent>      # codex, ducx, claude, agy, comate
 hearth agents pull <agent>                # link skills and register Hearth MCP for an agent on this machine
-hearth lib list                           # list skills and agents in the library
-hearth lib status                         # sync state
+hearth lib status                         # list skills and agents in the library
 hearth lib push | pull                    # sync library with server
 hearth lib skills-dir '<path>'            # move skills directory (syncs to other machines)
 hearth lib mcp-install                    # register Hearth MCP in Codex, DuCX, Claude Code (ducc), and AGY

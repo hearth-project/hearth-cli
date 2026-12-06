@@ -20,6 +20,13 @@ import (
 
 func main() {
 	client.Version = version
+	if err := rootCommand().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+}
+
+func rootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "hearth",
 		Short: "Hearth: centralized skills, multi-machine remote control, credentials and setup (end-to-end encrypted)",
@@ -58,10 +65,7 @@ func main() {
 		mcpConfigCmd(), agentsCmd(),
 		teamCmd(), sourceCmd(), findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), docsCmd(), selfUpdateCmd(), configCmd(), machineCmd(), onboardCmd(), recoveryKeyCmd(), sshProxyCmd(), relayAgentCmd(), sshCmd(), sshExecCmd("exec"), sshForwardCmd())
 	groupCommands(root)
-	if err := root.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
-	}
+	return root
 }
 
 // readPassword reads from HEARTH_PASSWORD (for automation) or the

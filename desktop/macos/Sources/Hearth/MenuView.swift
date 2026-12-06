@@ -11,6 +11,7 @@ struct MenuView: View {
 
     @State var expanded: String? = nil
     @State var note: String? = nil
+    @State private var copyError: String?
     @State private var copying = false
     @State private var confirmUpdate = false
     @State private var aboutOpen = false
@@ -26,6 +27,13 @@ struct MenuView: View {
             header
             content.overlay(alignment: .bottom) { noteView }
             Divider().opacity(0.5)
+            if let copyError {
+                HStack {
+                    Text(copyError).font(.caption).foregroundStyle(Theme.bad)
+                    Button("重试", action: copyInstallCommand).disabled(copying || store.loginExpired)
+                    Button("关闭") { self.copyError = nil }
+                }.padding(8)
+            }
             footer
         }
         .frame(width: 384)
@@ -45,9 +53,13 @@ struct MenuView: View {
     private func copyInstallCommand() {
         copying = true
         Task {
-            let s = await store.copyInstallCommand()
-            copying = false
-            withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note = s }
+            defer { copying = false }
+            copyError = nil
+            do {
+                note = try await store.copyInstallCommand()
+            } catch {
+                copyError = error.localizedDescription
+            }
         }
     }
 
@@ -71,6 +83,9 @@ struct MenuView: View {
                 Text(summary).font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
+            if store.error != nil {
+                Button("重试") { Task { await store.refresh() } }.disabled(store.loading)
+            }
             aboutRow
         }
         .padding(.horizontal, 14)
@@ -81,16 +96,20 @@ struct MenuView: View {
     private var summary: String {
         if store.loginExpired { return "登录已过期" }
         guard store.list != nil else { return store.error == nil ? "正在读取机器…" : "读取失败" }
+        if store.error != nil, let updated = store.updated {
+            return "刷新失败 · 上次更新 " + updated.formatted(date: .abbreviated, time: .shortened)
+        }
         if store.machines.isEmpty { return "没有在线的机器" }
         var s = "\(store.onlineCount) 台在线"
-        let bad = store.machines.filter(\.failing).count
+        let bad = store.list?.failingCount ?? 0
         if bad > 0 { s += " · \(bad) 台异常" } else if store.attentionCount == 0 { s += " · 状态正常" }
         return s
     }
 
     private var groups: [(title: String, machines: [Machine])] {
-        let on = store.machines.filter(\.online)
-        let off = store.machines.filter { !$0.online }
+        let machines = store.machines
+        let on = machines.filter(\.online)
+        let off = machines.filter { !$0.online }
         return [("在线", on), ("最近离线", off)].filter { !$0.1.isEmpty }
     }
 
@@ -121,7 +140,10 @@ struct MenuView: View {
         } else if store.list == nil {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(28)
         } else if store.machines.isEmpty {
-            Text(store.hiddenCount > 0 ? "最近 12 小时没有在线的机器" : "还没有机器")
+            VStack {
+                Text(store.hiddenCount > 0 ? "最近 12 小时没有在线的机器" : "还没有机器")
+                if store.hiddenCount > 0 { hiddenMachines }
+            }
                 .font(.system(size: 12)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity).padding(28)
         } else {
@@ -131,10 +153,7 @@ struct MenuView: View {
                         section(g.title, g.machines)
                     }
                     if store.hiddenCount > 0 {
-                        Text("另有 \(store.hiddenCount) 台离线超过 12 小时，在控制台查看")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
+                        hiddenMachines
                     }
                 }
                 .padding(.horizontal, 10)
@@ -149,6 +168,15 @@ struct MenuView: View {
             .frame(height: snapshot ? nil : min(max(listHeight, 44), maxListHeight))
             .fixedSize(horizontal: false, vertical: snapshot)
         }
+    }
+
+    private var hiddenMachines: some View {
+        Button("查看 \(store.hiddenCount) 台长期离线的机器") {
+            menuWindow.tracker?.window?.orderOut(nil)
+            openConsole(.machines)
+        }
+        .buttonStyle(.link).font(.caption)
+        .frame(maxWidth: .infinity)
     }
 
     private var noteView: some View {
@@ -193,7 +221,8 @@ struct MenuView: View {
                         say: { note = $0 },
                         rename: { name in try await store.rename(m, to: name) },
                         updateTags: { tags in try await store.setTags(m, tags: tags) },
-                        compact: true
+                        compact: true,
+                        recheck: { await store.refresh() }
                     )
                 }
             }
@@ -213,12 +242,12 @@ struct MenuView: View {
             }
             .buttonStyle(.borderedProminent)
             Button(action: copyInstallCommand) {
-                Label { Text("新增开发机") } icon: {
+                Label { Text("复制接入命令") } icon: {
                     if copying { ProgressView().controlSize(.small) } else { Image(systemName: "plus") }
                 }
             }
             .disabled(copying || store.loginExpired)
-            .help("复制一条一次性安装命令")
+            .help("复制命令，在新机器的终端运行")
             Spacer(minLength: 0)
             Button(action: triggerSync) {
                 Group {
