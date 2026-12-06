@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -75,5 +76,18 @@ func TestInstallSkillsForAllAgents(t *testing.T) {
 	installSetupSkill(false)
 	if _, err := os.Stat(filepath.Join(empty, ".codex")); err == nil {
 		t.Fatal("created an agent directory that did not exist")
+	}
+}
+
+// Check example command paths against the same Cobra tree as the binary,
+// without running any of the documented operations.
+func TestBundledSkillCommands(t *testing.T) {
+	root := rootCommand()
+	paths := regexp.MustCompile("(?m)(?:^\\s*|&& |`)hearth ((?:[a-z][a-z0-9-]*)(?: [a-z][a-z0-9-]*)*)")
+	for _, match := range paths.FindAllStringSubmatch(skills.Hearth, -1) {
+		cmd, rest, err := root.Find(strings.Fields(match[1]))
+		if err != nil || cmd == root || (len(rest) > 0 && !cmd.Runnable()) {
+			t.Errorf("skill example uses unknown command: hearth %s", match[1])
+		}
 	}
 }

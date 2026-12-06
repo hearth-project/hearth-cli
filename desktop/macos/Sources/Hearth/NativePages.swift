@@ -81,6 +81,19 @@ struct MachinesPage: View {
         }
     }
 
+    private func copyCommand() {
+        copying = true
+        Task {
+            defer { copying = false }
+            do {
+                let message = try await store.copyInstallCommand()
+                Toasts.shared.show(message, error: false)
+            } catch {
+                Toasts.shared.show(error.localizedDescription, error: true)
+            }
+        }
+    }
+
     private var collection: some View {
         PageScroll(title: "机器", trailing: store.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) }) {
             HStack(spacing: 10) {
@@ -93,18 +106,11 @@ struct MachinesPage: View {
                 SearchField(placeholder: "搜索机器名或标签", text: $query)
                     .frame(maxWidth: 230)
                 Spacer(minLength: 4)
-                Button {
-                    copying = true
-                    Task {
-                        let msg = await store.copyInstallCommand()
-                        Toasts.shared.show(msg, error: false)
-                        copying = false
-                    }
-                } label: {
-                    Label("新增开发机", systemImage: "plus.rectangle.on.rectangle")
+                Button(action: copyCommand) {
+                    Label(copying ? "正在获取…" : "复制接入命令", systemImage: "doc.on.doc")
                 }
                 .modifier(PrimaryButton())
-                .disabled(copying)
+                .disabled(copying || store.loginExpired)
             }
 
             if !store.allTags.isEmpty {
@@ -121,12 +127,32 @@ struct MachinesPage: View {
                 }
             }
 
-            if let e = store.error { Text(e).font(.system(size: 12)).foregroundStyle(Theme.bad) }
-            if store.list == nil && store.error == nil {
-                HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
+            if store.loginExpired {
+                Button("重新登录") {
+                    Toasts.shared.show(Actions.loginInTerminal(), error: false)
+                    Task { await store.waitForLogin() }
+                }
+            } else if let error = store.error {
+                HStack {
+                    Text(error).foregroundStyle(Theme.bad)
+                    Button("重试") { Task { await store.refresh() } }.disabled(store.loading)
+                }
+            }
+            if store.list == nil {
+                if store.error == nil && !store.loginExpired {
+                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
+                }
             } else if all.isEmpty {
-                Panel {
-                    Text("没有匹配的机器").font(.system(size: 12)).foregroundStyle(.tertiary)
+                if store.error == nil {
+                    Panel {
+                        if query.isEmpty && selectedTag == nil {
+                            Text("接入第一台开发机").font(.headline)
+                            Text("复制上方的接入命令，在新机器的终端运行。").foregroundStyle(.secondary)
+                        } else {
+                            Text("没有符合当前条件的机器")
+                            Button("清除筛选") { query = ""; selectedTag = nil }
+                        }
+                    }
                 }
             } else if showMap {
                 MachineMap(machines: all, local: store.list?.machines.first(where: \.isThis), select: { path = [$0.id] })

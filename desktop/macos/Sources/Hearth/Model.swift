@@ -365,15 +365,13 @@ final class MachineStore: ObservableObject {
 
     /// Copies the command that adds a machine (one-time, 30 minutes) without
     /// showing it; returns what to tell the user.
-    func copyInstallCommand() async -> String {
-        do {
-            let data = try await HearthCLI.run(["machine", "install-command", "--json"], timeout: 30)
-            let c = try JSONDecoder().decode(InstallCommand.self, from: data)
-            Actions.copy(c.command)
-            return c.one_time ? "已复制新增机器的命令，30 分钟内可用一次" : "已复制新增机器的命令，新机器上需要输入主密码"
-        } catch {
-            return error.localizedDescription
+    func copyInstallCommand() async throws -> String {
+        let data = try await HearthCLI.run(["machine", "install-command", "--json"], timeout: 30)
+        let command = try JSONDecoder().decode(InstallCommand.self, from: data)
+        guard !command.command.isEmpty, Actions.copy(command.command) else {
+            throw HearthCLI.Failure.failed("未能复制接入命令，请重试。")
         }
+        return command.one_time ? "已复制，请在新机器的终端运行。30 分钟内可用一次。" : "已复制，请在新机器的终端运行并输入主密码。"
     }
 
     /// Names a machine (`hearth device rename <id> <name>`; "" clears it),
