@@ -1941,10 +1941,12 @@ Check for a newer macOS menu bar app and install it after confirmation
 hearth app update [flags]
 
 Flags:
-      --check[=true|false]       only check whether an update is available
-      --current-version string   version currently running in the app bundle
-      --json[=true|false]        print the result as JSON
-      --yes[=true|false]         download, replace and restart the app
+      --apply-prepared string       activate a staged automatic update
+      --check[=true|false]          only check whether an update is available
+      --current-version string      version currently running in the app bundle
+      --json[=true|false]           print the result as JSON
+      --prepare-auto[=true|false]   stage an eligible automatic update and print its path as JSON
+      --yes[=true|false]            download, replace and restart the app
 ```
 
 ## hearth app install
