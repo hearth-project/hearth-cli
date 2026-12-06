@@ -75,6 +75,9 @@ func TestRelay(t *testing.T) {
 	if _, err := io.ReadFull(c, banner); err != nil || string(banner) != "SSH-2.0-fake\r\n" {
 		t.Fatalf("banner %q %v", banner, err)
 	}
+	if target.WhenRelayIdle(func() { t.Fatal("update interrupted an admitted relay stream") }) {
+		t.Fatal("update ran while stream active")
+	}
 	big := bytes.Repeat([]byte("0123456789abcdef"), 1<<16) // 1 MiB, several websocket messages
 	go func() { c.Write(big) }()
 	got := make([]byte, len(big))
@@ -82,6 +85,14 @@ func TestRelay(t *testing.T) {
 		t.Fatalf("echo of %d bytes: %v", len(big), err)
 	}
 	c.Close()
+
+	deadlineIdle := time.Now().Add(3 * time.Second)
+	for !target.WhenRelayIdle(func() {}) {
+		if time.Now().After(deadlineIdle) {
+			t.Fatal("update remained blocked after transfer completed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	// Several at once, each its own stream.
 	var wg sync.WaitGroup

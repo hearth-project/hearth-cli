@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 // The data `hearth machine list --json` prints (cmd/hearth/machine.go).
@@ -123,6 +124,7 @@ struct AppUpdateInfo: Decodable {
     var installed: Bool
     var current_version: String?
     var latest_version: String?
+    var automatic: Bool?
     var available: Bool
     var sha256: String?
 }
@@ -236,11 +238,48 @@ final class AppUpdateStore: ObservableObject {
     /// runs) waits for its answer instead of returning without one.
     private var running: Task<Void, Never>?
 
+    private var checkingAutomatically = false
+
+    private func automaticUpdate() async {
+        guard !checkingAutomatically, !updating else { return }
+        checkingAutomatically = true
+        defer { checkingAutomatically = false }
+        await check()
+        guard info?.automatic == true, info?.available == true, let digest = info?.sha256 else { return }
+        do {
+            let data = try await HearthCLI.run(["app", "update", "--prepare-auto", "--current-version", currentVersion], timeout: 10 * 60)
+            let stage = try JSONDecoder().decode(String.self, from: data)
+            guard !stage.isEmpty else { return }
+            let path = URL(fileURLWithPath: stage).standardizedFileURL
+            guard path.lastPathComponent.hasPrefix(".hearth-app-"),
+                  path.deletingLastPathComponent().path == FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path else { return }
+            // The CLI owns the stage after activation, including any rollback copy.
+            var applying = false
+            defer { if !applying { try? FileManager.default.removeItem(at: path) } }
+            var lastCheck = Date.distantPast
+            while true {
+                if Date().timeIntervalSince(lastCheck) >= 60 {
+                    await check()
+                    guard info?.automatic == true, info?.available == true, info?.sha256 == digest, error == nil else { return }
+                    lastCheck = Date()
+                }
+                if !updating && !NSApp.windows.contains(where: { $0.isVisible && ($0.canBecomeKey || $0.canBecomeMain) }) { break }
+                try await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+            updating = true
+            defer { updating = false }
+            applying = true
+            _ = try await HearthCLI.run(["app", "update", "--apply-prepared", stage], timeout: 60)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     init(start: Bool = true) {
         if start {
-            Task { await check() }
+            Task { await automaticUpdate() }
             timer = Timer.scheduledTimer(withTimeInterval: 30 * 60, repeats: true) { [weak self] _ in
-                Task { await self?.check() }
+                Task { await self?.automaticUpdate() }
             }
         }
     }

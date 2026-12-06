@@ -28,6 +28,8 @@ type Engine struct {
 	Refresh bool
 	Logf    func(format string, args ...any)
 
+	relaySessions sync.RWMutex // held for the lifetime of every admitted relay stream
+
 	autoTargets []library.Target // LibTargets as derived from agents config (not set by a caller)
 }
 

@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -34,6 +36,9 @@ type UpdateResult struct {
 	// installer, `hearth self-update` in a terminal, or a server deploy)
 	// while an older one runs; Updated is set so the daemon restarts on it.
 	OnDisk bool
+	// Staged is a verified temporary executable owned by the caller.
+	Staged   string
+	Original os.FileInfo
 }
 
 // UpdateOptions tunes SelfUpdateWith.
@@ -43,7 +48,11 @@ type UpdateOptions struct {
 	// newer release (see AutoUpdateSkip).
 	Auto bool
 	// Current is the running build's version ("" = unknown: checksums decide).
-	Current string
+	Current   string
+	StageOnly bool
+	Prepared  *UpdateResult // verified download waiting for an idle relay
+	SkipSHA   string
+	Context   context.Context
 }
 
 // releaseRE: the versions the release scripts stamp (0.2.0, 0.2.0-20261203.1200).
@@ -143,7 +152,18 @@ func SelfUpdateWith(home, server, exe string, o UpdateOptions) (UpdateResult, er
 	}
 	hc.Timeout = 10 * time.Minute
 	base := NewAPI(server, "", hc).Base
-	resp, err := hc.Get(base + "/v1/dist")
+	ctx := o.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	get := func(path string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
+		if err != nil {
+			return nil, err
+		}
+		return hc.Do(req)
+	}
+	resp, err := get("/v1/dist")
 	if err != nil {
 		return res, err
 	}
@@ -167,6 +187,14 @@ func SelfUpdateWith(home, server, exe string, o UpdateOptions) (UpdateResult, er
 		return res, fmt.Errorf("server has no build for %s", PlatformBinary())
 	}
 	res.SHA256 = want
+	if o.Auto && want != "" && want == o.SkipSHA {
+		res.Skipped = "this build previously failed daemon startup"
+		return res, nil
+	}
+	res.Original, _ = os.Stat(exe)
+	if p := o.Prepared; p != nil && p.Staged != "" && p.SHA256 == want && p.Version == m.Version && os.SameFile(p.Original, res.Original) {
+		return *p, nil
+	}
 	if cur, err := fileSum(exe); err == nil && cur == want {
 		// The file is the server's build, but the running daemon may be an
 		// older one: the file was replaced under it. Restart on it.
@@ -180,7 +208,7 @@ func SelfUpdateWith(home, server, exe string, o UpdateOptions) (UpdateResult, er
 			return res, nil
 		}
 	}
-	resp, err = hc.Get(base + "/download/" + PlatformBinary())
+	resp, err = get("/download/" + PlatformBinary())
 	if err != nil {
 		return res, err
 	}
@@ -192,7 +220,11 @@ func SelfUpdateWith(home, server, exe string, o UpdateOptions) (UpdateResult, er
 	if err != nil {
 		return res, err
 	}
-	defer os.Remove(tmp.Name()) // no-op after the rename
+	defer func() {
+		if res.Staged == "" {
+			os.Remove(tmp.Name())
+		}
+	}()
 	h := sha256.New()
 	if _, err := io.Copy(io.MultiWriter(tmp, h), resp.Body); err != nil {
 		tmp.Close()
@@ -207,11 +239,37 @@ func SelfUpdateWith(home, server, exe string, o UpdateOptions) (UpdateResult, er
 	if err := os.Chmod(tmp.Name(), 0o755); err != nil {
 		return res, err
 	}
+	if o.StageOnly {
+		res.Updated, res.Staged = true, tmp.Name()
+		return res, nil
+	}
+	lock, err := LockUpdate(exe)
+	if err != nil {
+		return res, err
+	}
+	defer lock.Close()
+	if cur, _ := os.Stat(exe); !os.SameFile(res.Original, cur) && (res.Original != nil || cur != nil) {
+		return res, fmt.Errorf("installed executable changed during update")
+	}
 	if err := os.Rename(tmp.Name(), exe); err != nil {
 		return res, err
 	}
 	res.Updated = true
 	return res, nil
+}
+
+// LockUpdate serializes binary replacement across workspaces and manual
+// updates sharing an installation directory. A busy updater retries later.
+func LockUpdate(exe string) (*os.File, error) {
+	f, err := os.Open(filepath.Dir(exe))
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 
 func fileSum(p string) (string, error) {

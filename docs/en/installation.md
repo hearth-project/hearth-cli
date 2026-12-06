@@ -135,7 +135,7 @@ scripts/build-dist.sh ./dist                           # builds for the 4 platfo
 hearth self-update
 ```
 
-Usually you need not: the background daemon checks the server every 30 minutes (first 5 minutes after it starts). When there is a new build it downloads it, verifies the SHA-256, replaces the binary, restarts itself on it and refreshes the `hearth` skill in this machine's agents. After the admin publishes new builds, online clients follow within half an hour.
+The daemon checks about five minutes after startup and every 30 minutes afterwards. It downloads and verifies the SHA-256 in the background while heartbeats and sync continue. Once incoming relay sessions finish, the daemon switches to the new build and refreshes its skill. If the downloaded daemon fails to start, the updater restores the previous binary and skips the failed digest on subsequent checks.
 
 The daemon only moves to a newer release. It keeps a development build (a version the release scripts do not stamp, such as `0.1.0-dev` from `go build` or one with a `+branch` suffix), a build with the same version as the server's but another checksum (a branch build stamped like the release), and a build newer than the server's. Such a build may write settings the release does not know, and the release would rewrite them. `hearth self-update` replaces it when you want the release.
 
@@ -148,7 +148,7 @@ hearth self-update --auto off      # turn automatic updates off on this machine 
 
 `hearth server --no-client-auto-update` stops every client from updating by itself (manual `self-update` still works).
 
-The Mac menu bar app checks the served version every 30 minutes after launch and shows *Update Hearth* in its menu. After confirmation it downloads, verifies and restarts the app. You can also run `hearth app update --check` or `hearth app update --yes`.
+The Mac menu bar app stages new releases in the background and switches after its menu and windows close. It restores the previous app if startup fails. Both the local and server automatic update settings apply. Older apps use their existing *Update Hearth* action to get the first release with this behavior.
 
 ## Uninstalling
 

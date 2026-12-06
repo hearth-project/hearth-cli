@@ -98,7 +98,8 @@ func appCmd() *cobra.Command {
 	adminCall := &cobra.Command{Use: "admin-call METHOD PATH [JSON-BODY]", Short: "Send one request to /v1/admin/... as the signed-in admin and print the JSON reply (the macOS app's admin actions use it)", Args: cobra.RangeArgs(2, 3), RunE: callRun(true)}
 	call := &cobra.Command{Use: "call METHOD PATH [JSON-BODY]", Short: "Send one request to /v1/me... or /v1/admin/... as the signed-in user and print the JSON reply (the macOS app's actions use it)", Args: cobra.RangeArgs(2, 3), RunE: callRun(false)}
 	c.AddCommand(adminData, adminCall, call)
-	var check, jsonOut, yes bool
+	var check, jsonOut, yes, prepare bool
+	var apply string
 	var currentVersion string
 	update := &cobra.Command{
 		Use:   "update",
@@ -112,12 +113,25 @@ func appCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if apply != "" {
+				return applyPreparedMenuBar(e.Home, apply)
+			}
 			if currentVersion == "" {
 				currentVersion = installedMenuBarVersion()
 			}
 			info, err := menuBarUpdate(e, currentVersion)
 			if err != nil {
 				return err
+			}
+			if prepare {
+				if !info.Available || !info.Automatic {
+					return printJSON("")
+				}
+				stage, err := prepareMenuBar(e, info.SHA256)
+				if err != nil {
+					return err
+				}
+				return printJSON(stage)
 			}
 			if jsonOut {
 				if err := printJSON(info); err != nil {
@@ -148,6 +162,8 @@ func appCmd() *cobra.Command {
 			return nil
 		},
 	}
+	update.Flags().BoolVar(&prepare, "prepare-auto", false, "stage an eligible automatic update and print its path as JSON")
+	update.Flags().StringVar(&apply, "apply-prepared", "", "activate a staged automatic update")
 	update.Flags().BoolVar(&check, "check", false, "only check whether an update is available")
 	update.Flags().BoolVar(&jsonOut, "json", false, "print the result as JSON")
 	update.Flags().BoolVar(&yes, "yes", false, "download, replace and restart the app")
@@ -208,6 +224,7 @@ func (m menuBarManifest) appVersion() string {
 }
 
 type menuBarUpdateInfo struct {
+	Automatic      bool   `json:"automatic"`
 	Installed      bool   `json:"installed"`
 	CurrentVersion string `json:"current_version,omitempty"`
 	LatestVersion  string `json:"latest_version,omitempty"`
@@ -223,7 +240,11 @@ func displayVersion(v string) string {
 }
 
 func installedMenuBarVersion() string {
-	b, err := os.ReadFile(filepath.Join(appDir(), "Contents", "Info.plist"))
+	return menuBarVersionAt(appDir())
+}
+
+func menuBarVersionAt(app string) string {
+	b, err := os.ReadFile(filepath.Join(app, "Contents", "Info.plist"))
 	if err != nil {
 		return ""
 	}
@@ -264,7 +285,9 @@ func menuBarUpdate(e *client.Engine, current string) (menuBarUpdateInfo, error) 
 		return menuBarUpdateInfo{}, err
 	}
 	want := m.Apps[menubarZip]
+	failed, _ := os.ReadFile(filepath.Join(e.Home, "failed-app-update"))
 	info := menuBarUpdateInfo{
+		Automatic:      client.AutoUpdateEnabled(e.Home) && (m.AutoUpdate == nil || *m.AutoUpdate) && string(failed) != want && !client.DevBuild(current) && !client.DevBuild(m.appVersion()),
 		Installed:      installedMenuBarVersion() != "" || appPathExists(appDir()),
 		CurrentVersion: current,
 		LatestVersion:  m.appVersion(),
@@ -287,6 +310,14 @@ func appPathExists(path string) bool {
 // and starts it. A running copy is stopped first and started again when the
 // swap fails. It returns where the app is.
 func installMenuBar(e *client.Engine) (string, error) {
+	stage, err := prepareMenuBar(e, "")
+	if err != nil {
+		return "", err
+	}
+	return appDir(), swapMenuBar(e.Home, stage, false)
+}
+
+func prepareMenuBar(e *client.Engine, expected string) (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "", errors.New("the menu bar app runs on macOS")
 	}
@@ -297,6 +328,9 @@ func installMenuBar(e *client.Engine) (string, error) {
 	want := m.Apps[menubarZip]
 	if want == "" {
 		return "", fmt.Errorf("%w: %s (its admin puts %s into the dist directory)", errAppNotServed, e.Cfg.Server, menubarZip)
+	}
+	if expected != "" && (expected != want || !client.AutoUpdateEnabled(e.Home) || (m.AutoUpdate != nil && !*m.AutoUpdate)) {
+		return "", nil
 	}
 	resp, err := hc.Get(base + "/download/" + menubarZip)
 	if err != nil {
@@ -319,18 +353,62 @@ func installMenuBar(e *client.Engine) (string, error) {
 	if got, err := fileSHA256(tmp.Name()); err != nil || got != want {
 		return "", fmt.Errorf("checksum mismatch for the downloaded app")
 	}
-	dst := appDir()
-	stage := dst + ".new"
-	_ = os.RemoveAll(stage)
-	if err := os.MkdirAll(stage, 0o755); err != nil {
+	parent := filepath.Dir(appDir())
+	if err := os.MkdirAll(parent, 0755); err != nil {
+		return "", err
+	}
+	stage, err := os.MkdirTemp(parent, ".hearth-app-")
+	if err != nil {
 		return "", err
 	}
 	if out, err := exec.Command("ditto", "-x", "-k", tmp.Name(), stage).CombinedOutput(); err != nil {
+		os.RemoveAll(stage)
 		return "", fmt.Errorf("unzip: %v %s", err, out)
 	}
+	if _, err := os.Stat(filepath.Join(stage, "Hearth.app", "Contents", "MacOS", "Hearth")); err != nil {
+		os.RemoveAll(stage)
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(stage, "sha256"), []byte(want), 0600); err != nil {
+		os.RemoveAll(stage)
+		return "", err
+	}
+	return stage, nil
+}
+
+func applyPreparedMenuBar(home, stage string) error {
+	if filepath.Dir(stage) != filepath.Dir(appDir()) || !strings.HasPrefix(filepath.Base(stage), ".hearth-app-") {
+		return errors.New("invalid staged app directory")
+	}
+	return swapMenuBar(home, stage, true)
+}
+
+func swapMenuBar(home, stage string, automatic bool) error {
+	dst := appDir()
 	src := filepath.Join(stage, "Hearth.app")
+	backup := filepath.Join(stage, "previous.app")
+	defer func() {
+		if !appPathExists(backup) {
+			os.RemoveAll(stage)
+		}
+	}()
+	digest, err := os.ReadFile(filepath.Join(stage, "sha256"))
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(src); err != nil {
-		return "", fmt.Errorf("the archive has no Hearth.app")
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(filepath.Dir(dst), ".hearth-app.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	if automatic && (!client.AutoUpdateEnabled(home) || !client.VersionNewer(installedMenuBarVersion(), menuBarVersionAt(src))) {
+		return nil
 	}
 	stopped := stopMenuBarApp()
 	restart := func() { // put the stopped app back when the swap fails
@@ -338,26 +416,54 @@ func installMenuBar(e *client.Engine) (string, error) {
 			_ = exec.Command("open", dst).Run()
 		}
 	}
-	backup := dst + ".old"
-	_ = os.RemoveAll(backup)
 	if _, err := os.Stat(dst); err == nil {
 		if err := os.Rename(dst, backup); err != nil {
 			restart()
-			return "", fmt.Errorf("stage old app: %w", err)
+			return fmt.Errorf("stage old app: %w", err)
 		}
 	}
 	if err := os.Rename(src, dst); err != nil {
-		_ = os.Rename(backup, dst)
+		if appPathExists(backup) {
+			if e := os.Rename(backup, dst); e != nil {
+				return e
+			}
+		}
 		restart()
-		return "", err
+		return err
 	}
-	_ = os.RemoveAll(stage)
-	_ = os.RemoveAll(backup)
 	_ = exec.Command("xattr", "-dr", "com.apple.quarantine", dst).Run()
-	if err := exec.Command("open", dst).Run(); err != nil {
-		return dst, fmt.Errorf("installed in %s, but it did not start: %v", dst, err)
+	args := []string{"-g", dst}
+	ready := filepath.Join(stage, "ready")
+	if automatic {
+		args = append(args, "--args", "--update-ready", ready)
 	}
-	return dst, nil
+	err = exec.Command("open", args...).Run()
+	if automatic && err == nil {
+		deadline := time.Now().Add(25 * time.Second)
+		for !appPathExists(ready) && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
+		}
+		if !appPathExists(ready) {
+			err = errors.New("new menu bar app did not finish starting")
+		}
+	}
+	if err != nil {
+		if appPathExists(backup) {
+			stopMenuBarApp()
+			if e := os.Rename(dst, src); e != nil {
+				return e
+			}
+			if e := os.Rename(backup, dst); e != nil {
+				return e
+			}
+			restart()
+		}
+		if automatic {
+			_ = os.WriteFile(filepath.Join(home, "failed-app-update"), digest, 0600)
+		}
+	}
+	os.RemoveAll(stage)
+	return err
 }
 
 // stopMenuBarApp quits this user's running menu bar app, if any, and waits

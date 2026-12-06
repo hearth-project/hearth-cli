@@ -177,7 +177,11 @@ func (e *Engine) relayControl(ctx context.Context, backend RelayBackend, up func
 		if json.Unmarshal(data, &m) != nil || m.Op != "open" || m.ID == "" {
 			continue
 		}
-		go e.relayServe(ctx, m.ID, backend)
+		e.relaySessions.RLock()
+		go func(id string) {
+			defer e.relaySessions.RUnlock()
+			e.relayServe(ctx, id, backend)
+		}(m.ID)
 	}
 }
 
@@ -213,4 +217,15 @@ func RelayReason(err error) error {
 		return errors.New(ce.Reason)
 	}
 	return err
+}
+
+// WhenRelayIdle runs f between sessions. An arriving request waits until f
+// returns, and a request already admitted keeps its stream through completion.
+func (e *Engine) WhenRelayIdle(f func()) bool {
+	if !e.relaySessions.TryLock() {
+		return false
+	}
+	defer e.relaySessions.Unlock()
+	f()
+	return true
 }
