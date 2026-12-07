@@ -321,7 +321,7 @@ final class AppUpdateStore: ObservableObject {
         if info?.available != true {
             await check()
         }
-        guard info?.available == true else { return }
+        guard !updating, info?.available == true else { return }
         updating = true
         defer { updating = false }
         do {

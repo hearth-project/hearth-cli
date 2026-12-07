@@ -116,7 +116,8 @@ func VersionNewer(current, served string) bool {
 	if current == "" || served == "" || current == served {
 		return false
 	}
-	cv, cok := releaseParts(current)
+	// Local menu bar builds keep the release stamp before the -local suffix.
+	cv, cok := releaseParts(strings.TrimSuffix(current, "-local"))
 	sv, sok := releaseParts(served)
 	if !cok || !sok {
 		return true
