@@ -17,6 +17,16 @@ enum Entry {
             Snapshot.icon(to: args[i + 1])
             exit(0)
         }
+        if let i = args.firstIndex(of: "--update-ready"), args.indices.contains(i + 1) {
+            let ready = URL(fileURLWithPath: args[i + 1]).standardizedFileURL
+            let stage = ready.deletingLastPathComponent()
+            if ready.lastPathComponent == "ready", stage.lastPathComponent.hasPrefix(".hearth-app-"),
+               stage.deletingLastPathComponent().path == Bundle.main.bundleURL.deletingLastPathComponent().standardizedFileURL.path {
+                _ = NotificationCenter.default.addObserver(forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main) { _ in
+                    try? Data().write(to: ready, options: .withoutOverwriting)
+                }
+            }
+        }
         HearthApp.main()
     }
 }

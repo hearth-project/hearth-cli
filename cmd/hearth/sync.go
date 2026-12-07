@@ -282,6 +282,7 @@ func daemonCmd() *cobra.Command {
 				return err
 			}
 			defer lock.Close()
+			confirmDaemonStartup()
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 			log.Printf("hearth daemon: syncing every %s to %s", interval, e.Cfg.Server)
@@ -318,6 +319,20 @@ func daemonCmd() *cobra.Command {
 				log.Printf("self-update disabled: %v", err)
 				exe = ""
 			}
+			var downloads <-chan client.UpdateResult
+			var pending client.UpdateResult
+			defer func() {
+				stop()
+				if pending.Staged != "" {
+					os.Remove(pending.Staged)
+				}
+				if downloads != nil {
+					r := <-downloads
+					if r.Staged != "" {
+						os.Remove(r.Staged)
+					}
+				}
+			}()
 			t := time.NewTicker(interval)
 			defer t.Stop()
 			runTick := func() (done bool, retErr error) {
@@ -500,15 +515,34 @@ func daemonCmd() *cobra.Command {
 					}
 				}
 				_ = client.SaveDaemonStatus(e.Home, hb)
-				if ctx.Err() == nil && updateInterval > 0 && time.Since(lastUpdate) >= updateInterval {
-					lastUpdate = time.Now()
-					if exe != "" && daemonUpdate(e, exe) {
-						lock.Close()
-						// Same pid, args and environment: the new build takes over.
-						err := syscall.Exec(exe, os.Args, os.Environ())
-						log.Printf("restart on the new build failed: %v; exiting (start it again: hearth daemon start)", err)
-						return true, err
+				if ctx.Err() != nil {
+					return true, nil
+				}
+				select {
+				case result := <-downloads:
+					if pending.Staged != "" && pending.Staged != result.Staged {
+						os.Remove(pending.Staged)
 					}
+					pending = result
+					downloads = nil
+				default:
+				}
+				if pending.Updated && downloads == nil {
+					e.WhenRelayIdle(func() {
+						if client.AutoUpdateEnabled(e.Home) {
+							if err := activateDaemonUpdate(e.Home, exe, pending); err != nil {
+								log.Printf("self-update: %v", err)
+							}
+						}
+						if pending.Staged != "" {
+							os.Remove(pending.Staged)
+						}
+						pending = client.UpdateResult{}
+					})
+				}
+				if exe != "" && downloads == nil && updateInterval > 0 && time.Since(lastUpdate) >= updateInterval {
+					lastUpdate = time.Now()
+					downloads = downloadDaemonUpdate(ctx, e.Home, e.Cfg.Server, exe, pending)
 				}
 				return false, nil
 			}
@@ -777,32 +811,6 @@ func selfExe() (string, error) {
 func refreshSkills(exe string) (string, error) {
 	out, err := exec.Command(exe, "onboard", "install-skill", "--quiet").CombinedOutput()
 	return string(out), err
-}
-
-// daemonUpdate installs a new build published on the server. It returns
-// true when the binary was replaced and the daemon should re-exec.
-func daemonUpdate(e *client.Engine, exe string) bool {
-	r, err := client.SelfUpdateWith(e.Home, e.Cfg.Server, exe, client.UpdateOptions{Auto: true, Current: version})
-	if err != nil {
-		log.Printf("self-update: %v", err)
-		return false
-	}
-	if r.Skipped != lastUpdateSkip && r.Skipped != "" {
-		log.Printf("self-update: not installing the server's build: %s", r.Skipped)
-	}
-	lastUpdateSkip = r.Skipped
-	if !r.Updated {
-		return false
-	}
-	if r.OnDisk {
-		log.Printf("self-update: %s is already in %s (replaced while this daemon ran %s); restarting on it", describeBuild(r), exe, version)
-		return true
-	}
-	log.Printf("self-update: installed %s; restarting on it", describeBuild(r))
-	if out, err := refreshSkills(exe); err != nil {
-		log.Printf("skills: %v %s", err, strings.TrimSpace(out))
-	}
-	return true
 }
 
 func sumCounts(m map[string]int) (n int) {

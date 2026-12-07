@@ -19,6 +19,14 @@ import (
 )
 
 func main() {
+	takeUpdateAck()
+	if len(os.Args) >= 7 && os.Args[1] == "_observe-daemon-update" {
+		if err := observeDaemonUpdate(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	client.Version = version
 	if err := rootCommand().Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
