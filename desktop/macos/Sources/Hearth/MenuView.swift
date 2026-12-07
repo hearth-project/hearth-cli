@@ -14,6 +14,7 @@ struct MenuView: View {
     @State private var copyError: String?
     @State private var copying = false
     @State private var confirmUpdate = false
+    @State private var installError: String?
     @State private var aboutOpen = false
     @State private var checkingUpdate = false
     @State private var aboutMenu = SideMenu()
@@ -25,6 +26,7 @@ struct MenuView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            updateStatus
             content.overlay(alignment: .bottom) { noteView }
             Divider().opacity(0.5)
             if let copyError {
@@ -39,14 +41,43 @@ struct MenuView: View {
         .frame(width: 384)
         .background(snapshot || reduceTransparency ? AnyView(Color(nsColor: .windowBackgroundColor)) : AnyView(Color.clear))
         .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
-        .alert("发现 Hearth 新版本", isPresented: $confirmUpdate) {
-            Button("更新") { Task { await updates.install() } }
-            Button("稍后", role: .cancel) {}
-        } message: {
-            Text("将下载 \(updates.latestVersion)，校验后替换当前 App 并重新打开。")
-        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             if store.loginExpired || store.error != nil { Task { await store.refresh() } }
+        }
+    }
+
+    @ViewBuilder private var updateStatus: some View {
+        if updates.updating {
+            HStack {
+                ProgressView().controlSize(.small)
+                Text("正在更新 Hearth，完成后会自动重新打开…")
+                Spacer()
+            }
+            .font(.callout).padding(.horizontal, 14).padding(.bottom, 10)
+        } else if confirmUpdate && updates.info?.available == true {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("更新到 \(updates.latestVersion)？").font(.headline)
+                Text("下载并校验后，Hearth 会自动重新打开。").font(.callout)
+                HStack {
+                    Button("稍后") { confirmUpdate = false }
+                    Button("更新") {
+                        confirmUpdate = false
+                        Task {
+                            await updates.install()
+                            installError = updates.error
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14).padding(.bottom, 10)
+        } else if let installError {
+            HStack {
+                Text("更新失败：" + installError).font(.caption).foregroundStyle(Theme.bad)
+                Spacer()
+                Button("关闭") { self.installError = nil }
+            }
+            .padding(.horizontal, 14).padding(.bottom, 10)
         }
     }
 
@@ -314,6 +345,7 @@ struct MenuView: View {
     }
 
     private func checkForUpdates() {
+        installError = nil
         if updates.info?.available == true {
             confirmUpdate = true
             return
