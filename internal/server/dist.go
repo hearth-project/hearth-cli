@@ -235,17 +235,23 @@ chmod 700 "$AS_HOME"
 @CA_BLOCK@
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-printf 'Downloading hearth for %s-%s ...\n' "$os" "$arch"
+if [ "${HEARTH_VERBOSE:-}" = "1" ]; then
+  printf 'Downloading Hearth for %s-%s\n' "$os" "$arch"
+elif [ -t 1 ]; then
+  echo "Installing Hearth..."
+fi
 @FETCH@
 if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp" | cut -d' ' -f1); else got=$(shasum -a 256 "$tmp" | cut -d' ' -f1); fi
 if [ "$got" != "$SHA256" ]; then
-  echo; echo "hearth: checksum mismatch for downloaded binary" >&2
+  echo "hearth: checksum mismatch for downloaded binary" >&2
   exit 1
 fi
 chmod 755 "$tmp"
 mv "$tmp" "$BIN_DIR/hearth"
 trap - EXIT
-echo "Installed hearth $("$BIN_DIR/hearth" --version 2>/dev/null | sed 's/^hearth version //') to $BIN_DIR/hearth"
+if [ "${1:-}" = "--install-only" ] || [ "${HEARTH_VERBOSE:-}" = "1" ]; then
+  echo "Installed Hearth $("$BIN_DIR/hearth" --version 2>/dev/null | sed 's/^hearth version //') at $BIN_DIR/hearth"
+fi
 
 # Make "hearth" available in new terminals: a link in a directory already on
 # PATH when possible (works at once, also for non-interactive shells), and
@@ -288,7 +294,7 @@ fi
 # drives the rest and has the user log in from their own terminal).
 if [ "${1:-}" = "--install-only" ]; then
   [ -n "${linked:-}" ] || echo "note: open a new terminal, or run now:  export PATH=\"$BIN_DIR:\$PATH\""
-  echo "next: hearth setup --server $URL   (account from this machine's identity; --email to choose)"
+  echo "Next       hearth setup --server $URL"
   exit 0
 fi
 

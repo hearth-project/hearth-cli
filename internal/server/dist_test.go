@@ -234,6 +234,7 @@ func TestInstallerPicksPlatformBuild(t *testing.T) {
 	var runArgs func(unameS, unameM, args string) (string, error)
 	release := "3.2.0-test"
 	macOS := "12.0"
+	verbose := "0"
 	var lastHome string
 	linkDir := t.TempDir() // never the real /usr/local/bin
 	run := func(unameS, unameM string) (string, error) { return runArgs(unameS, unameM, "--email me@example.com") }
@@ -244,7 +245,8 @@ func TestInstallerPicksPlatformBuild(t *testing.T) {
 		os.WriteFile(filepath.Join(shim, "sw_vers"), []byte("#!/bin/sh\necho "+macOS+"\n"), 0o755)
 		home := t.TempDir()
 		cmd := exec.Command("sh", "-c", srv.InstallCommand()+" "+args)
-		cmd.Env = []string{"PATH=" + shim + ":" + os.Getenv("PATH"), "HOME=" + home, "HEARTH_PASSWORD=x", "HEARTH_LINK_DIRS=" + linkDir}
+		cmd.Env = []string{"PATH=" + shim + ":" + os.Getenv("PATH"), "HOME=" + home, "HEARTH_PASSWORD=x",
+			"HEARTH_LINK_DIRS=" + linkDir, "HEARTH_VERBOSE=" + verbose}
 		out, err := cmd.CombinedOutput()
 		lastHome = home
 		return string(out), err
@@ -253,10 +255,20 @@ func TestInstallerPicksPlatformBuild(t *testing.T) {
 	if err != nil || !strings.Contains(out, "ran hearth-linux-arm64 setup --server "+ts.URL+" --email me@example.com") {
 		t.Fatalf("linux arm64: %v\n%s", err, out)
 	}
+	if strings.Contains(out, "Downloading Hearth") || strings.Contains(out, "Installed Hearth") {
+		t.Fatalf("setup should own the install summary: %s", out)
+	}
+	verbose = "1"
+	if out, err := run("Linux", "aarch64"); err != nil || !strings.Contains(out, "Downloading Hearth for linux-arm64") ||
+		!strings.Contains(out, "Installed Hearth") {
+		t.Fatalf("verbose install: %v\n%s", err, out)
+	}
+	verbose = "0"
 	// --install-only: binary installed, setup not run (the agent skill drives it).
 	// Skills are installed for the machine's agents either way.
 	if out, err := runArgs("Linux", "aarch64", "--install-only"); err != nil || strings.Contains(out, "ran hearth-linux-arm64 setup") ||
-		!strings.Contains(out, "ran hearth-linux-arm64 onboard install-skill --quiet") || !strings.Contains(out, "next: hearth setup") {
+		!strings.Contains(out, "ran hearth-linux-arm64 onboard install-skill --quiet") ||
+		!strings.Contains(out, "Installed Hearth") || !strings.Contains(out, "hearth setup --server "+ts.URL) {
 		t.Fatalf("install-only: %v\n%s", err, out)
 	}
 	// New terminals find hearth: PATH line in the startup files, added once.
@@ -298,7 +310,7 @@ func TestInstallerPicksPlatformBuild(t *testing.T) {
 	} {
 		release, macOS = tc.release, tc.release
 		out, err := run(tc.os, "arm64")
-		if err == nil || !strings.Contains(out, tc.release) || !strings.Contains(out, tc.minimum+" or newer is required") || strings.Contains(out, "Downloading") {
+		if err == nil || !strings.Contains(out, tc.release) || !strings.Contains(out, tc.minimum+" or newer is required") || strings.Contains(out, "Installed Hearth") {
 			t.Fatalf("unsupported %s %s: %v %s", tc.os, tc.release, err, out)
 		}
 		if entries, err := os.ReadDir(lastHome); err != nil || len(entries) != 0 {

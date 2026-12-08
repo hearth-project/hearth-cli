@@ -30,16 +30,16 @@ func setupCmd() *cobra.Command {
 	c := &cobra.Command{
 		Use:   "setup",
 		Short: "Log in, enable SSH, and start background sync (new machine; --full also syncs skills and credentials)",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (setupErr error) {
 			home := client.Home()
 			out := newSetupOut()
-			defer out.close()
+			defer func() { out.close(setupErr) }()
+			out.line("version", version)
 			if server == "" {
 				if server = client.DefaultServer(home); server == "" {
 					return errors.New("which server? pass --server <url> (the address your admin gave you, as in the install command)")
 				}
 			}
-			out.title(setupHeader())
 			cfg, err := client.LoadConfig(home)
 			if email == "" {
 				// Same as login: the account comes from this machine's local
@@ -53,7 +53,7 @@ func setupCmd() *cobra.Command {
 				}
 				if id, ok := detect(home); ok && id.Email != "" {
 					email = id.Email
-					out.fact("account", id.Email+" (from "+id.Source+")")
+					out.line("account", id.Email+" (from "+id.Source+")")
 				} else {
 					// Nothing says which of the people known here is asking.
 					picked, perr := pickIdentity(home)
@@ -61,7 +61,7 @@ func setupCmd() *cobra.Command {
 						return perr
 					}
 					email = picked
-					out.fact("account", email)
+					out.line("account", email)
 				}
 			}
 			if installToken == "" {
@@ -120,7 +120,7 @@ func setupCmd() *cobra.Command {
 					os.Setenv("HEARTH_WORKSPACE", m.Workspace)
 					os.Unsetenv("HEARTH_WORKSPACE_FROM_PROFILE")
 					home, cfg, err = client.Activate(), m.Config, nil
-					out.fact("workspace", "reusing "+m.Workspace+" (existing device; no new login)")
+					out.line("workspace", "reusing "+m.Workspace+" (existing device; no new login)")
 					occupiedBy = ""
 				}
 			}
@@ -163,7 +163,7 @@ func setupCmd() *cobra.Command {
 						return err
 					}
 				}
-				out.fact("login", "already signed in as "+cfg.Email)
+				out.line("login", "using saved login for "+cfg.Email)
 			case err == nil && !switchLogin:
 				return client.CheckSwitch(home, server, email)
 			case err == nil || errors.Is(err, client.ErrNotLoggedIn):
@@ -194,7 +194,7 @@ func setupCmd() *cobra.Command {
 					}
 				}
 				if !loggedIn {
-					pw, err := readPassword(fmt.Sprintf("  %-*s  ", labelWidth, "password"), create || invite != "")
+					pw, err := readPassword("Hearth password for "+email+": ", create || invite != "")
 					if err != nil {
 						return err
 					}
@@ -205,7 +205,7 @@ func setupCmd() *cobra.Command {
 						case err == nil:
 							printRecoveryKey(email, rk)
 						case client.StatusOf(err) == 409:
-							out.fact("account", "exists already; invite not used")
+							out.line("account", "exists already; invite not used")
 						default:
 							return err
 						}
@@ -223,7 +223,7 @@ func setupCmd() *cobra.Command {
 						return err
 					}
 				}
-				out.fact("login", "signed in"+via)
+				out.line("login", "signed in"+via)
 				// Record the restore policy before prompting. If naming fails or is
 				// interrupted, retrying setup must not restore credentials by default.
 				if err := client.SetOnDemand(home, !full); err != nil {
@@ -267,8 +267,6 @@ func setupCmd() *cobra.Command {
 				}
 			}
 			var libErr error
-			var teams string
-			out.start("Setting up this machine")
 			// Default setup is intentionally lightweight: log in, assign the default
 			// machine name, enable SSH/relay, and start background sync without
 			// pulling credentials, auto-importing local files, or rendering agents
@@ -296,10 +294,9 @@ func setupCmd() *cobra.Command {
 			}
 			if !onDemand || team != "" {
 				out.quiet(func() {
-					teams = setupTeam(e, team)
+					setupTeam(out, e, team)
 				})
 			}
-			secretFiles, failed := 0, 0
 			out.quiet(func() {
 				if onDemand {
 					return // managed credentials are only written on demand or with --full
@@ -307,13 +304,9 @@ func setupCmd() *cobra.Command {
 				rs, err := e.RestoreSecretFiles(false)
 				for _, r := range rs {
 					fmt.Printf("secret %-24s %s %s\n", r.Name, r.Action, r.Path)
-					if r.Action == "written" {
-						secretFiles++
-					}
 				}
 				if err != nil {
-					fmt.Println("secrets:", err)
-					failed++
+					out.warn("secrets", err)
 				}
 			})
 			out.quiet(func() {
@@ -321,7 +314,7 @@ func setupCmd() *cobra.Command {
 					return // no agent set up here yet
 				}
 				if done, err := installSkillMCP(true); err != nil {
-					fmt.Println("mcp:", err)
+					out.warn("mcp", err)
 				} else if len(done) > 0 {
 					fmt.Println("hearth MCP: registered with " + strings.Join(done, ", "))
 				}
@@ -334,23 +327,13 @@ func setupCmd() *cobra.Command {
 			} else {
 				out.line("library", "on demand (pull skills anytime: hearth agents pull <agent> or hearth setup --full)")
 			}
-			if secretFiles > 0 {
-				out.line("files", plural(secretFiles, "credential or config file", "credential and config files")+" written")
-			}
-			if teams != "" {
-				out.line("team", teams)
-			}
-			if failed > 0 {
-				out.line("problems", plural(failed, "step", "steps")+" failed: "+orDefault(out.logHint(), "see above"))
-			}
-
 			// Only scan and upload local skills during an explicit --full setup;
 			// lightweight new-machine onboarding avoids pushing files automatically.
 			if !onDemand && !noImport {
 				out.quiet(func() { autoRecord(e, func(f string, a ...any) { fmt.Printf(f+"\n", a...) }) })
 			}
 			if noDaemon {
-				out.line("sync", "off (--no-daemon); start it with hearth daemon start")
+				out.line("sync", "off (--no-daemon)")
 			} else {
 				var derr error
 				out.quiet(func() { derr = startDaemon() })
@@ -365,6 +348,7 @@ func setupCmd() *cobra.Command {
 					fmt.Println("ssh key:", err)
 				}
 			})
+			var sshAddress string
 			if client.SSHOn(home) {
 				var ss client.SSHStatus
 				var serr error
@@ -377,7 +361,8 @@ func setupCmd() *cobra.Command {
 				if serr != nil {
 					out.warn("ssh", fmt.Errorf("%v (hearth ssh status)", serr))
 				} else if ss.Running {
-					out.line("ssh", fmt.Sprintf("%s (%s:%d)", thisAlias(e), ss.Address, ss.Port))
+					sshAddress = fmt.Sprintf("%s:%d", ss.Address, ss.Port)
+					out.line("ssh", sshAddress)
 				}
 			}
 			// The user's apps on this machine (a Mac) list the other machines.
@@ -397,15 +382,16 @@ func setupCmd() *cobra.Command {
 					out.warn("app", fmt.Errorf("%v (retry: hearth app install)", err))
 				}
 			}
-			var withSkill []string
 			out.quiet(func() {
-				var err error
-				if withSkill, err = installSetupSkillTo(false, false); err != nil {
-					fmt.Println("skills:", err)
+				if _, err := installSetupSkillTo(false, false); err != nil {
+					out.warn("skills", err)
 				}
 			})
-			out.finish()
-			printSetupSummary(out, e, withSkill, onDemand)
+			workspace := orDefault(client.WorkspaceOf(home), os.Getenv("HEARTH_WORKSPACE"))
+			if workspace == "" {
+				workspace, _ = os.UserHomeDir()
+			}
+			printSetupSummary(out, thisAlias(e), workspace, sshAddress, noDaemon)
 			return nil
 		},
 	}
@@ -525,11 +511,15 @@ func chooseMachineAgents(e *client.Engine) {
 
 // setupTeam joins (invite code) or creates (name) a team when --team is given,
 // and syncs existing team sources without interactive prompts.
-func setupTeam(e *client.Engine, team string) string {
+func setupTeam(out *setupOut, e *client.Engine, team string) {
 	teams, _, err := e.SyncTeamSources()
 	if err != nil {
-		fmt.Println("      teams:", err)
-		return ""
+		if team != "" {
+			out.warn("team", err)
+		} else {
+			out.line("team", err.Error())
+		}
+		return
 	}
 	if team == "" {
 		if len(teams) > 0 {
@@ -538,28 +528,26 @@ func setupTeam(e *client.Engine, team string) string {
 				names = append(names, t.Name+" ("+t.Role+")")
 			}
 			fmt.Println("      teams: " + strings.Join(names, ", "))
-			return strings.Join(names, ", ")
 		}
-		return ""
+		return
 	}
 	if strings.HasPrefix(team, "team-") {
 		if err := joinTeam(e, team); err != nil {
-			fmt.Println("      team:", err)
-			return "not joined: " + err.Error()
+			out.warn("team", err)
 		}
-		return "joined"
+		return
 	}
 	if err := e.API.CreateTeam(team); err != nil {
 		if client.StatusOf(err) == 409 {
-			fmt.Printf("      team %s already exists; ask one of its members for an invite (hearth team invite %s), then: hearth team join <code>\n", team, team)
+			err = fmt.Errorf("team %s already exists. Ask for an invite, then run hearth team join <code>", team)
 		} else {
-			fmt.Println("      team:", err)
+			err = fmt.Errorf("could not create team %s: %w", team, err)
 		}
-		return "not created (" + team + ")"
+		out.warn("team", err)
+		return
 	}
 	fmt.Printf("      created team %s (owner); invite colleagues: hearth team invite %s; share skills: hearth team share %s <skill> ...\n", team, team, team)
 	syncTeams(e)
-	return team + " (created, owner): hearth team invite " + team
 }
 
 // factsMap is this machine's facts in the shape devices report them.
@@ -570,51 +558,56 @@ func factsMap() map[string]any {
 	return m
 }
 
-// chooseSetupWorkspace keeps ~/.hearth on ordinary machines without prompting.
-// It only prompts when mustMove is true (shared Unix account where ~/.hearth
-// already holds another user's login), or reuses the surviving workspace of a
-// continued previous device.
+// chooseSetupWorkspace honours an explicit directory or a continued device's
+// workspace. A first-time login in a terminal can choose its working directory.
 func chooseSetupWorkspace(out *setupOut, home string, cfg *client.Config, prev *takenOver, mustMove bool) (string, error) {
 	if client.WorkspaceOf(home) != "" || (!mustMove && os.Getenv("HEARTH_WORKSPACE") != "" && os.Getenv("HEARTH_WORKSPACE_FROM_PROFILE") == "") {
-		return home, nil // chosen already (hearth init, --workspace)
+		return home, nil
 	}
 	h, _ := os.UserHomeDir()
 	replacedID := ""
 	if prev != nil {
 		replacedID = prev.old.ID
-		// The machine this one continues worked there: same place again,
-		// without asking.
 		if ws := client.WorkspaceOfDevice(prev.old); ws != "" && client.WorkspaceUsable(ws) && (!mustMove || filepath.Clean(ws) != filepath.Clean(h)) {
 			return moveSetupHome(out, home, h, ws, replacedID)
 		}
 	}
-	if !mustMove {
+	if !isTTY() {
+		if mustMove {
+			return "", errors.New("~/.hearth holds another login: run setup again with --workspace <your directory>")
+		}
 		return home, nil
 	}
-	if !isTTY() {
-		return "", errors.New("~/.hearth holds another login: run setup again with --workspace <your directory>")
+	def := h
+	if mustMove {
+		def = filepath.Join(h, setupUserName(cfg.Email))
 	}
-	def := filepath.Join(h, setupUserName(cfg.Email))
-	about := []string{
-		"~/.hearth holds another login on this account, so pick a directory of your own (not the home).",
-	}
-	choice := ""
-	for choice == "" {
-		ans, ok := out.ask("Where should your Hearth state live on this shared account?", about,
-			[]string{"Press ENTER to use the directory below", "Or type another directory"}, def)
-		if !ok {
-			return "", errors.New("no directory chosen: run setup again (or pass --workspace <your directory>)")
+	if e, err := client.NewEngine(home); err == nil {
+		if ds, err := e.API.Devices(); err == nil {
+			sug := client.SuggestWorkspace(ds, cfg.DeviceID, client.Facts(), client.WorkspaceUsable)
+			if sug.Path != "" && (!mustMove || filepath.Clean(sug.Path) != filepath.Clean(h)) {
+				def = sug.Path
+			}
 		}
-		choice = def
+	}
+	for {
+		ans, ok := askLine(fmt.Sprintf("\nWorkspace [%s]: ", def))
+		if !ok {
+			if mustMove {
+				return "", errors.New("no directory chosen: run setup again (or pass --workspace <your directory>)")
+			}
+			return home, nil
+		}
+		choice := def
 		if ans != "" {
 			choice = client.ExpandUserDir(ans)
 		}
-		if filepath.Clean(choice) == filepath.Clean(h) {
-			about = []string{"Your home keeps its state in ~/.hearth, which holds another login here. Type another directory."}
-			choice = ""
+		if mustMove && filepath.Clean(choice) == filepath.Clean(h) {
+			fmt.Fprintln(os.Stderr, "Choose your own directory. ~/.hearth already holds another login.")
+			continue
 		}
+		return moveSetupHome(out, home, h, choice, replacedID)
 	}
-	return moveSetupHome(out, home, h, choice, replacedID)
 }
 
 // setupUserName is the directory name proposed for a person's own
@@ -667,10 +660,9 @@ type takenOver struct {
 }
 
 // nameNewMachine names a machine that just logged in, before its
-// workspace is chosen. A name stands for a machine: when an offline
-// machine went by it, this one continues that machine (its conversations,
-// and its workspace and Hearth home there when they survived) and the old
-// entry leaves the list. This machine before its disk was reset (same
+// workspace is chosen. Continuing an offline machine reuses its workspace
+// and Hearth home when they survived. The old entry leaves the list.
+// This machine before its disk was reset (same
 // host name, offline) is continued without asking; otherwise the name is
 // --alias, or asked in a terminal with the generated name as default.
 func nameNewMachine(out *setupOut, home, alias string) (*takenOver, error) {

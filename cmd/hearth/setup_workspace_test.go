@@ -98,7 +98,7 @@ func TestSetupWorkspaceMustMoveOutOfSharedHome(t *testing.T) {
 		t.Fatalf("setup home %s", staging)
 	}
 	out := newSetupOut()
-	defer out.close()
+	defer out.close(nil)
 	cfg := &client.Config{Email: "a.b+c@example.org"}
 	if _, err := chooseSetupWorkspace(out, staging, cfg, nil, true); err == nil || !strings.Contains(err.Error(), "--workspace") {
 		t.Fatalf("no terminal: %v", err)

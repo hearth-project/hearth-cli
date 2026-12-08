@@ -19,16 +19,6 @@ func joinMax(items []string, n int) string {
 	return strings.Join(items[:n], ", ") + fmt.Sprintf(" and %d more", len(items)-n)
 }
 
-// setupHeader welcomes the user and names this machine.
-func setupHeader() string {
-	f := client.Facts()
-	hw := f.OS + " " + f.Arch
-	if f.GPU != "" {
-		hw += fmt.Sprintf(", %d x %s", f.GPUCount, f.GPUName)
-	}
-	return fmt.Sprintf("\nWelcome to Hearth %s\n\nSetting up %s (%s).\n", version, shortHost(f.Hostname), hw)
-}
-
 func printRecoveryKey(email, rk string) {
 	fmt.Printf("  %-*s  %s created\n\n"+
 		"Your recovery key, shown once. Store it offline (a password manager), never in a\n"+
@@ -53,40 +43,26 @@ func libraryCounts(home string) (skills, agents int) {
 	return
 }
 
-// printSetupSummary ends setup with concise next steps.
-func printSetupSummary(out *setupOut, e *client.Engine, withSkill []string, onDemand bool) {
-	type step struct{ text, cmd string }
-	var next []step
+func printSetupSummary(out *setupOut, name, workspace, sshAddress string, noDaemon bool) {
+	status := "ready"
+	if len(out.warnings) > 0 {
+		status = "setup finished with warnings"
+	}
+	fmt.Fprintf(out.real, "\nHearth %s %s\n\n", version, status)
+	out.printLine("Machine", name)
+	if workspace != "" {
+		out.printLine("Workspace", workspace)
+	}
+	if sshAddress != "" {
+		out.printLine("SSH", sshAddress)
+	}
+	if noDaemon {
+		out.printLine("Sync", "start with hearth daemon start")
+	}
 	if exe, err := os.Executable(); err == nil {
 		if p, err := exec.LookPath("hearth"); err != nil || !sameFile(p, exe) {
-			next = append(next, step{"Open a new terminal (this one does not find hearth yet), or run:", fmt.Sprintf("export PATH=\"%s:$PATH\"", filepath.Dir(exe))})
+			out.printLine("PATH", "export PATH="+shellWord(filepath.Dir(exe))+`:"$PATH"`)
 		}
-	}
-	name := thisAlias(e)
-	fmt.Printf("\nHearth is ready on %s.\n", name)
-	if len(next) > 0 {
-		fmt.Println("\nNext steps:")
-		for i, n := range next {
-			fmt.Printf("\n  %d. %s\n", i+1, strings.ReplaceAll(n.text, "\n", "\n     "))
-			if n.cmd != "" {
-				fmt.Printf("\n       %s\n", n.cmd)
-			}
-		}
-	}
-	fmt.Println()
-	if onDemand {
-		fmt.Println("Skills, MCP integration and managed credentials are kept on demand:")
-		fmt.Println("  hearth agents pull <codex|claude|agy>   # link skills for an agent")
-		fmt.Println("  hearth setup --full                     # sync library and credentials now")
-	}
-	fmt.Printf("Rename this machine anytime: hearth device rename <new-name> (or in Hearth.app).\n")
-	where := "your coding agent"
-	if len(withSkill) > 0 {
-		where = strings.Join(withSkill, " / ")
-	}
-	fmt.Printf("Anything else: ask %s \"用 hearth\", or run hearth status.\n", where)
-	if out.logPath != "" {
-		fmt.Println("Log: " + strings.TrimPrefix(out.logHint(), "details: "))
 	}
 }
 
