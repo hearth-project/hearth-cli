@@ -96,7 +96,7 @@ macOS 默认把 Hearth 设备 token 和 vault key 保存到登录钥匙串。已
 ## 5. skills、agents 与团队
 
 ```bash
-hearth lib import codex               # 把本机 agent（codex / claude / comate）已有的 skills / agents 收进 library
+hearth lib import codex               # 把本机 agent（codex / ducx / claude / agy / comate）已有的 skills / agents 收进 library
 hearth lib status | push | pull | sync
 hearth lib skills-dir                 # 查看 skills 唯一副本放在哪里（默认 <library>/skills）
 hearth lib skills-dir '${WORKSPACE}/.agents/skills'   # 改位置：移动已有 skills、更新 agent 软链

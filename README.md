@@ -200,7 +200,7 @@ hearth config --edit                               # 所有配置都在这一个
 | --- | --- | --- |
 | 10 分钟部署服务器和客户端 | [快速上手](docs/zh/quickstart.md) | [Quick start](docs/en/quickstart.md) |
 | 客户端安装、升级、卸载 | [安装指南](docs/zh/installation.md) | [Installation](docs/en/installation.md) |
-| 新机器上装 Node / Codex CLI / Claude Code | [客户端软件环境](docs/zh/client-env.md) | [Client software setup](docs/en/client-env.md) |
+| 新机器上装 Node / Codex CLI / Claude Code / AGY | [客户端软件环境](docs/zh/client-env.md) | [Client software setup](docs/en/client-env.md) |
 | 多机远程控制、Skills 库、凭证、团队 | [使用指南](docs/zh/usage.md) | [Usage](docs/en/usage.md) |
 | 服务器运行与管理 | [服务器](docs/zh/server.md) | [Server](docs/en/server.md) |
 | 常见问题与排查 | [故障排查](docs/zh/troubleshooting.md) | [Troubleshooting](docs/en/troubleshooting.md) |

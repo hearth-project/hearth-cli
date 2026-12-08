@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/hearth-project/hearth-cli/internal/client"
+	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
@@ -16,7 +17,7 @@ func mcpConfigCmd() *cobra.Command {
 	c := &cobra.Command{Use: "mcp-config", Short: "MCP servers for every agent from [mcp.servers] in config.toml (secrets via ${secret:NAME})"}
 	var file string
 	var overwrite bool
-	imp := &cobra.Command{Use: "import comate|claude", Short: "Import an agent's mcpServers; credential env values become secrets", Args: cobra.ExactArgs(1),
+	imp := &cobra.Command{Use: "import comate|claude|agy", Short: "Import an agent's mcpServers; credential env values become secrets", Args: cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, a []string) error {
 			e, err := engine()
 			if err != nil {
@@ -29,8 +30,10 @@ func mcpConfigCmd() *cobra.Command {
 					path = paths.Expand("~/.comate/mcp.json")
 				case "claude":
 					path = paths.Expand("~/.claude.json")
+				case "agy":
+					path = filepath.Join(library.AGYRoot(), "mcp_config.json")
 				default:
-					return fmt.Errorf("unknown agent %q (codex: register servers in config.toml [mcp.servers] by hand)", a[0])
+					return fmt.Errorf("unknown agent %q (want comate, claude, or agy; codex: register servers in config.toml [mcp.servers] by hand)", a[0])
 				}
 			}
 			added, skipped, err := e.ImportMCP(path, overwrite)
@@ -47,7 +50,7 @@ func mcpConfigCmd() *cobra.Command {
 	imp.Flags().StringVar(&file, "file", "", "path to an mcpServers JSON file")
 	imp.Flags().BoolVar(&overwrite, "overwrite", false, "replace servers already in config.toml")
 	var adopt bool
-	sync := &cobra.Command{Use: "sync", Short: "Register the config.toml [mcp.servers] in Codex, Claude Code and Comate", RunE: func(*cobra.Command, []string) error {
+	sync := &cobra.Command{Use: "sync", Short: "Register the config.toml [mcp.servers] in Codex, DuCX, Claude Code, AGY and Comate", RunE: func(*cobra.Command, []string) error {
 		e, err := engine()
 		if err != nil {
 			return err

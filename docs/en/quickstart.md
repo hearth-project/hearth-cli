@@ -83,7 +83,7 @@ The installer:
 4. copies the skills and agents your Codex / Claude Code / AGY / Comate already have into your library (items that look like they hold a credential are listed and left out; `--no-import` skips), so the next machine has them;
 5. starts SSH (with automatic WebSocket relay) and background sync: library (skills, agents, settings) every 20 min and `~/.ssh/config` refresh every 5 min.
 
-The installer installs no other software. For installing Node, Codex CLI, or Claude Code on a new machine, see the [client software setup guide](client-env.md) (`hearth docs env`).
+The installer installs no other software. For installing Node, Codex CLI, Claude Code, or AGY on a new machine, see the [client software setup guide](client-env.md) (`hearth docs env`).
 
 > The recovery key is shown once: store it in a password manager. Use it if you forget the master password. Never send the password or the key to anyone, or to an agent.
 
@@ -149,7 +149,7 @@ After the master password, setup proposes the working directory from your machin
 ## Next
 
 - [Installation](installation.md): manual / offline installs, options, uninstalling
-- [Client software setup](client-env.md): installing and checking Node, Codex CLI, Claude Code
+- [Client software setup](client-env.md): installing and checking Node, Codex CLI, Claude Code, AGY
 - [Usage](usage.md): multi-machine remote control, skills library, credentials, teams
 - [Server](server.md): Docker, systemd, PostgreSQL + S3, backups, migration
 - [Troubleshooting](troubleshooting.md)

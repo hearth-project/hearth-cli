@@ -96,7 +96,7 @@ On macOS, the CLI migrates an existing device token and vault key to the login K
 ## 5. Skills, agents and teams
 
 ```bash
-hearth lib import codex               # copy an agent's (codex / claude / comate) skills and agents into the library
+hearth lib import codex               # copy an agent's (codex / ducx / claude / agy / comate) skills and agents into the library
 hearth lib status | push | pull | sync
 hearth lib skills-dir                 # where the one copy of the skills lives (default <library>/skills)
 hearth lib skills-dir '${WORKSPACE}/.agents/skills'   # move it: moves the skills and rewrites the agent links

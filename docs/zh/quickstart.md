@@ -83,7 +83,7 @@ setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/inst
 4. 把本机 Codex / Claude Code / AGY / Comate 里已有的 skills 和 agents 复制进你的个人库（看起来含凭证的不会复制，会列出来；`--no-import` 跳过），下一台机器直接就有；
 5. 启动 SSH（含自动中转）和后台同步：每 20 分钟同步 library（skills、agents、配置）与环境状态，每 5 分钟刷新 `~/.ssh/config`。
 
-安装脚本不装其他软件。需要手动在新机器装 Node、Codex CLI、Claude Code 时，可参考 [客户端软件环境安装指南](client-env.md)（`hearth docs env`）。
+安装脚本不装其他软件。需要手动在新机器装 Node、Codex CLI、Claude Code、AGY 时，可参考 [客户端软件环境安装指南](client-env.md)（`hearth docs env`）。
 
 > 恢复密钥只显示一次，请保存到密码管理器。忘记主密码时可用它找回。不要把主密码或恢复密钥发给任何人或 agent。
 
@@ -149,7 +149,7 @@ setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/inst
 ## 下一步
 
 - [安装指南](installation.md)：手动 / 离线安装、选项、卸载
-- [客户端软件环境安装指南](client-env.md)：Node、Codex CLI、Claude Code 怎么装、怎么检查
+- [客户端软件环境安装指南](client-env.md)：Node、Codex CLI、Claude Code、AGY 怎么装、怎么检查
 - [使用指南](usage.md)：多机远程控制、Skills 库、凭证、团队
 - [服务器部署与管理](server.md)：Docker、systemd、PostgreSQL + S3、备份迁移
 - [故障排查](troubleshooting.md)

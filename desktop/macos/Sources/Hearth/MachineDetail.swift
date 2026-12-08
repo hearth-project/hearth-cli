@@ -46,16 +46,17 @@ struct MachineDetail: View {
                     }
                 }
 
-                if let tools = machine.tools, !tools.isEmpty {
+                if !orderedTools.isEmpty {
                     GroupBox {
-                        ForEach(tools.keys.sorted(), id: \.self) { name in
-                            if let tool = tools[name] {
-                                HStack {
-                                    property(name, tool.installed ? tool.version ?? "已安装" : "未安装")
-                                    if let cmd = Actions.toolInstallCommands[name] {
-                                        Button { copy(cmd, message: "已复制安装命令") } label: { Image(systemName: "doc.on.doc") }
-                                            .buttonStyle(.borderless).accessibilityLabel("复制 \(name) 安装命令")
-                                    }
+                        ForEach(Array(orderedTools.enumerated()), id: \.element.name) { idx, item in
+                            if idx > 0 { Divider() }
+                            HStack {
+                                property(item.name, item.tool.installed ? item.tool.version ?? "已安装" : "未安装")
+                                if let cmd = Actions.toolInstallCommands[item.name] {
+                                    Button { copy(cmd, message: "已复制 \(item.name) 安装命令") } label: { Image(systemName: "doc.on.doc") }
+                                        .buttonStyle(.borderless)
+                                        .accessibilityLabel("复制 \(item.name) 安装命令")
+                                        .help("点击复制 \(item.name) 安装命令\n\(cmd)")
                                 }
                             }
                         }
@@ -74,6 +75,26 @@ struct MachineDetail: View {
             .frame(maxWidth: 760).padding(32).frame(maxWidth: .infinity)
         }
         .sheet(isPresented: $editing) { editor }
+    }
+
+    private static let toolOrder = ["ducc", "ducx", "agy"]
+
+    private var orderedTools: [(name: String, tool: ToolProbe)] {
+        guard let tools = machine.tools else { return [] }
+        var out: [(String, ToolProbe)] = []
+        var seen: Set<String> = []
+        for name in Self.toolOrder {
+            if let tool = tools[name] {
+                out.append((name, tool))
+                seen.insert(name)
+            }
+        }
+        for name in tools.keys.sorted() where !seen.contains(name) {
+            if let tool = tools[name] {
+                out.append((name, tool))
+            }
+        }
+        return out
     }
 
     private var header: some View {

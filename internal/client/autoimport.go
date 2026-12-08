@@ -12,7 +12,7 @@ import (
 )
 
 // Setup copies the skills and agents a machine already has in its agents
-// (~/.codex, ~/.claude, ~/.comate and the workspace's project-level ones)
+// (~/.codex, ~/.claude, ~/.gemini/antigravity, ~/.comate and the workspace's project-level ones)
 // into the library, so the next machine gets them without `hearth learn`.
 // Each name is imported once per machine (lib-imported.json): an item the
 // user later deletes from the library is not brought back from here.
@@ -48,6 +48,7 @@ func AutoImportTargets(home string) []library.Target {
 		if h, _ := os.UserHomeDir(); ws != h {
 			add(library.CodexTarget(filepath.Join(ws, ".codex")))
 			add(library.ClaudeTarget(filepath.Join(ws, ".claude")))
+			add(library.AGYTarget(filepath.Join(ws, ".agent")))
 			add(library.ComateTarget(filepath.Join(ws, ".comate")))
 		}
 	}

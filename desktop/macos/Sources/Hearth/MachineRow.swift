@@ -464,7 +464,7 @@ struct Badge: View {
 }
 
 /// Informational CLI probe row (`ducc`, `ducx`, `agy`) with one-click copy
-/// of official install commands for `ducc` and `ducx`.
+/// of official install commands for `ducc`, `ducx`, and `agy`.
 struct ToolsFactRow: View {
     var tools: [String: ToolProbe]
     var say: (String) -> Void

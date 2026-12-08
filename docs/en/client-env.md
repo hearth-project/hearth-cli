@@ -8,7 +8,7 @@ On a new machine `hearth setup` restores data and credentials only: the login, t
 uname -sm                  # OS and architecture: Linux x86_64 / Linux aarch64 / Darwin arm64 ...
 id -un; echo $HOME         # user and home (on a shared account, go to your own workspace)
 hearth status              # logged in? what was restored?
-for c in node npm codex claude; do printf '%-12s ' $c; command -v $c >/dev/null && $c --version 2>&1 | head -1 || echo missing; done
+for c in node npm codex claude agy; do printf '%-12s ' $c; command -v $c >/dev/null && $c --version 2>&1 | head -1 || echo missing; done
 type -a codex              # another command of the same name may come first on some images
 ```
 
@@ -67,7 +67,9 @@ chmod +x ~/.local/bin/codex
 
 ## 5. AGY (Antigravity), Comate and other agents
 
-Install them as their docs say. Run `hearth agents pull agy` / `hearth agents pull comate` (or `hearth lib mcp-install`) to sync your centralized skills and register the `hearth` MCP server (`${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json` for AGY). Sign in to each agent's subscription account directly on this machine.
+- AGY install: `curl -fsSL https://antigravity.google/cli/install.sh | bash`.
+- Check: `agy --version`.
+- Once installed, run `hearth agents pull agy` / `hearth agents pull comate` (or `hearth lib mcp-install`) to sync your centralized skills and register the `hearth` MCP server (`${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json` for AGY). Install Comate and other agents as their docs say, and sign in to each agent's subscription account directly on this machine.
 
 ## 6. Final check
 
@@ -76,5 +78,6 @@ Install them as their docs say. Run `hearth agents pull agy` / `hearth agents pu
 | Hearth | `hearth status` | logged in, background sync running |
 | Codex | `codex --version`; `codex exec --skip-git-repo-check 'reply with ok'` | a version; ok |
 | Claude Code | `claude --version` | a version |
+| AGY | `agy --version` | a version |
 | Skills & MCP | `hearth lib mcp-install` && `hearth machine check` | registered, ok |
 | Credentials | `ssh -T git@github.com` (or your git server); `gh auth status` | authenticated |
