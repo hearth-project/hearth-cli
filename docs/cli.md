@@ -39,6 +39,11 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth machine add`](#hearth-machine-add) | Add or update a profile (--here: match machines like this one) |
 | [`hearth machine tag`](#hearth-machine-tag) | View or update tags on a machine (synced via config.toml [ssh.tags]) |
 | [`hearth machine install-command`](#hearth-machine-install-command) | Print a one-time command that installs hearth on a new machine and logs it in (30 minutes, once) |
+| [`hearth machine enroll-key`](#hearth-machine-enroll-key) | Create, list, and revoke enrollment keys for unattended worker onboarding |
+| [`hearth machine enroll-key create`](#hearth-machine-enroll-key-create) | Create a new machine enrollment key (raw key is shown once) |
+| [`hearth machine enroll-key list`](#hearth-machine-enroll-key-list) | List enrollment keys for your account |
+| [`hearth machine enroll-key revoke`](#hearth-machine-enroll-key-revoke) | Revoke an enrollment key (and optionally all devices enrolled with it) |
+| [`hearth machine wait`](#hearth-machine-wait) | Wait until a machine matching --tag or --alias comes online and is SSH-ready |
 | [`hearth machine rm`](#hearth-machine-rm) | Remove a profile |
 | [`hearth machine use`](#hearth-machine-use) | Apply profiles to this machine even if they do not match (no names: clear) |
 | [`hearth machine facts`](#hearth-machine-facts) | Print the detected facts as JSON |
@@ -46,6 +51,9 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth device list`](#hearth-device-list) | List devices |
 | [`hearth device rename`](#hearth-device-rename) | Name a machine (shown as name (host), its SSH host name); one argument: this machine; "" clears it |
 | [`hearth device revoke`](#hearth-device-revoke) | Revoke a device's access (rotate any credentials it had) |
+| [`hearth join`](#hearth-join) | Join this machine or container as a scoped worker using an enrollment key |
+| [`hearth leave`](#hearth-leave) | Sign off this ephemeral worker device and remove its local state |
+| [`hearth run`](#hearth-run) | Join as an ephemeral worker, run a command, and leave cleanly on exit |
 | [`hearth lib`](#hearth-lib) | Shared skills/agents/instructions library for all agents |
 | [`hearth lib import`](#hearth-lib-import) | Copy an agent's existing skills, agents and instructions into the library |
 | [`hearth lib sync`](#hearth-lib-sync) | Render the library into every agent (skills symlinked, agents converted) |
@@ -675,6 +683,78 @@ Flags:
       --json[=true|false]   machine-readable (the macOS menu bar app reads it)
 ```
 
+## hearth machine enroll-key
+
+Enrollment keys let ephemeral containers and job pods join your Hearth account
+without a master password or vault key (`hearth join` / `hearth run`).
+
+  hearth machine enroll-key create --name k8s-pool --ttl 7d --tag gpu
+  hearth machine enroll-key list
+  hearth machine enroll-key revoke k8s-pool --revoke-devices
+
+```text
+hearth machine enroll-key
+```
+
+## hearth machine enroll-key create
+
+Create a new machine enrollment key (raw key is shown once)
+
+```text
+hearth machine enroll-key create [flags]
+
+Flags:
+      --ephemeral[=true|false]   mark enrolled devices as ephemeral (default: true for worker, false for full) (default true)
+      --idle-ttl string          idle timeout before offline ephemeral devices are GC'd (e.g. 5m, 15m) (default "5m")
+      --json[=true|false]        machine-readable JSON output
+      --name string              human-friendly name for this enrollment key
+      --scope string             device scope: worker (vault-less, SSH/exec only) or full (default "worker")
+      --tag strings              default tag(s) applied to enrolled devices (repeatable)
+      --ttl string               key lifetime, e.g. 7d, 24h, 30m (default: 7d for worker, 30m for full) (default "7d")
+      --uses int                 maximum number of enrollments (0 = unlimited)
+```
+
+## hearth machine enroll-key list
+
+List enrollment keys for your account
+
+```text
+hearth machine enroll-key list [flags]
+
+Flags:
+      --json[=true|false]   machine-readable JSON output
+```
+
+## hearth machine enroll-key revoke
+
+Revoke an enrollment key (and optionally all devices enrolled with it)
+
+```text
+hearth machine enroll-key revoke <id|name> [flags]
+
+Flags:
+      --json[=true|false]             machine-readable JSON output
+      --revoke-devices[=true|false]   also revoke all devices enrolled using this key
+```
+
+## hearth machine wait
+
+Polls for a matching machine to become online and SSH-ready (direct or relay).
+Exits 0 on match, or 124 on timeout.
+
+  hearth machine wait --tag job-42 --timeout 6h --json
+  hearth machine wait --alias worker-0 --timeout 10m
+
+```text
+hearth machine wait [flags]
+
+Flags:
+      --alias string        wait for a machine with this alias
+      --json[=true|false]   machine-readable JSON output
+      --tag string          wait for a machine with this tag
+      --timeout string      maximum time to wait (e.g. 30s, 10m, 6h, 1d) (default "1h")
+```
+
 ## hearth machine rm
 
 Remove a profile
@@ -729,6 +809,70 @@ Revoke a device's access (rotate any credentials it had)
 
 ```text
 hearth device revoke <id>
+```
+
+## hearth join
+
+Enrolls this machine/container into your Hearth account using an enrollment key,
+keeping all state in an isolated local directory (never touching shared GPFS workspaces),
+starts managed sshd, and launches the lightweight worker daemon.
+
+  hearth join --server https://hearth.example.com --key hek_... --alias job-0 --tag gpu
+
+```text
+hearth join [flags]
+
+Flags:
+      --alias string             machine alias (shown as alias (name) and used as SSH host)
+      --ca-cert string           PEM certificate to trust for a self-signed server (fallback: $HEARTH_CA_CERT)
+      --daemon-interval string   worker daemon heartbeat interval (e.g. 30s, 1m) (default "30s")
+      --idle-ttl string          override idle GC timeout for this ephemeral device (e.g. 5m, 30m)
+      --insecure[=true|false]    allow plain HTTP to a non-loopback server
+      --json[=true|false]        machine-readable JSON output
+      --key string               enrollment key (fallback: $HEARTH_ENROLL_KEY)
+      --key-file string          read enrollment key from file
+      --name string              device name (default: hostname)
+      --no-daemon[=true|false]   do not start the background worker daemon
+      --server string            server URL (fallback: $HEARTH_SERVER)
+      --state-dir string         local state directory (default: /tmp/hearth-<uid>-<job>)
+      --tag stringArray          tag to attach to this worker device (repeatable)
+```
+
+## hearth leave
+
+Sign off this ephemeral worker device and remove its local state
+
+```text
+hearth leave [flags]
+
+Flags:
+      --state-dir string   worker state directory (default: $HEARTH_HOME or latest joined worker)
+```
+
+## hearth run
+
+Wraps a container or batch job command in a traceless ephemeral worker lifecycle:
+joins Hearth, runs <command> in its own process group (forwarding SIGTERM/SIGINT/SIGHUP),
+leaves cleanly on exit or signal, and exits with the child's exact exit code.
+
+  hearth run --server https://hearth.example.com --key-file /run/secrets/hearth.key --tag train -- python train.py
+
+```text
+hearth run [flags] -- <command> [args...]
+
+Flags:
+      --alias string             machine alias (shown as alias (name) and used as SSH host)
+      --ca-cert string           PEM certificate to trust for a self-signed server (fallback: $HEARTH_CA_CERT)
+      --daemon-interval string   worker daemon heartbeat interval (e.g. 30s, 1m) (default "30s")
+      --idle-ttl string          override idle GC timeout for this ephemeral device (e.g. 5m, 30m)
+      --insecure[=true|false]    allow plain HTTP to a non-loopback server
+      --key string               enrollment key (fallback: $HEARTH_ENROLL_KEY)
+      --key-file string          read enrollment key from file
+      --name string              device name (default: hostname)
+      --no-daemon[=true|false]   do not start the background worker daemon
+      --server string            server URL (fallback: $HEARTH_SERVER)
+      --state-dir string         local state directory (default: /tmp/hearth-<uid>-<job>)
+      --tag stringArray          tag to attach to this worker device (repeatable)
 ```
 
 ## hearth lib

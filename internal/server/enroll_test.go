@@ -17,6 +17,7 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/crypto"
+	"github.com/hearth-project/hearth-cli/internal/server/servertest"
 )
 
 type enrollTestHarness struct {
@@ -35,8 +36,11 @@ func newEnrollTestHarness(t *testing.T) *enrollTestHarness {
 	var clk atomic.Int64
 	clk.Store(1_750_000_000)
 
+	db, blobs := servertest.Backends(t)
 	srv, err := New(Config{
 		DataDir:             t.TempDir(),
+		Database:            db,
+		Blobs:               blobs,
 		Registration:        RegistrationOpen,
 		EphemeralGCInterval: -1, // tests drive RunEphemeralGC deterministically
 		Now:                 func() time.Time { return time.Unix(clk.Load(), 0) },
@@ -912,7 +916,7 @@ func TestMigrateCopiesEnrollKeysAndSSHKeys(t *testing.T) {
 	})
 
 	dstDir := t.TempDir()
-	_, err := Migrate(Config{DataDir: h.srv.cfg.DataDir}, Config{DataDir: dstDir}, nil)
+	_, err := Migrate(Config{DataDir: h.srv.cfg.DataDir, Database: h.srv.cfg.Database, Blobs: h.srv.cfg.Blobs}, Config{DataDir: dstDir}, nil)
 	if err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}

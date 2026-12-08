@@ -754,14 +754,9 @@ func (s *Server) handleEnrollLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	if alias != "" {
-		if err := lockDeviceNames(tx, u.ID); err != nil {
-			s.writeStoreErr(w, err)
-			return
-		}
-	}
-
 	// Atomic usage increment enforces max_uses under concurrent enrollment.
+	// Acquire the enroll_keys row lock before locking users/devices so
+	// concurrent enrollments (with or without alias) lock in a consistent order.
 	res, err := tx.Exec(`UPDATE enroll_keys
 		SET used_count = used_count + 1
 		WHERE id = ? AND revoked_at = 0 AND expires_at > ? AND (max_uses = 0 OR used_count < max_uses)`,
@@ -773,6 +768,13 @@ func (s *Server) handleEnrollLogin(w http.ResponseWriter, r *http.Request) {
 	if n, _ := res.RowsAffected(); n != 1 {
 		writeErr(w, http.StatusGone, "enrollment key exhausted, expired, or revoked")
 		return
+	}
+
+	if alias != "" {
+		if err := lockDeviceNames(tx, u.ID); err != nil {
+			s.writeStoreErr(w, err)
+			return
+		}
 	}
 
 	// Smooth alias takeover (RFC 7.3): reclaim aliases held by offline devices or

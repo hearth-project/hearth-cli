@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/hmac"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -401,8 +402,11 @@ func (s *Server) handleDeleteSelfDevice(w http.ResponseWriter, r *http.Request) 
 	defer tx.Rollback()
 	var eph int
 	var scope string
-	if err := tx.QueryRow(`SELECT ephemeral, scope FROM devices WHERE id=? AND user_id=?`, did, uid).Scan(&eph, &scope); err != nil {
+	if err := tx.QueryRow(`SELECT ephemeral, scope FROM devices WHERE id=? AND user_id=?`, did, uid).Scan(&eph, &scope); errors.Is(err, sql.ErrNoRows) {
 		s.writeStoreErr(w, errNotFound)
+		return
+	} else if err != nil {
+		s.writeStoreErr(w, err)
 		return
 	}
 	if ephemeralOnly && eph == 0 && scope != api.ScopeWorker {
