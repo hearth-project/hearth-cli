@@ -29,6 +29,9 @@ type InstallCommand struct {
 // is needed. When the server has no one-time commands, the plain command
 // (which asks for the password on the new machine) comes back.
 func (e *Engine) MakeInstallCommand() (*InstallCommand, error) {
+	if e.Cfg.IsWorker() {
+		return nil, ErrWorkerScope
+	}
 	if e.Vault == nil {
 		return nil, errors.New("no vault key on this machine; log in first")
 	}

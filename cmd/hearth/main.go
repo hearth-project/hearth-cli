@@ -29,6 +29,13 @@ func main() {
 	}
 	client.Version = version
 	if err := rootCommand().Execute(); err != nil {
+		var ec *exitCodeError
+		if errors.As(err, &ec) {
+			if ec.err != nil {
+				fmt.Fprintln(os.Stderr, ec.err)
+			}
+			os.Exit(ec.code)
+		}
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
@@ -48,6 +55,9 @@ func rootCommand() *cobra.Command {
 	var workspace string
 	root.PersistentFlags().StringVar(&workspace, "workspace", "", "your working directory (state goes to <dir>/.hearth; default: found from the current directory)")
 	root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		if isWorkerLifecycleCmd(cmd) {
+			return nil
+		}
 		chosen := os.Getenv("HEARTH_HOME") != "" || os.Getenv("HEARTH_USER") != ""
 		if workspace != "" {
 			home := client.WorkspaceHomeHere(workspace)
@@ -71,7 +81,8 @@ func rootCommand() *cobra.Command {
 		whoamiCmd(),
 		daemonCmd(), appCmd(), cpCmd(), xferCmd(), transferCmd(), deviceCmd(), setupCmd(), libCmd(), mcpCmd(), secretCmd(), passwdCmd(), recoverCmd(),
 		mcpConfigCmd(), agentsCmd(),
-		teamCmd(), sourceCmd(), findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), docsCmd(), selfUpdateCmd(), configCmd(), machineCmd(), onboardCmd(), recoveryKeyCmd(), sshProxyCmd(), relayAgentCmd(), sshCmd(), sshExecCmd("exec"), sshForwardCmd())
+		teamCmd(), sourceCmd(), findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), docsCmd(), selfUpdateCmd(), configCmd(), machineCmd(), onboardCmd(), recoveryKeyCmd(), sshProxyCmd(), relayAgentCmd(), sshCmd(), sshExecCmd("exec"), sshForwardCmd(),
+		joinCmd(), leaveCmd(), runCmd())
 	groupCommands(root)
 	return root
 }
@@ -431,7 +442,7 @@ func groupCommands(root *cobra.Command) {
 		names     []string
 	}{
 		{"start", "Start here:", []string{"setup", "status", "config"}},
-		{"machines", "Multi-machine control:", []string{"ssh", "exec", "forward", "cp", "transfer", "machine", "device"}},
+		{"machines", "Multi-machine control:", []string{"ssh", "exec", "forward", "cp", "transfer", "machine", "device", "join", "leave", "run"}},
 		{"library", "Skills and agents:", []string{"lib", "agents", "team", "mcp-config"}},
 		{"machine", "This machine's setup:", []string{"secret", "init", "daemon", "self-update"}},
 		{"account", "Account:", []string{"login", "logout", "whoami", "passwd", "recover", "recovery-key"}},

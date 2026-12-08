@@ -35,20 +35,22 @@ const (
 
 // Config controls server behaviour. Zero values fall back to defaults.
 type Config struct {
-	DataDir      string        // local state: default database and blobs, TLS files
-	Database     string        // "" = SQLite in DataDir; or sqlite:///path, postgres://...
-	Blobs        string        // "" = DataDir/objects; or file:///path, s3://bucket/prefix?endpoint=...
-	Registration string        // invite (default) | open | closed
-	ExpireAfter  time.Duration // default 30 days without access
-	Grace        time.Duration // default 7 days after expiry
-	TombstoneTTL time.Duration // default 365 days
-	DeviceTTL    time.Duration // machines not seen this long are forgotten; default 7 days, <0 = never
-	GCInterval   time.Duration // default 1 hour
-	TokenTTL     time.Duration // default 30 days
-	Now          func() time.Time
-	Logger       *log.Logger
-	Dist         *Distribution // optional: serve /install.sh and the client binary
-	AuthPerMin   int           // auth requests per client IP per minute (default 10)
+	DataDir             string        // local state: default database and blobs, TLS files
+	Database            string        // "" = SQLite in DataDir; or sqlite:///path, postgres://...
+	Blobs               string        // "" = DataDir/objects; or file:///path, s3://bucket/prefix?endpoint=...
+	Registration        string        // invite (default) | open | closed
+	ExpireAfter         time.Duration // default 30 days without access
+	Grace               time.Duration // default 7 days after expiry
+	TombstoneTTL        time.Duration // default 365 days
+	DeviceTTL           time.Duration // machines not seen this long are forgotten; default 7 days, <0 = never
+	GCInterval          time.Duration // default 1 hour
+	EphemeralGCInterval time.Duration // short-cycle GC for ephemeral devices; default 30s, <0 = disabled
+	TokenTTL            time.Duration // default 30 days
+	Now                 func() time.Time
+	Logger              *log.Logger
+	Dist                *Distribution // optional: serve /install.sh and the client binary
+	AuthPerMin          int           // auth requests per client IP per minute (default 10)
+	EnrollPerMin        int           // enroll requests per client IP per minute (default 120)
 	// DefaultQuota bounds the bytes each account stores (library,
 	// secrets); 0 = unlimited. Per-user quotas override it.
 	DefaultQuota int64
@@ -62,16 +64,20 @@ type Config struct {
 // PostgreSQL) and a blob store (local directory or S3). With PostgreSQL and
 // S3 any number of instances can serve the same data behind a load balancer.
 type Server struct {
-	cfg     Config
-	relay   *relayHub // machines that accept connections through the server (relay.go)
-	st      *store
-	mux     *http.ServeMux
-	secret  []byte // for deterministic fake prelogin salts
-	limiter *limiter
-	dist    *distState
-	auth    *authCache
-	search  *searchCache
-	quota   *quotaCache
+	cfg           Config
+	relay         *relayHub // machines that accept connections through the server (relay.go)
+	st            *store
+	mux           *http.ServeMux
+	secret        []byte // for deterministic fake prelogin salts
+	limiter       *limiter
+	enrollLimiter *limiter
+	waiters       *waitHub
+	ephemeralStop chan struct{}
+	ephemeralDone chan struct{}
+	dist          *distState
+	auth          *authCache
+	search        *searchCache
+	quota         *quotaCache
 	// settings: runtime settings from the admin panel (settings.go).
 	settings settingsCache
 	activity *activity
@@ -106,11 +112,17 @@ func New(cfg Config) (*Server, error) {
 	if cfg.GCInterval == 0 {
 		cfg.GCInterval = time.Hour
 	}
+	if cfg.EphemeralGCInterval == 0 {
+		cfg.EphemeralGCInterval = 30 * time.Second
+	}
 	if cfg.TokenTTL == 0 {
 		cfg.TokenTTL = 30 * 24 * time.Hour
 	}
 	if cfg.AuthPerMin == 0 {
 		cfg.AuthPerMin = 10
+	}
+	if cfg.EnrollPerMin == 0 {
+		cfg.EnrollPerMin = 120
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -139,25 +151,73 @@ func New(cfg Config) (*Server, error) {
 		st.close()
 		return nil, err
 	}
-	s := &Server{cfg: cfg, st: st, secret: secret, limiter: newLimiter(cfg.AuthPerMin, time.Minute), dist: dist, auth: newAuthCache(), search: newSearchCache(), quota: newQuotaCache(),
-		activity: newActivity(), relay: newRelayHub(), started: time.Now()}
+	s := &Server{
+		cfg: cfg, st: st, secret: secret,
+		limiter:       newLimiter(cfg.AuthPerMin, time.Minute),
+		enrollLimiter: newLimiter(cfg.EnrollPerMin, time.Minute),
+		waiters:       newWaitHub(),
+		ephemeralStop: make(chan struct{}),
+		ephemeralDone: make(chan struct{}),
+		dist:          dist, auth: newAuthCache(), search: newSearchCache(), quota: newQuotaCache(),
+		activity: newActivity(), relay: newRelayHub(), started: time.Now(),
+	}
 	if s.adminKey, err = st.setting("admin_session_key", func() []byte { return crypto.RandomBytes(32) }); err != nil {
 		st.close()
 		return nil, err
 	}
 	s.routes()
 	go s.activityLoop()
+	go s.ephemeralGCLoop()
 	return s, nil
 }
 
 // Close releases the database.
 func (s *Server) Close() error {
+	close(s.ephemeralStop)
+	<-s.ephemeralDone
 	close(s.activity.stop)
 	<-s.activity.done // last counts written
 	return s.st.close()
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+
+// RunEphemeralGC reaps stale ephemeral devices whose last_seen is older than
+// now - idle_ttl_secs, leaving permanent (ephemeral=0) devices untouched.
+func (s *Server) RunEphemeralGC() (int64, error) {
+	removed, users, devIDs, err := s.st.runEphemeralGC(s.now())
+	if err != nil {
+		return 0, err
+	}
+	for _, uid := range users {
+		s.auth.purgeUser(uid)
+	}
+	for _, did := range devIDs {
+		s.disconnectRelay(did)
+	}
+	return removed, nil
+}
+
+func (s *Server) ephemeralGCLoop() {
+	defer close(s.ephemeralDone)
+	if s.cfg.EphemeralGCInterval < 0 {
+		return
+	}
+	t := time.NewTicker(s.cfg.EphemeralGCInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.ephemeralStop:
+			return
+		case <-t.C:
+			if n, err := s.RunEphemeralGC(); err != nil {
+				s.cfg.Logger.Printf("ephemeral gc: %v", err)
+			} else if n > 0 {
+				s.cfg.Logger.Printf("ephemeral gc: devices_removed=%d", n)
+			}
+		}
+	}
+}
 
 // RunGC performs one expiry pass.
 func (s *Server) RunGC() (gcStats, error) {
@@ -168,6 +228,11 @@ func (s *Server) RunGC() (gcStats, error) {
 	}
 	for _, uid := range st.users {
 		s.auth.purgeUser(uid)
+	}
+	if ephRemoved, e := s.RunEphemeralGC(); e != nil && err == nil {
+		err = e
+	} else {
+		st.DevicesRemoved += ephRemoved
 	}
 	return st, err
 }

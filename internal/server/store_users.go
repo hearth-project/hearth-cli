@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+
+	"github.com/hearth-project/hearth-cli/internal/api"
 )
 
 type userRow struct {
@@ -89,19 +91,22 @@ func (s *store) createToken(hash []byte, userID int64, deviceID string, expires 
 	return err
 }
 
-// lookupToken resolves a token hash to (user, device, expiresAt) if valid and
+// lookupToken resolves a token hash to (user, device, scope, expiresAt) if valid and
 // the device has not been revoked.
-func (s *store) lookupToken(hash []byte, now int64) (int64, string, int64, error) {
+func (s *store) lookupToken(hash []byte, now int64) (int64, string, string, int64, error) {
 	var uid int64
-	var did string
+	var did, scope string
 	var expiresAt int64
-	err := s.rdb.QueryRow(`SELECT t.user_id, t.device_id, t.expires_at FROM tokens t JOIN devices d ON d.id = t.device_id
+	err := s.rdb.QueryRow(`SELECT t.user_id, t.device_id, d.scope, t.expires_at FROM tokens t JOIN devices d ON d.id = t.device_id
 		JOIN users u ON u.id = t.user_id
-		WHERE t.token_hash = ? AND t.expires_at > ? AND d.status = 'active' AND u.status = 'active'`, hash, now).Scan(&uid, &did, &expiresAt)
+		WHERE t.token_hash = ? AND t.expires_at > ? AND d.status = 'active' AND u.status = 'active'`, hash, now).Scan(&uid, &did, &scope, &expiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", 0, errNotFound
+		return 0, "", "", 0, errNotFound
 	}
-	return uid, did, expiresAt, err
+	if scope == "" {
+		scope = api.ScopeFull
+	}
+	return uid, did, scope, expiresAt, err
 }
 
 // tokenRemoved reports whether hash is an unexpired token of a device its
@@ -144,10 +149,14 @@ type deviceRow struct {
 	HealthAt      int64  `json:"health_at"`
 	ClientVersion string `json:"client_version"`
 	Alias         string `json:"alias"`
+	Scope         string `json:"scope"`
+	Ephemeral     bool   `json:"ephemeral"`
+	IdleTTLSecs   int    `json:"idle_ttl_secs"`
+	EnrollKeyID   string `json:"enroll_key_id"`
 }
 
 func (s *store) listDevices(userID int64) ([]deviceRow, error) {
-	rows, err := s.rdb.Query(`SELECT id,name,status,last_seen,offline_at,last_ip,machine_json,health_json,health_at,client_version,alias FROM devices WHERE user_id = ? ORDER BY created_at`, userID)
+	rows, err := s.rdb.Query(`SELECT id,name,status,last_seen,offline_at,last_ip,machine_json,health_json,health_at,client_version,alias,scope,ephemeral,idle_ttl_secs,enroll_key_id FROM devices WHERE user_id = ? ORDER BY created_at`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -155,9 +164,14 @@ func (s *store) listDevices(userID int64) ([]deviceRow, error) {
 	var out []deviceRow
 	for rows.Next() {
 		var d deviceRow
-		if err := rows.Scan(&d.ID, &d.Name, &d.Status, &d.LastSeen, &d.OfflineAt, &d.LastIP, &d.MachineJSON, &d.HealthJSON, &d.HealthAt, &d.ClientVersion, &d.Alias); err != nil {
+		var eph int
+		if err := rows.Scan(&d.ID, &d.Name, &d.Status, &d.LastSeen, &d.OfflineAt, &d.LastIP, &d.MachineJSON, &d.HealthJSON, &d.HealthAt, &d.ClientVersion, &d.Alias, &d.Scope, &eph, &d.IdleTTLSecs, &d.EnrollKeyID); err != nil {
 			return nil, err
 		}
+		if d.Scope == "" {
+			d.Scope = api.ScopeFull
+		}
+		d.Ephemeral = eph != 0
 		out = append(out, d)
 	}
 	return out, rows.Err()

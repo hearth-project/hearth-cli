@@ -21,6 +21,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/library"
 )
 
@@ -373,6 +374,10 @@ func StopSSHD(home string) error {
 		}
 	}
 	s.PID, s.External, s.Port, s.Joint = 0, false, 0, false
+	_ = os.Remove(workerEndpointPath(home))
+	if cfg, err := readConfig(home); err == nil && cfg.IsWorker() {
+		s.Endpoint = ""
+	}
 	return saveSSHState(home, s)
 }
 
@@ -382,13 +387,20 @@ func StopSSHD(home string) error {
 // publishes where it listens. Off: stops it and withdraws the endpoint.
 func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 	home := e.Home
+	worker := e.Cfg.IsWorker() || e.Vault == nil
 	s := loadSSHState(home)
 	if !SSHOn(home) {
 		if s.Port > 0 || alive(s.PID) {
 			_ = StopSSHD(home)
 			s = loadSSHState(home)
 		}
-		if s.Endpoint != "" {
+		if worker {
+			_ = os.Remove(workerEndpointPath(home))
+			if s.Endpoint != "" {
+				s.Endpoint = ""
+				_ = saveSSHState(home, s)
+			}
+		} else if s.Endpoint != "" {
 			if err := e.DeleteSecret(sshHostPrefix + e.Cfg.DeviceID); err == nil || strings.Contains(err.Error(), "no secret") {
 				s.Endpoint = ""
 				_ = saveSSHState(home, s)
@@ -401,7 +413,13 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 		_ = saveSSHState(home, s)
 		return SSHServerStatus(home), err
 	}
-	keys, err := e.SSHKeys()
+	var keys []SSHKey
+	var err error
+	if worker {
+		keys, err = e.workerAuthorizedKeys()
+	} else {
+		keys, err = e.SSHKeys()
+	}
 	if err != nil {
 		return fail(err)
 	}
@@ -426,7 +444,7 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 	// the end of the shared rc file restores their agent homes over
 	// whatever a colleague's lines exported. An sshd started by hand is
 	// not adopted there: it cannot say whose session it is.
-	shared := WorkspaceOf(home) != ""
+	shared := !worker && WorkspaceOf(home) != ""
 	sshdAuth := authPath
 	setEnv := ""
 	if shared {
@@ -506,16 +524,37 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 	s.HostKey = hostKey
 	s.LastErr = ""
 	u, _ := user.Current()
+	username := ""
+	if u != nil {
+		username = u.Username
+	}
 	name := e.Cfg.DeviceName
 	if name == "" {
 		name, _ = os.Hostname()
 	}
-	ep := SSHEndpoint{DeviceID: e.Cfg.DeviceID, Name: name, Address: s.Address, Port: s.Port, User: u.Username, HostKey: hostKey}
+	ep := SSHEndpoint{DeviceID: e.Cfg.DeviceID, Name: name, Address: s.Address, Port: s.Port, User: username, HostKey: hostKey}
 	if a := s.addrs(); len(a) > 1 {
 		ep.Addresses = a
 	}
 	v, _ := json.Marshal(ep)
-	if string(v) != s.Endpoint {
+	if worker {
+		if string(v) != s.Endpoint || !fileExists(workerEndpointPath(home)) {
+			wep := api.WorkerSSHEndpoint{
+				Address: s.Address,
+				Port:    s.Port,
+				User:    username,
+				HostKey: hostKey,
+				Updated: time.Now().Unix(),
+			}
+			if a := s.addrs(); len(a) > 1 {
+				wep.Addresses = a
+			}
+			if err := saveJSON(workerEndpointPath(home), wep); err != nil {
+				return fail(err)
+			}
+			s.Endpoint = string(v)
+		}
+	} else if string(v) != s.Endpoint {
 		ep.Updated = time.Now().Unix()
 		pv, _ := json.Marshal(ep)
 		if err := e.SetSecret(Secret{Name: sshHostPrefix + e.Cfg.DeviceID, Value: pv}); err != nil {
@@ -608,6 +647,13 @@ func startSSHD(dir, authPath string, addrs []string, port int, extra []string) (
 // probeHostKey connects to an SSH server and returns its host key
 // ("ssh-ed25519 AAAA..."), which also tells an sshd from another service.
 func probeHostKey(addr string, port int) (string, error) {
+	target := net.JoinHostPort(addr, strconv.Itoa(port))
+	conn, err := net.DialTimeout("tcp", target, 2*time.Second)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 	var got string
 	cfg := &ssh.ClientConfig{
 		User: "hearth-probe",
@@ -618,7 +664,7 @@ func probeHostKey(addr string, port int) (string, error) {
 		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519, ssh.KeyAlgoECDSA256, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256},
 		Timeout:           2 * time.Second,
 	}
-	c, err := ssh.Dial("tcp", net.JoinHostPort(addr, strconv.Itoa(port)), cfg)
+	c, _, _, err := ssh.NewClientConn(conn, target, cfg)
 	if c != nil {
 		c.Close()
 	}

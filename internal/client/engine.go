@@ -43,7 +43,10 @@ func NewEngine(home string) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets := EnabledLibTargets(home)
+	var targets []library.Target
+	if !cfg.IsWorker() {
+		targets = EnabledLibTargets(home)
+	}
 	apiClient := NewAPI(cfg.Server, cfg.Token, hc)
 	var expMu sync.Mutex
 	apiClient.OnTokenExpires = func(exp int64) {

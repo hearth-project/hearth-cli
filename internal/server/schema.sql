@@ -27,7 +27,11 @@ CREATE TABLE IF NOT EXISTS devices (
   last_seen  INTEGER NOT NULL,
   machine_json TEXT NOT NULL DEFAULT '{}',
   health_json TEXT NOT NULL DEFAULT '{}',
-  health_at INTEGER NOT NULL DEFAULT 0
+  health_at INTEGER NOT NULL DEFAULT 0,
+  scope TEXT NOT NULL DEFAULT 'full',
+  ephemeral INTEGER NOT NULL DEFAULT 0,
+  idle_ttl_secs INTEGER NOT NULL DEFAULT 0,
+  enroll_key_id TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS tokens (
@@ -254,6 +258,33 @@ CREATE TABLE IF NOT EXISTS install_tokens (
   expires_at    INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS install_tokens_by_user ON install_tokens(user_id);
+
+-- Reusable (or bounded-use) enrollment keys for headless workers and machines.
+CREATE TABLE IF NOT EXISTS enroll_keys (
+  id            TEXT PRIMARY KEY,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL DEFAULT '',
+  auth_hash     BLOB NOT NULL,
+  scope         TEXT NOT NULL DEFAULT 'worker',
+  ephemeral     INTEGER NOT NULL DEFAULT 1,
+  idle_ttl_secs INTEGER NOT NULL DEFAULT 300,
+  tags_json     TEXT NOT NULL DEFAULT '[]',
+  max_uses      INTEGER NOT NULL DEFAULT 0,
+  used_count    INTEGER NOT NULL DEFAULT 0,
+  enc_vault_key BLOB,
+  created_at    INTEGER NOT NULL,
+  expires_at    INTEGER NOT NULL,
+  revoked_at    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS enroll_keys_by_user ON enroll_keys(user_id);
+
+-- Plaintext authorized SSH public keys synced by full devices so scoped worker
+-- devices can read them without vault.key or /v1/secrets.
+CREATE TABLE IF NOT EXISTS account_ssh_keys (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  keys_json  TEXT NOT NULL DEFAULT '[]',
+  updated_at INTEGER NOT NULL
+);
 
 -- A git repository bound to a team: the owner's chosen device (one of the
 -- owner's own machines, with the owner's git credentials) syncs its

@@ -160,6 +160,15 @@ type TransferPathRule struct {
 	To   string `json:"to"`
 }
 
+// Device authorization scopes.
+const (
+	ScopeFull   = "full"
+	ScopeWorker = "worker"
+)
+
+// EnrollKeyPrefix identifies serialized enrollment keys ("hek_<16hex-id>.<base64url-32byte-secret>").
+const EnrollKeyPrefix = "hek_"
+
 type Device struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -179,6 +188,133 @@ type Device struct {
 	// Online: the device talked to the server in the last few minutes (its
 	// daemon heartbeats every minute) and did not sign off since.
 	Online bool `json:"online"`
+	// Scope is "full" (default when empty) or "worker" (vault-less scoped worker).
+	Scope string `json:"scope,omitempty"`
+	// Ephemeral marks short-lived worker devices subject to short-cycle idle GC.
+	Ephemeral bool `json:"ephemeral,omitempty"`
+	// IdleTTLSecs overrides the idle timeout (in seconds) before an ephemeral device is GC'd.
+	IdleTTLSecs int `json:"idle_ttl_secs,omitempty"`
+	// EnrollKeyID is the enrollment key used to register this device, if any.
+	EnrollKeyID string `json:"enroll_key_id,omitempty"`
+}
+
+// WorkerSSHEndpoint is the SSH reachability metadata reported by a worker
+// device inside DeviceHeartbeat.Machine["ssh"] (stored in devices.machine_json).
+// Scoped workers never receive vault.key and cannot write /v1/secrets; full
+// clients read this alongside encrypted /v1/secrets endpoints.
+type WorkerSSHEndpoint struct {
+	Address   string   `json:"address"`
+	Addresses []string `json:"addresses,omitempty"`
+	Port      int      `json:"port"`
+	User      string   `json:"user"`
+	HostKey   string   `json:"host_key"`
+	Updated   int64    `json:"updated"`
+}
+
+// AccountSSHKey is an authorized SSH public key synced in plaintext for the
+// account so scoped worker devices can fetch authorized public keys read-only
+// via GET /v1/account/ssh-keys without touching /v1/secrets or vault.key.
+type AccountSSHKey struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Key      string `json:"key"`
+	Device   bool   `json:"device"`
+	DeviceID string `json:"device_id,omitempty"`
+	Added    int64  `json:"added"`
+}
+
+// AccountSSHKeysPayload is the request/response body for /v1/account/ssh-keys.
+type AccountSSHKeysPayload struct {
+	Keys []AccountSSHKey `json:"keys"`
+}
+
+// EnrollKey describes a reusable (or bounded-use) enrollment key.
+// Raw key format: "hek_<16hex-id>.<base64url-32byte-secret>". The client
+// derives auth = crypto.InstallAuth(secret) and the server stores only
+// sha256(auth), preserving zero-knowledge E2EE when scope="full" wraps
+// EncVaultKey with crypto.InstallKey(secret) and omitting EncVaultKey for
+// scope="worker".
+type EnrollKey struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Scope       string   `json:"scope"`
+	Ephemeral   bool     `json:"ephemeral,omitempty"`
+	IdleTTLSecs int      `json:"idle_ttl_secs,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	MaxUses     int      `json:"max_uses,omitempty"`
+	UsedCount   int      `json:"used_count"`
+	CreatedAt   int64    `json:"created_at"`
+	ExpiresAt   int64    `json:"expires_at,omitempty"`
+	RevokedAt   int64    `json:"revoked_at,omitempty"`
+}
+
+// CreateEnrollKeyRequest registers a new enrollment key on the server.
+type CreateEnrollKeyRequest struct {
+	ID          string          `json:"id,omitempty"`
+	Name        string          `json:"name,omitempty"`
+	AuthHash    []byte          `json:"auth_hash"`
+	Scope       string          `json:"scope,omitempty"`
+	Ephemeral   bool            `json:"ephemeral,omitempty"`
+	IdleTTLSecs int             `json:"idle_ttl_secs,omitempty"`
+	TTLSecs     int64           `json:"ttl_secs,omitempty"`
+	MaxUses     int             `json:"max_uses,omitempty"`
+	Tags        []string        `json:"tags,omitempty"`
+	EncVaultKey []byte          `json:"enc_vault_key,omitempty"`
+	SSHKeys     []AccountSSHKey `json:"ssh_keys,omitempty"`
+}
+
+// CreateEnrollKeyResponse returns the created enrollment key metadata and account email.
+type CreateEnrollKeyResponse struct {
+	EnrollKey
+	Email string `json:"email"`
+}
+
+// RevokeEnrollKeyResponse reports revocation of an enrollment key and any
+// devices enrolled under it that were revoked in the same operation.
+type RevokeEnrollKeyResponse struct {
+	ID             string `json:"id"`
+	DevicesRevoked int    `json:"devices_revoked"`
+}
+
+// EnrollLoginRequest redeems an enrollment key to register a device without a password.
+type EnrollLoginRequest struct {
+	ID          string         `json:"id"`
+	Auth        []byte         `json:"auth"` // crypto.InstallAuth(secret)
+	DeviceName  string         `json:"device_name"`
+	Alias       string         `json:"alias,omitempty"`
+	Tags        []string       `json:"tags,omitempty"`
+	IdleTTLSecs int            `json:"idle_ttl_secs,omitempty"`
+	Machine     map[string]any `json:"machine,omitempty"`
+	Health      map[string]any `json:"health,omitempty"`
+}
+
+// EnrollLoginResponse is returned when an enrollment key is redeemed.
+type EnrollLoginResponse struct {
+	Token              string          `json:"token"`
+	DeviceID           string          `json:"device_id"`
+	Email              string          `json:"email"`
+	Scope              string          `json:"scope"`
+	Ephemeral          bool            `json:"ephemeral,omitempty"`
+	IdleTTLSecs        int             `json:"idle_ttl_secs,omitempty"`
+	Alias              string          `json:"alias,omitempty"`
+	Tags               []string        `json:"tags,omitempty"`
+	ExpiresAt          int64           `json:"expires_at"`
+	EncVaultKeyInstall []byte          `json:"enc_vault_key_install,omitempty"`
+	SSHKeys            []AccountSSHKey `json:"ssh_keys,omitempty"`
+}
+
+// MachineWaitResponse is the machine-readable payload emitted by `hearth machine wait`
+// once a matching device is online and SSH-ready.
+type MachineWaitResponse struct {
+	Device    Device   `json:"device"`
+	Alias     string   `json:"alias,omitempty"`
+	Address   string   `json:"address,omitempty"`
+	Addresses []string `json:"addresses,omitempty"`
+	Port      int      `json:"port,omitempty"`
+	User      string   `json:"user,omitempty"`
+	HostKey   string   `json:"host_key,omitempty"`
+	Relayed   bool     `json:"relayed,omitempty"`
+	Tags      []string `json:"tags,omitempty"`
 }
 
 // DeviceHeartbeat carries a machine/agent self-check. It is deliberately

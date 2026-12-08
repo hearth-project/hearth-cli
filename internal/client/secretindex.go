@@ -20,6 +20,9 @@ func secretMetadata(s Secret) SecretMetadata {
 }
 
 func (e *Engine) sealMetadata(id string, m SecretMetadata) ([]byte, error) {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return nil, ErrWorkerScope
+	}
 	b, err := json.Marshal(m)
 	if err != nil {
 		return nil, err
@@ -28,6 +31,9 @@ func (e *Engine) sealMetadata(id string, m SecretMetadata) ([]byte, error) {
 }
 
 func (e *Engine) ListSecretMetadata() ([]SecretMetadata, error) {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return nil, ErrWorkerScope
+	}
 	var rows []api.SecretIndexEntry
 	_, err := e.API.do("GET", "/v1/secret-index", nil, nil, nil, &rows)
 	var out []SecretMetadata
