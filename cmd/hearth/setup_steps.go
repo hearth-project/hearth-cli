@@ -48,7 +48,8 @@ func printSetupSummary(out *setupOut, name, workspace, sshAddress string, noDaem
 	if len(out.warnings) > 0 {
 		status = "setup finished with warnings"
 	}
-	fmt.Fprintf(out.real, "Hearth %s %s on %s\n", version, status, name)
+	fmt.Fprintf(out.real, "\nHearth %s %s\n\n", version, status)
+	out.printLine("Machine", name)
 	if workspace != "" {
 		out.printLine("Workspace", workspace)
 	}

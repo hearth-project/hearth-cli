@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,8 +26,8 @@ func TestSetupSummaryKeepsWarningsVisible(t *testing.T) {
 		err  error
 		want string
 	}{
-		{name: "ready", want: "ready on sample-node"},
-		{name: "warning", warn: true, want: "setup finished with warnings on sample-node"},
+		{name: "ready", want: "ready"},
+		{name: "warning", warn: true, want: "setup finished with warnings"},
 		{name: "failed", err: errors.New("setup could not reach the server")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -54,9 +55,12 @@ func TestSetupSummaryKeepsWarningsVisible(t *testing.T) {
 				t.Fatal(err)
 			}
 			text := string(visible)
-			if tc.err == nil && (!strings.Contains(text, tc.want) || !strings.Contains(text, "/opt/output") ||
-				!strings.Contains(text, "192.0.2.42:8022")) {
-				t.Fatalf("incomplete summary:\n%s", text)
+			if tc.err == nil {
+				want := fmt.Sprintf("\nHearth %s %s\n\n", version, tc.want) +
+					"  Machine     sample-node\n  Workspace   /opt/output\n  SSH         192.0.2.42:8022\n"
+				if !strings.HasPrefix(text, want) {
+					t.Fatalf("summary = %q, want prefix %q", text, want)
+				}
 			}
 			if strings.Contains(text, filepath.Base(log.Name())) != (tc.warn || tc.err != nil) {
 				t.Fatalf("unexpected log visibility:\n%s", text)

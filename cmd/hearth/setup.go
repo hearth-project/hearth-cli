@@ -591,7 +591,7 @@ func chooseSetupWorkspace(out *setupOut, home string, cfg *client.Config, prev *
 		}
 	}
 	for {
-		ans, ok := askLine(fmt.Sprintf("Workspace [%s]: ", def))
+		ans, ok := askLine(fmt.Sprintf("\nWorkspace [%s]: ", def))
 		if !ok {
 			if mustMove {
 				return "", errors.New("no directory chosen: run setup again (or pass --workspace <your directory>)")
