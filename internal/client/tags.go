@@ -11,13 +11,13 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/library"
 )
 
-var tagRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
+var tagRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._:-]{0,63}$`)
 
 // NormalizeTag cleans and validates a machine tag.
 func NormalizeTag(s string) (string, error) {
 	t := strings.ToLower(strings.TrimSpace(s))
 	if !tagRE.MatchString(t) {
-		return "", fmt.Errorf("invalid tag %q (use 1-32 lowercase letters, digits, ., _, -)", s)
+		return "", fmt.Errorf("invalid tag %q (use 1-64 lowercase letters, digits, ., _, :, -)", s)
 	}
 	return t, nil
 }
@@ -43,11 +43,16 @@ func DeviceTags(home string, d api.Device) []string {
 		}
 	}
 	if f, ok := d.Machine["facts"].(map[string]any); ok {
-		if labels, ok := f["labels"].([]any); ok {
+		switch labels := f["labels"].(type) {
+		case []any:
 			for _, l := range labels {
 				if s, ok := l.(string); ok {
 					add(s)
 				}
+			}
+		case []string:
+			for _, s := range labels {
+				add(s)
 			}
 		}
 	}
