@@ -144,7 +144,12 @@ func noteReplacedHomes(home, oldBody, newBody string) error {
 // configured (hearth agents home) and the defaults of the enabled agents.
 func agentHomeExports(home string) map[string]string {
 	h, _ := os.UserHomeDir()
-	defaults := map[string]string{"codex": filepath.Join(h, ".codex"), "claude": filepath.Join(h, ".claude")}
+	defaults := map[string]string{
+		"codex":  filepath.Join(h, ".codex"),
+		"ducx":   filepath.Join(h, ".baidu-cx"),
+		"claude": filepath.Join(h, ".claude"),
+		"agy":    filepath.Join(h, ".gemini", "antigravity"),
+	}
 	homes := AgentHomes(home)
 	out := map[string]string{}
 	for _, a := range EnabledAgents(home) {

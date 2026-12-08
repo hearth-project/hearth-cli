@@ -10,7 +10,7 @@ about: Something does not work as documented
 **Environment**
 - `hearth --version`:
 - OS / arch (client and server):
-- agents involved (Codex / Claude Code / Comate, versions):
+- agents involved (Codex / DuCX / Claude Code / AGY / Comate, versions):
 - server storage (SQLite + dir / PostgreSQL / S3):
 
 **Output**

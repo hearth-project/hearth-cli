@@ -8,7 +8,7 @@
 uname -sm                  # 系统和架构：Linux x86_64 / Linux aarch64 / Darwin arm64 ...
 id -un; echo $HOME         # 当前用户和 home（多人共用账号时进入自己的工作目录）
 hearth status              # Hearth 是否登录、同步状态与本机资源
-for c in node npm codex claude; do printf '%-12s ' $c; command -v $c >/dev/null && $c --version 2>&1 | head -1 || echo missing; done
+for c in node npm codex claude agy; do printf '%-12s ' $c; command -v $c >/dev/null && $c --version 2>&1 | head -1 || echo missing; done
 type -a codex              # 同名命令（有的镜像自带别的 codex）排在前面时要区分
 ```
 
@@ -67,7 +67,9 @@ chmod +x ~/.local/bin/codex
 
 ## 5. AGY（Antigravity）、Comate 等其他 agent
 
-按各自官方文档安装。运行 `hearth agents pull agy` / `hearth agents pull comate`（或 `hearth lib mcp-install`）即可同步中心化 skills 并注册 `hearth` MCP 服务（AGY 写入 `${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json`）。各 agent 的订阅账号请在本机独立登录。
+- AGY 安装：官方安装脚本 `curl -fsSL https://antigravity.google/cli/install.sh | bash`。
+- 检查：`agy --version`。
+- 装好后执行 `hearth agents pull agy` / `hearth agents pull comate`（或 `hearth lib mcp-install`）即可同步中心化 skills 并注册 `hearth` MCP 服务（AGY 写入 `${AGY_HOME:-~/.gemini/antigravity}/mcp_config.json`）。Comate 等其他 agent 按各自官方文档安装；各 agent 的订阅账号请在本机独立登录。
 
 ## 6. 最后检查
 
@@ -76,5 +78,6 @@ chmod +x ~/.local/bin/codex
 | Hearth | `hearth status` | 已登录，后台同步 running |
 | Codex | `codex --version`；`codex exec --skip-git-repo-check 'reply with ok'` | 版本号；回复 ok |
 | Claude Code | `claude --version` | 版本号 |
+| AGY | `agy --version` | 版本号 |
 | Skills 与 MCP | `hearth lib mcp-install` && `hearth machine check` | 已注册，ok |
 | 凭证 | `ssh -T git@github.com`（或你的 git 服务器）；`gh auth status` | 认证成功 |

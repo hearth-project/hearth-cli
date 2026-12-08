@@ -17,7 +17,7 @@ func docsCmd() *cobra.Command {
 	var en bool
 	env := &cobra.Command{
 		Use:   "env",
-		Short: "How to install and check Node, Codex CLI and Claude Code",
+		Short: "How to install and check Node, Codex CLI, Claude Code and AGY",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := cmd.OutOrStdout()
 			guide := hdocs.ClientEnvZH

@@ -101,7 +101,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth team packages`](#hearth-team-packages) | Skills and agents published in a team |
 | [`hearth mcp-config`](#hearth-mcp-config) | MCP servers for every agent from [mcp.servers] in config.toml (secrets via ${secret:NAME}) |
 | [`hearth mcp-config import`](#hearth-mcp-config-import) | Import an agent's mcpServers; credential env values become secrets |
-| [`hearth mcp-config sync`](#hearth-mcp-config-sync) | Register the config.toml [mcp.servers] in Codex, Claude Code and Comate |
+| [`hearth mcp-config sync`](#hearth-mcp-config-sync) | Register the config.toml [mcp.servers] in Codex, DuCX, Claude Code, AGY and Comate |
 | [`hearth mcp-config list`](#hearth-mcp-config-list) | List the MCP servers of config.toml |
 | [`hearth secret`](#hearth-secret) | End-to-end encrypted credentials (tokens, config files, keys) |
 | [`hearth secret set`](#hearth-secret-set) | Store a secret (value from --file, stdin, or a hidden prompt) |
@@ -166,7 +166,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth app open`](#hearth-app-open) | Start the menu bar app |
 | [`hearth app uninstall`](#hearth-app-uninstall) | Quit and remove the menu bar app |
 | [`hearth docs`](#hearth-docs) | Documentation: how to install the agents' software (env), the command reference (cli) |
-| [`hearth docs env`](#hearth-docs-env) | How to install and check Node, Codex CLI and Claude Code |
+| [`hearth docs env`](#hearth-docs-env) | How to install and check Node, Codex CLI, Claude Code and AGY |
 | [`hearth docs cli`](#hearth-docs-cli) | Print the command reference as Markdown |
 | [`hearth mcp`](#hearth-mcp) | Serve centralized skill search and multi-machine remote control over MCP on stdio |
 | [`hearth onboard`](#hearth-onboard) | Machine setup status and next steps (used by the hearth agent skill) |
@@ -1295,7 +1295,7 @@ hearth mcp-config
 Import an agent's mcpServers; credential env values become secrets
 
 ```text
-hearth mcp-config import comate|claude [flags]
+hearth mcp-config import comate|claude|agy [flags]
 
 Flags:
       --file string              path to an mcpServers JSON file
@@ -1304,7 +1304,7 @@ Flags:
 
 ## hearth mcp-config sync
 
-Register the config.toml [mcp.servers] in Codex, Claude Code and Comate
+Register the config.toml [mcp.servers] in Codex, DuCX, Claude Code, AGY and Comate
 
 ```text
 hearth mcp-config sync [flags]
@@ -1983,7 +1983,7 @@ hearth docs [flags]
 
 ## hearth docs env
 
-How to install and check Node, Codex CLI and Claude Code
+How to install and check Node, Codex CLI, Claude Code and AGY
 
 ```text
 hearth docs env [flags]

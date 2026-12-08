@@ -178,7 +178,7 @@ Every step in detail: [Quick start guide](docs/en/quickstart.md).
 | --- | --- | --- |
 | Server and clients in 10 minutes | [Quick start](docs/en/quickstart.md) | [快速上手](docs/zh/quickstart.md) |
 | Install, upgrade, uninstall the client | [Installation](docs/en/installation.md) | [安装指南](docs/zh/installation.md) |
-| Node / Codex CLI / Claude Code on a new machine | [Client software setup](docs/en/client-env.md) | [客户端软件环境](docs/zh/client-env.md) |
+| Node / Codex CLI / Claude Code / AGY on a new machine | [Client software setup](docs/en/client-env.md) | [客户端软件环境](docs/zh/client-env.md) |
 | Remote control, skills library, credentials, teams | [Usage](docs/en/usage.md) | [使用指南](docs/zh/usage.md) |
 | Running and administering the server | [Server](docs/en/server.md) | [服务器](docs/zh/server.md) |
 | FAQ and troubleshooting | [Troubleshooting](docs/en/troubleshooting.md) | [故障排查](docs/zh/troubleshooting.md) |

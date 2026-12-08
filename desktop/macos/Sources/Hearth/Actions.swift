@@ -8,6 +8,7 @@ enum Actions {
     static let toolInstallCommands: [String: String] = [
         "ducc": #"/bin/bash -c "$(curl -fsSL http://baidu-cc-client.bj.bcebos.com/baidu-cc/install.sh)""#,
         "ducx": #"/bin/bash -c "$(curl -fsSL http://baidu-cc-client.bj.bcebos.com/baidu-cx/install.sh)""#,
+        "agy": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     ]
 
     /// Opens Terminal running `hearth login` only when the local login token
