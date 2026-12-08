@@ -285,6 +285,9 @@ func daemonCmd() *cobra.Command {
 			confirmDaemonStartup()
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
+			if e.Cfg.IsWorker() {
+				return runWorkerDaemon(ctx, e, lock, interval)
+			}
 			log.Printf("hearth daemon: syncing every %s to %s", interval, e.Cfg.Server)
 			// Other machines of the user reach this one's sshd through the
 			// server when they cannot connect to it directly ([ssh] relay).
@@ -901,4 +904,84 @@ func daemonDecommission(e *client.Engine, lock *os.File) error {
 		log.Printf("cleanup finished with errors: %v", err)
 	}
 	return nil
+}
+
+// runWorkerDaemon runs the lightweight daemon loop for scoped worker devices:
+// only relay agent, managed sshd, and worker heartbeats (no vault, library,
+// secrets, SSH config writes, rc-file edits, usage uploads, or self-update).
+func runWorkerDaemon(ctx context.Context, e *client.Engine, lock *os.File, interval time.Duration) error {
+	log.Printf("hearth worker daemon: heartbeating every %s to %s (device %s, ephemeral=%t)",
+		interval, e.Cfg.Server, e.Cfg.DeviceID, e.Cfg.Ephemeral)
+	if client.RelayOn(e.Home) {
+		go e.RunRelayAgent(ctx, nil, log.Printf)
+	}
+	hb := client.DaemonStatus{
+		PID:      os.Getpid(),
+		Version:  version,
+		Started:  time.Now().Unix(),
+		Interval: interval.String(),
+	}
+	var lastSSH string
+	t := time.NewTicker(interval)
+	defer t.Stop()
+
+	runTick := func() (done bool, removed bool) {
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("worker daemon tick panic: %v\n%s", p, debug.Stack())
+			}
+		}()
+		if ctx.Err() != nil {
+			return true, false
+		}
+		ss, serr := e.EnsureSSHD()
+		msg := ""
+		switch {
+		case serr != nil:
+			msg = "ssh: " + serr.Error()
+		case ss.Running:
+			msg = fmt.Sprintf("ssh: accepting %d key(s) at %s:%d", ss.Keys, ss.Address, ss.Port)
+		}
+		if msg != lastSSH && msg != "" {
+			log.Print(msg)
+		}
+		lastSSH = msg
+		if ctx.Err() != nil {
+			return true, false
+		}
+		if err := e.WorkerHeartbeatReport(version); err != nil {
+			if client.IsDeviceRemoved(err) || client.StatusOf(err) == 401 {
+				log.Printf("worker device removed or unauthorized (%v); stopping sshd and cleaning up", err)
+				_ = lock.Close()
+				_ = client.StopSSHD(e.Home)
+				if lerr := client.LeaveWorker(e.Home); lerr != nil {
+					log.Printf("worker cleanup: %v", lerr)
+				}
+				return true, true
+			}
+			log.Printf("worker heartbeat: %v", err)
+			hb.Fail("heartbeat", err)
+		} else if strings.HasPrefix(hb.LastError, "heartbeat: ") {
+			hb.LastError, hb.ErrorAt = "", 0
+		}
+		hb.LastScan = time.Now().Unix()
+		_ = client.SaveDaemonStatus(e.Home, hb)
+		return ctx.Err() != nil, false
+	}
+
+	for {
+		done, removed := runTick()
+		if done {
+			if !removed {
+				_ = e.API.SignOff()
+			}
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			_ = e.API.SignOff()
+			return nil
+		case <-t.C:
+		}
+	}
 }

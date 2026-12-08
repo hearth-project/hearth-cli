@@ -16,6 +16,7 @@ type authCache struct {
 type authEntry struct {
 	uid       int64
 	did       string
+	scope     string
 	expiresAt int64
 	checked   time.Time // last validation against the database
 	touched   time.Time // last expiry/last_seen write
@@ -30,19 +31,19 @@ const (
 
 func newAuthCache() *authCache { return &authCache{entries: map[string]*authEntry{}} }
 
-func (c *authCache) check(s *Server, hash []byte) (int64, string, int64, error) {
+func (c *authCache) check(s *Server, hash []byte) (int64, string, string, int64, error) {
 	now := s.cfg.Now()
 	key := string(hash)
 	c.mu.RLock()
 	e := c.entries[key]
 	c.mu.RUnlock()
 	if e == nil || now.Sub(e.checked) > revalidateEvery {
-		uid, did, exp, err := s.st.lookupToken(hash, now.Unix())
+		uid, did, scope, exp, err := s.st.lookupToken(hash, now.Unix())
 		if err != nil {
 			c.mu.Lock()
 			delete(c.entries, key)
 			c.mu.Unlock()
-			return 0, "", 0, err
+			return 0, "", "", 0, err
 		}
 		c.mu.Lock()
 		if len(c.entries) >= maxAuthEntries {
@@ -52,7 +53,7 @@ func (c *authCache) check(s *Server, hash []byte) (int64, string, int64, error) 
 			e = &authEntry{hash: hash}
 			c.entries[key] = e
 		}
-		e.uid, e.did, e.expiresAt, e.checked = uid, did, exp, now
+		e.uid, e.did, e.scope, e.expiresAt, e.checked = uid, did, scope, exp, now
 		c.mu.Unlock()
 	}
 	c.mu.Lock()
@@ -60,12 +61,12 @@ func (c *authCache) check(s *Server, hash []byte) (int64, string, int64, error) 
 	if needTouch {
 		e.touched = now
 	}
-	uid, did, exp := e.uid, e.did, e.expiresAt
+	uid, did, scope, exp := e.uid, e.did, e.scope, e.expiresAt
 	c.mu.Unlock()
 	if needTouch {
 		ttl := int64(s.cfg.TokenTTL.Seconds())
 		if err := s.st.touchToken(hash, did, now.Unix(), ttl); err != nil {
-			return 0, "", 0, err
+			return 0, "", "", 0, err
 		}
 		exp = now.Unix() + ttl
 		c.mu.Lock()
@@ -74,7 +75,7 @@ func (c *authCache) check(s *Server, hash []byte) (int64, string, int64, error) 
 		}
 		c.mu.Unlock()
 	}
-	return uid, did, exp, nil
+	return uid, did, scope, exp, nil
 }
 
 // purgeUser drops cached tokens of a user (device revoked, account reset).

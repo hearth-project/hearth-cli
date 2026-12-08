@@ -151,6 +151,11 @@ func machineCmd() *cobra.Command {
 			} else if d.Online {
 				state = "online"
 			}
+			if d.Ephemeral {
+				state += " [ephemeral]"
+			} else if d.Scope == api.ScopeWorker {
+				state += " [worker]"
+			}
 			facts, _ := d.Machine["facts"].(map[string]any)
 			fact := "unknown"
 			if facts != nil {
@@ -343,7 +348,7 @@ func machineCmd() *cobra.Command {
 	tagCmd.Flags().BoolVar(&tagRemove, "rm", false, "remove the given tags")
 	tagCmd.Flags().BoolVar(&tagClear, "clear", false, "clear all configured tags on the machine")
 
-	c.AddCommand(list, inspect, check, add, tagCmd, installCmd,
+	c.AddCommand(list, inspect, check, add, tagCmd, installCmd, enrollKeyCmd(), machineWaitCmd(),
 		&cobra.Command{Use: "rm <name>", Short: "Remove a profile", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {
 			home := client.Home()
 			m, err := client.Machine(home)
@@ -508,6 +513,8 @@ type machineJSON struct {
 	This      bool                       `json:"this,omitempty"`  // the machine this command runs on
 	Status    string                     `json:"status"`          // active, revoked
 	Online    bool                       `json:"online"`
+	Scope     string                     `json:"scope,omitempty"`
+	Ephemeral bool                       `json:"ephemeral,omitempty"`
 	LastSeen  int64                      `json:"last_seen"`
 	IP        string                     `json:"ip,omitempty"`
 	OS        string                     `json:"os,omitempty"`
@@ -543,7 +550,7 @@ func machineRows(e *client.Engine, ds []api.Device, all bool) machinesJSON {
 			continue
 		}
 		m := machineJSON{ID: d.ID, Name: d.Name, Alias: d.Alias, Label: client.DeviceLabel(d), Host: hosts[d.ID],
-			This: d.ID == e.Cfg.DeviceID, Status: orDefault(d.Status, "active"), Online: d.Online, LastSeen: d.LastSeen,
+			This: d.ID == e.Cfg.DeviceID, Status: orDefault(d.Status, "active"), Online: d.Online, Scope: d.Scope, Ephemeral: d.Ephemeral, LastSeen: d.LastSeen,
 			IP: d.LastIP, Env: "unknown", Problems: []problemJSON{}}
 		if m.Host == "" {
 			m.Host = d.Name

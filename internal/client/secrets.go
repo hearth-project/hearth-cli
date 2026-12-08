@@ -72,6 +72,9 @@ func (a *API) DeleteSecret(id string) error {
 
 // SetSecret encrypts and uploads a secret.
 func (e *Engine) SetSecret(s Secret) error {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return ErrWorkerScope
+	}
 	if !secretNameRE.MatchString(s.Name) {
 		return fmt.Errorf("invalid secret name %q", s.Name)
 	}
@@ -110,6 +113,9 @@ func (e *Engine) SetSecret(s Secret) error {
 
 // Secrets downloads and decrypts every secret, sorted by name.
 func (e *Engine) Secrets() ([]Secret, error) {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return nil, ErrWorkerScope
+	}
 	raw, err := e.API.Secrets()
 	if err != nil {
 		return nil, err
@@ -127,6 +133,9 @@ func (e *Engine) Secrets() ([]Secret, error) {
 }
 
 func (e *Engine) openSecret(r api.Secret) (Secret, error) {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return Secret{}, ErrWorkerScope
+	}
 	pt, err := e.Vault.OpenSecret(r.ID, r.Ciphertext)
 	if err != nil {
 		return Secret{}, fmt.Errorf("decrypt credential: %w", err)
@@ -152,6 +161,9 @@ func (e *Engine) rawSecret(id string) (api.Secret, error) {
 
 // Secret fetches a single credential. Older servers only support the list route.
 func (e *Engine) Secret(name string) (Secret, error) {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return Secret{}, ErrWorkerScope
+	}
 	id := e.Vault.SecretID(name)
 	r, err := e.rawSecret(id)
 	if StatusOf(err) == 405 {
@@ -174,6 +186,9 @@ func (e *Engine) Secret(name string) (Secret, error) {
 
 // DeleteSecret removes a secret on the server.
 func (e *Engine) DeleteSecret(name string) error {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return ErrWorkerScope
+	}
 	err := e.API.DeleteSecret(e.Vault.SecretID(name))
 	if StatusOf(err) == 404 {
 		return fmt.Errorf("no secret named %q", name)

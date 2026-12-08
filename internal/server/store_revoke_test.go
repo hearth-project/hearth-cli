@@ -35,7 +35,7 @@ func TestRevokeDeviceKeepsRemovedSignal(t *testing.T) {
 	if err := st.revokeDevice(uid, "d1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := st.lookupToken([]byte("tok-d1"), 10); !errors.Is(err, errNotFound) {
+	if _, _, _, _, err := st.lookupToken([]byte("tok-d1"), 10); !errors.Is(err, errNotFound) {
 		t.Fatalf("removed machine still authenticates: %v", err)
 	}
 	if !st.tokenRemoved([]byte("tok-d1"), 10) {
@@ -44,7 +44,7 @@ func TestRevokeDeviceKeepsRemovedSignal(t *testing.T) {
 	if st.tokenRemoved([]byte("tok-d1"), 2000) {
 		t.Fatal("expired token reported removed")
 	}
-	if _, _, _, err := st.lookupToken([]byte("tok-d2"), 10); err != nil {
+	if _, _, _, _, err := st.lookupToken([]byte("tok-d2"), 10); err != nil {
 		t.Fatalf("other machine lost access: %v", err)
 	}
 	if st.tokenRemoved([]byte("unknown"), 10) {

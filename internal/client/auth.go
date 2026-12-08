@@ -152,6 +152,9 @@ func (a *API) Recover(req api.RecoveryRequest) (api.RecoveryResponse, error) {
 // ChangePassword re-wraps the vault key under a new password. Other devices
 // keep working: the vault key and their tokens are unchanged.
 func (e *Engine) ChangePassword(oldPw, newPw []byte) error {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return ErrWorkerScope
+	}
 	pre, err := e.API.Prelogin(e.Cfg.Email)
 	if err != nil {
 		return err
@@ -208,6 +211,9 @@ func Recover(home, server, email, recoveryKey string, newPw []byte, device strin
 // (e.g. it was pasted somewhere). Needs the master password; devices and
 // the vault key are unaffected. Returns the new key, to be shown once.
 func (e *Engine) RotateRecoveryKey(password []byte) (string, error) {
+	if e.Vault == nil || e.Cfg.IsWorker() {
+		return "", ErrWorkerScope
+	}
 	pre, err := e.API.Prelogin(e.Cfg.Email)
 	if err != nil {
 		return "", err

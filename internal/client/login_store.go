@@ -137,6 +137,9 @@ func loadSession(home string) (*Config, *crypto.Vault, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if c.IsWorker() {
+		return c, nil, nil
+	}
 	if c.KeychainID != "" {
 		s, err := keychainLogin(c)
 		if err != nil {
@@ -150,7 +153,7 @@ func loadSession(home string) (*Config, *crypto.Vault, error) {
 		return c, v, err
 	}
 	v, err := loadFileVault(home)
-	if err == nil && preferKeychain() {
+	if err == nil && preferKeychain() && !c.Ephemeral {
 		err = saveLoginLocked(home, c, v.Key())
 	}
 	return c, v, err

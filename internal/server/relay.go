@@ -75,6 +75,19 @@ func (s *Server) relayConnected(device string) bool {
 	return ok
 }
 
+// disconnectRelay drops any active relay agent connection for a removed device.
+func (s *Server) disconnectRelay(device string) {
+	if device == "" || s.relay == nil {
+		return
+	}
+	s.relay.mu.Lock()
+	if ag := s.relay.agents[device]; ag != nil {
+		delete(s.relay.agents, device)
+		close(ag.done)
+	}
+	s.relay.mu.Unlock()
+}
+
 // handleRelayStatus lists the caller's machines that hold a relay
 // connection now: {"devices": ["<device id>", ...]}.
 func (s *Server) handleRelayStatus(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +120,7 @@ func (s *Server) handleRelayAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	h.agents[dev] = ag
 	h.mu.Unlock()
+	s.notifyMachineWait(uid)
 	defer func() {
 		h.mu.Lock()
 		if h.agents[dev] == ag {
@@ -144,7 +158,7 @@ func (s *Server) handleRelayAgent(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-tick.C:
-			if _, _, _, err := s.auth.check(s, th); err != nil { // logged out, removed or disabled meanwhile
+			if _, _, _, _, err := s.auth.check(s, th); err != nil { // logged out, removed or disabled meanwhile
 				c.Close(websocket.StatusPolicyViolation, "the login of this machine ended")
 				return
 			}

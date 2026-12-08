@@ -97,11 +97,26 @@ func HTTPClient(home string) (*http.Client, error) {
 		}
 		pemData = append(append(pemData, b...), '\n')
 	}
+	var st netState
+	_ = loadJSON(netStatePath(home), &st)
 	useRememberedProxy(home)
 	if len(pemData) == 0 {
-		return &http.Client{Timeout: 60 * time.Second, Transport: fastTransport()}, nil
+		tr := fastTransport()
+		if st.Insecure {
+			tr.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
+		}
+		return &http.Client{Timeout: 60 * time.Second, Transport: tr}, nil
 	}
-	return httpClientWithCA(pemData)
+	hc, err := httpClientWithCA(pemData)
+	if err != nil {
+		return nil, err
+	}
+	if st.Insecure {
+		if tr, ok := hc.Transport.(*http.Transport); ok && tr.TLSClientConfig != nil {
+			tr.TLSClientConfig.InsecureSkipVerify = true
+		}
+	}
+	return hc, nil
 }
 
 // fastTransport fails in seconds when the server cannot be reached at all
@@ -124,6 +139,17 @@ type netState struct {
 	HTTPSProxy string `json:"https_proxy,omitempty"`
 	HTTPProxy  string `json:"http_proxy,omitempty"`
 	NoProxy    string `json:"no_proxy,omitempty"`
+	Insecure   bool   `json:"insecure,omitempty"`
+}
+
+func setNetInsecure(home string, insecure bool) error {
+	var st netState
+	_ = loadJSON(netStatePath(home), &st)
+	if st.Insecure == insecure {
+		return nil
+	}
+	st.Insecure = insecure
+	return saveJSON(netStatePath(home), st)
 }
 
 func proxyFromEnv() netState {
@@ -143,6 +169,7 @@ func RememberProxy(home string) {
 	cur := proxyFromEnv()
 	var old netState
 	_ = loadJSON(netStatePath(home), &old)
+	cur.Insecure = old.Insecure
 	if cur != old {
 		_ = saveJSON(netStatePath(home), cur)
 	}

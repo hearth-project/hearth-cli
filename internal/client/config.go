@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/crypto"
 )
 
@@ -201,14 +202,22 @@ func Activate() string {
 
 // Config is the per-machine login state.
 type Config struct {
-	Server     string `json:"server"`
-	Email      string `json:"email"`
-	DeviceID   string `json:"device_id"`
-	DeviceName string `json:"device_name"`
-	KeychainID string `json:"keychain_id,omitempty"`
-	Token      string `json:"token,omitempty"`
-	ExpiresAt  int64  `json:"expires_at"`
+	Server      string   `json:"server"`
+	Email       string   `json:"email"`
+	DeviceID    string   `json:"device_id"`
+	DeviceName  string   `json:"device_name"`
+	KeychainID  string   `json:"keychain_id,omitempty"`
+	Token       string   `json:"token,omitempty"`
+	ExpiresAt   int64    `json:"expires_at"`
+	Scope       string   `json:"scope,omitempty"`
+	Ephemeral   bool     `json:"ephemeral,omitempty"`
+	IdleTTLSecs int      `json:"idle_ttl_secs,omitempty"`
+	Alias       string   `json:"alias,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
 }
+
+// IsWorker reports whether this device is a vault-less worker-scoped device.
+func (c *Config) IsWorker() bool { return c != nil && c.Scope == api.ScopeWorker }
 
 // ErrNotLoggedIn is returned when no config or vault key exists.
 var ErrNotLoggedIn = errors.New("not logged in on this machine: run `hearth setup` (or ask your agent: \"用 hearth\")")
@@ -296,7 +305,9 @@ func SaveConfig(home string, c *Config) error {
 	if err := saveJSON(filepath.Join(home, "config.json"), disk); err != nil {
 		return err
 	}
-	claimHost(home)
+	if !c.Ephemeral && !c.IsWorker() {
+		claimHost(home)
+	}
 	return nil
 }
 
@@ -309,12 +320,17 @@ func saveVaultKey(home string, key []byte) error {
 
 // LoadVault opens the cached vault key.
 func LoadVault(home string) (*crypto.Vault, error) {
-	if c, err := readConfig(home); err == nil && c.KeychainID != "" {
-		s, err := keychainLogin(c)
-		if err != nil {
-			return nil, err
+	if c, err := readConfig(home); err == nil {
+		if c.IsWorker() {
+			return nil, ErrWorkerScope
 		}
-		return crypto.OpenVault(s.Key)
+		if c.KeychainID != "" {
+			s, err := keychainLogin(c)
+			if err != nil {
+				return nil, err
+			}
+			return crypto.OpenVault(s.Key)
+		}
 	}
 	return loadFileVault(home)
 }

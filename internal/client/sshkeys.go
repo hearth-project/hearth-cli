@@ -204,6 +204,7 @@ func (e *Engine) PublishDeviceKey() (string, error) {
 			_ = e.DeleteSecret(name) // a key removed from ~/.ssh, or share_keys turned off
 		}
 	}
+	_ = e.SyncAccountSSHKeys()
 	return line, nil
 }
 
@@ -215,7 +216,9 @@ func (e *Engine) PruneSSHSecrets() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	return e.pruneDeadSSHSecrets(all), nil
+	n := e.pruneDeadSSHSecrets(all)
+	_ = e.SyncAccountSSHKeys()
+	return n, nil
 }
 
 // pruneDeadSSHSecrets deletes the SSH keys and endpoints of devices that
@@ -282,7 +285,11 @@ func (e *Engine) AuthorizeKey(line, name string) (SSHKey, error) {
 	k := SSHKey{ID: "x-" + hex.EncodeToString(h[:6]), Name: name, Key: strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pk))) + " " + strings.ReplaceAll(name, " ", "_"),
 		Added: time.Now().Unix()}
 	v, _ := json.Marshal(k)
-	return k, e.SetSecret(Secret{Name: sshKeyPrefix + k.ID, Value: v})
+	if err := e.SetSecret(Secret{Name: sshKeyPrefix + k.ID, Value: v}); err != nil {
+		return k, err
+	}
+	_ = e.SyncAccountSSHKeys()
+	return k, nil
 }
 
 // UnauthorizeKey removes a key added by hand (by id or name).
@@ -293,7 +300,11 @@ func (e *Engine) UnauthorizeKey(ref string) error {
 	}
 	for _, k := range keys {
 		if !k.Device && (k.ID == ref || k.Name == ref) {
-			return e.DeleteSecret(sshKeyPrefix + k.ID)
+			if err := e.DeleteSecret(sshKeyPrefix + k.ID); err != nil {
+				return err
+			}
+			_ = e.SyncAccountSSHKeys()
+			return nil
 		}
 	}
 	return fmt.Errorf("no key %q added by hand (device keys go with their device: hearth device revoke)", ref)
@@ -339,9 +350,13 @@ func (e *Engine) SSHKeys() ([]SSHKey, error) {
 
 // SSHEndpoints lists the machines that accept SSH, online ones first.
 func (e *Engine) SSHEndpoints() ([]SSHEndpoint, error) {
-	all, err := e.Secrets()
-	if err != nil {
-		return nil, err
+	var all []Secret
+	if e.Vault != nil && !e.Cfg.IsWorker() {
+		var err error
+		all, err = e.Secrets()
+		if err != nil {
+			return nil, err
+		}
 	}
 	devs, err := e.API.Devices()
 	if err != nil {
@@ -364,6 +379,30 @@ func (e *Engine) SSHEndpoints() ([]SSHEndpoint, error) {
 		}
 		ep.Online = online[ep.DeviceID]
 		out = append(out, ep)
+	}
+	for _, d := range devs {
+		if !state[d.ID] {
+			continue
+		}
+		wep, ok := workerSSHEndpointFromMachine(d.Machine)
+		if !ok {
+			continue
+		}
+		name := d.Name
+		if name == "" {
+			name = d.Alias
+		}
+		out = append(out, SSHEndpoint{
+			DeviceID:  d.ID,
+			Name:      name,
+			Address:   wep.Address,
+			Addresses: wep.Addresses,
+			Port:      wep.Port,
+			User:      wep.User,
+			HostKey:   wep.HostKey,
+			Updated:   wep.Updated,
+			Online:    d.Online,
+		})
 	}
 	// Two Hearth homes on one machine (~/.hearth and a workspace) publish
 	// the same sshd: list it once, the online and newest entry.

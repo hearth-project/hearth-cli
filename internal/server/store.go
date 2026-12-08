@@ -113,6 +113,10 @@ func openSQLite(file string) (*store, error) {
 		{"devices", "health_json", "TEXT NOT NULL DEFAULT '{}'"},
 		{"devices", "health_at", "INTEGER NOT NULL DEFAULT 0"},
 		{"devices", "alias", "TEXT NOT NULL DEFAULT ''"},
+		{"devices", "scope", "TEXT NOT NULL DEFAULT 'full'"},
+		{"devices", "ephemeral", "INTEGER NOT NULL DEFAULT 0"},
+		{"devices", "idle_ttl_secs", "INTEGER NOT NULL DEFAULT 0"},
+		{"devices", "enroll_key_id", "TEXT NOT NULL DEFAULT ''"},
 		{"team_repos", "commit_prefix", "TEXT NOT NULL DEFAULT ''"},
 		{"team_repos", "exclude_json", "TEXT NOT NULL DEFAULT '[]'"},
 	} {

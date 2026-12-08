@@ -22,6 +22,7 @@ type ctxKey int
 const (
 	ctxUser ctxKey = iota
 	ctxDevice
+	ctxScope
 )
 
 // loadOrCreateSecret returns the prelogin secret shared by all instances
@@ -52,6 +53,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/auth/login", s.limited(s.handleLogin))
 	m.HandleFunc("POST /v1/auth/install/login", s.limited(s.handleInstallLogin))
 	m.HandleFunc("POST /v1/auth/install/reuse", s.limited(s.authed(s.handleInstallReuse)))
+	m.HandleFunc("POST /v1/auth/enroll", s.enrollLimited(s.handleEnrollLogin))
 	m.HandleFunc("POST /v1/auth/reset-code", s.limited(s.handleResetCode))
 	m.HandleFunc("POST /v1/auth/recovery-delegation/vault", s.authed(s.handleRecoveryDelegation))
 	m.HandleFunc("PUT /v1/auth/recovery-delegation", s.authed(s.handleRecoveryDelegation))
@@ -59,34 +61,26 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /v1/auth/password", s.authed(s.handleChangePassword))
 	m.HandleFunc("POST /v1/auth/recovery-key", s.authed(s.handleRotateRecovery))
 
+	m.HandleFunc("POST /v1/enroll-keys", s.authed(s.handleCreateEnrollKey))
+	m.HandleFunc("GET /v1/enroll-keys", s.authed(s.handleListEnrollKeys))
+	m.HandleFunc("DELETE /v1/enroll-keys/{ref}", s.authed(s.handleRevokeEnrollKey))
+	m.HandleFunc("PUT /v1/account/ssh-keys", s.authed(s.handlePutAccountSSHKeys))
+	m.HandleFunc("GET /v1/account/ssh-keys", s.authedWorkerOK(s.handleGetAccountSSHKeys))
+	m.HandleFunc("GET /v1/machines/wait", s.authed(s.handleMachineWait))
+
 	m.HandleFunc("GET /v1/devices", s.authed(s.handleListDevices))
 	m.HandleFunc("GET /v1/account/usage", s.authed(s.handleAccountUsage))
+	m.HandleFunc("DELETE /v1/devices/self", s.authedWorkerOK(s.handleDeleteSelfDevice))
 	m.HandleFunc("DELETE /v1/devices/{id}", s.authed(s.handleRevokeDevice))
 	m.HandleFunc("PUT /v1/devices/{id}/alias", s.authed(func(w http.ResponseWriter, r *http.Request) {
 		s.putDeviceAlias(w, r, userOf(r))
 	}))
 	m.HandleFunc("POST /v1/devices/self/replace", s.authed(s.handleReplaceDevice))
 	// The heartbeat answers how many console changes wait for this user.
-	m.HandleFunc("POST /v1/devices/self/heartbeat", s.authed(func(w http.ResponseWriter, r *http.Request) {
-		var hb api.DeviceHeartbeat
-		_ = json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&hb)
-		machine, _ := json.Marshal(hb.Machine)
-		health, _ := json.Marshal(hb.Health)
-		if len(machine) > 64<<10 {
-			machine = []byte("{}")
-		}
-		if len(health) > 64<<10 {
-			health = []byte("{}")
-		}
-		if hb.Machine != nil || hb.Health != nil {
-			_, _ = s.st.db.Exec(`UPDATE devices SET machine_json=?, health_json=?, health_at=? WHERE id=?`, machine, health, s.now(), deviceOf(r))
-		}
-		revision, _ := s.st.teamRevision(userOf(r))
-		writeJSON(w, http.StatusOK, api.HeartbeatResponse{Intents: s.countIntents(userOf(r)), TeamRevision: revision})
-	}))
+	m.HandleFunc("POST /v1/devices/self/heartbeat", s.authedWorkerOK(s.handleDeviceHeartbeat))
 	m.HandleFunc("GET /v1/intents", s.authed(s.handleListIntents))
 	m.HandleFunc("DELETE /v1/intents/{id}", s.authed(s.handleDoneIntent))
-	m.HandleFunc("POST /v1/devices/self/offline", s.authed(s.handleDeviceOffline))
+	m.HandleFunc("POST /v1/devices/self/offline", s.authedWorkerOK(s.handleDeviceOffline))
 
 	s.teamRoutes(m)
 	s.teamRepoRoutes(m)
@@ -101,9 +95,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /v1/library", s.authed(s.handleGetLibrary))
 	m.HandleFunc("GET /v1/transfer/config", s.authed(s.handleTransferConfig))
 	m.HandleFunc("GET /v1/relay/status", s.authed(s.handleRelayStatus))
-	m.HandleFunc("GET /v1/relay/agent", s.authed(s.handleRelayAgent))
+	m.HandleFunc("GET /v1/relay/agent", s.authedWorkerOK(s.handleRelayAgent))
 	m.HandleFunc("GET /v1/relay/connect", s.authed(s.handleRelayConnect))
-	m.HandleFunc("GET /v1/relay/accept", s.authed(s.handleRelayAccept))
+	m.HandleFunc("GET /v1/relay/accept", s.authedWorkerOK(s.handleRelayAccept))
 	m.HandleFunc("PUT /v1/library", s.authed(s.handlePutLibrary))
 	s.mux = m
 }
@@ -119,15 +113,37 @@ func (s *Server) limited(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// authed requires a valid bearer token and validates {sid} if present.
+// enrollLimited applies a higher per-IP rate limit suitable for clusters of
+// headless workers enrolling from behind a shared NAT IP.
+func (s *Server) enrollLimited(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.enrollLimiter.allow(clientIP(r), s.cfg.Now()) {
+			writeErr(w, http.StatusTooManyRequests, "too many requests")
+			return
+		}
+		h(w, r)
+	}
+}
+
+// authed requires a valid bearer token with full device scope (default-deny
+// for worker-scoped tokens).
 func (s *Server) authed(h http.HandlerFunc) http.HandlerFunc {
+	return s.authedWithScope(false, h)
+}
+
+// authedWorkerOK allows both full-scoped and worker-scoped device tokens.
+func (s *Server) authedWorkerOK(h http.HandlerFunc) http.HandlerFunc {
+	return s.authedWithScope(true, h)
+}
+
+func (s *Server) authedWithScope(allowWorker bool, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if !ok || tok == "" {
 			writeErr(w, http.StatusUnauthorized, "missing token")
 			return
 		}
-		uid, did, exp, err := s.auth.check(s, tokenHash(tok))
+		uid, did, scope, exp, err := s.auth.check(s, tokenHash(tok))
 		if errors.Is(err, errNotFound) {
 			if s.st.tokenRemoved(tokenHash(tok), s.now()) {
 				// The owner removed this machine: tell it, so the client
@@ -141,17 +157,29 @@ func (s *Server) authed(h http.HandlerFunc) http.HandlerFunc {
 			s.writeStoreErr(w, err)
 			return
 		}
+		if !allowWorker && scope == api.ScopeWorker {
+			writeErr(w, http.StatusForbidden, "worker scope is not permitted for this operation")
+			return
+		}
 		if exp > 0 {
 			w.Header().Set(api.HeaderTokenExpires, strconv.FormatInt(exp, 10))
 		}
 		s.activity.device(did, r.Header.Get(api.HeaderClientVersion), clientIP(r))
-		ctx := context.WithValue(context.WithValue(r.Context(), ctxUser, uid), ctxDevice, did)
+		ctx := context.WithValue(r.Context(), ctxUser, uid)
+		ctx = context.WithValue(ctx, ctxDevice, did)
+		ctx = context.WithValue(ctx, ctxScope, scope)
 		h(w, r.WithContext(ctx))
 	}
 }
 
 func userOf(r *http.Request) int64    { return r.Context().Value(ctxUser).(int64) }
 func deviceOf(r *http.Request) string { return r.Context().Value(ctxDevice).(string) }
+func scopeOf(r *http.Request) string {
+	if v, ok := r.Context().Value(ctxScope).(string); ok && v != "" {
+		return v
+	}
+	return api.ScopeFull
+}
 
 func (s *Server) handlePrelogin(w http.ResponseWriter, r *http.Request) {
 	var req api.PreloginRequest
@@ -290,11 +318,30 @@ func (s *Server) handleListDevices(w http.ResponseWriter, r *http.Request) {
 	out := make([]api.Device, 0, len(ds))
 	now := s.now()
 	for _, d := range ds {
-		online := d.Status == "active" && d.LastSeen >= now-int64(onlineWindow.Seconds()) && d.OfflineAt == 0
+		online := deviceIsOnline(d, now)
 		var machine, health map[string]any
 		_ = json.Unmarshal([]byte(d.MachineJSON), &machine)
 		_ = json.Unmarshal([]byte(d.HealthJSON), &health)
-		dev := api.Device{ID: d.ID, Name: d.Name, Alias: d.Alias, Status: d.Status, LastSeen: d.LastSeen, LastIP: d.LastIP, Online: online, Machine: machine, Health: health, HealthAt: d.HealthAt}
+		scope := d.Scope
+		if scope == "" {
+			scope = api.ScopeFull
+		}
+		dev := api.Device{
+			ID:          d.ID,
+			Name:        d.Name,
+			Alias:       d.Alias,
+			Status:      d.Status,
+			LastSeen:    d.LastSeen,
+			LastIP:      d.LastIP,
+			Online:      online,
+			Machine:     machine,
+			Health:      health,
+			HealthAt:    d.HealthAt,
+			Scope:       scope,
+			Ephemeral:   d.Ephemeral,
+			IdleTTLSecs: d.IdleTTLSecs,
+			EnrollKeyID: d.EnrollKeyID,
+		}
 		if d.Status == "active" {
 			b, _ := json.Marshal(s.machineEnv(d.HealthJSON, d.ClientVersion, d.LastIP, d.ID))
 			_ = json.Unmarshal(b, &dev.Env)
@@ -330,12 +377,103 @@ func (s *Server) putDeviceAlias(w http.ResponseWriter, r *http.Request, uid int6
 }
 
 func (s *Server) handleRevokeDevice(w http.ResponseWriter, r *http.Request) {
-	if err := s.st.revokeDevice(userOf(r), r.PathValue("id")); err != nil {
+	id := r.PathValue("id")
+	if err := s.st.revokeDevice(userOf(r), id); err != nil {
 		s.writeStoreErr(w, err)
 		return
 	}
 	s.auth.purgeUser(userOf(r))
+	s.disconnectRelay(id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDeleteSelfDevice(w http.ResponseWriter, r *http.Request) {
+	uid := userOf(r)
+	did := deviceOf(r)
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("ephemeral_only")))
+	ephemeralOnly := q == "1" || q == "true"
+
+	tx, err := s.st.db.Begin()
+	if err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	defer tx.Rollback()
+	var eph int
+	var scope string
+	if err := tx.QueryRow(`SELECT ephemeral, scope FROM devices WHERE id=? AND user_id=?`, did, uid).Scan(&eph, &scope); err != nil {
+		s.writeStoreErr(w, errNotFound)
+		return
+	}
+	if ephemeralOnly && eph == 0 && scope != api.ScopeWorker {
+		writeErr(w, http.StatusConflict, "refusing to deregister non-ephemeral device")
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM tokens WHERE device_id=? AND user_id=?`, did, uid); err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM devices WHERE id=? AND user_id=?`, did, uid); err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	s.auth.purgeUser(uid)
+	s.disconnectRelay(did)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleDeviceHeartbeat(w http.ResponseWriter, r *http.Request) {
+	var hb api.DeviceHeartbeat
+	_ = json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&hb)
+	now := s.now()
+	did := deviceOf(r)
+	uid := userOf(r)
+
+	// Always update last_seen and clear offline_at on heartbeat so short-TTL
+	// ephemeral devices are never falsely reaped while actively heartbeating
+	// (authCache throttles touchToken to touchEvery = 5m).
+	switch {
+	case hb.Machine != nil && hb.Health != nil:
+		s.preserveMachineLabelsIfOmitted(did, hb.Machine)
+		machine, _ := json.Marshal(hb.Machine)
+		health, _ := json.Marshal(hb.Health)
+		if len(machine) > 64<<10 {
+			machine = []byte("{}")
+		}
+		if len(health) > 64<<10 {
+			health = []byte("{}")
+		}
+		_, _ = s.st.db.Exec(`UPDATE devices SET machine_json=?, health_json=?, health_at=?, last_seen=?, offline_at=0 WHERE id=?`,
+			string(machine), string(health), now, now, did)
+	case hb.Machine != nil:
+		s.preserveMachineLabelsIfOmitted(did, hb.Machine)
+		machine, _ := json.Marshal(hb.Machine)
+		if len(machine) > 64<<10 {
+			machine = []byte("{}")
+		}
+		_, _ = s.st.db.Exec(`UPDATE devices SET machine_json=?, health_at=?, last_seen=?, offline_at=0 WHERE id=?`,
+			string(machine), now, now, did)
+	case hb.Health != nil:
+		health, _ := json.Marshal(hb.Health)
+		if len(health) > 64<<10 {
+			health = []byte("{}")
+		}
+		_, _ = s.st.db.Exec(`UPDATE devices SET health_json=?, health_at=?, last_seen=?, offline_at=0 WHERE id=?`,
+			string(health), now, now, did)
+	default:
+		_, _ = s.st.db.Exec(`UPDATE devices SET last_seen=?, offline_at=0 WHERE id=?`, now, did)
+	}
+	s.notifyMachineWait(uid)
+	if scopeOf(r) == api.ScopeWorker {
+		writeJSON(w, http.StatusOK, api.HeartbeatResponse{})
+		return
+	}
+	revision, _ := s.st.teamRevision(uid)
+	writeJSON(w, http.StatusOK, api.HeartbeatResponse{Intents: s.countIntents(uid), TeamRevision: revision})
 }
 
 // handleReplaceDevice: this device continues one of the user's offline

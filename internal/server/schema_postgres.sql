@@ -246,6 +246,33 @@ CREATE TABLE IF NOT EXISTS install_tokens (
 );
 CREATE INDEX IF NOT EXISTS install_tokens_by_user ON install_tokens(user_id);
 
+-- Reusable (or bounded-use) enrollment keys for headless workers and machines.
+CREATE TABLE IF NOT EXISTS enroll_keys (
+  id            TEXT PRIMARY KEY,
+  user_id       BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name          TEXT NOT NULL DEFAULT '',
+  auth_hash     BYTEA NOT NULL,
+  scope         TEXT NOT NULL DEFAULT 'worker',
+  ephemeral     INTEGER NOT NULL DEFAULT 1,
+  idle_ttl_secs INTEGER NOT NULL DEFAULT 300,
+  tags_json     TEXT NOT NULL DEFAULT '[]',
+  max_uses      INTEGER NOT NULL DEFAULT 0,
+  used_count    INTEGER NOT NULL DEFAULT 0,
+  enc_vault_key BYTEA,
+  created_at    BIGINT NOT NULL,
+  expires_at    BIGINT NOT NULL,
+  revoked_at    BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS enroll_keys_by_user ON enroll_keys(user_id);
+
+-- Plaintext authorized SSH public keys synced by full devices so scoped worker
+-- devices can read them without vault.key or /v1/secrets.
+CREATE TABLE IF NOT EXISTS account_ssh_keys (
+  user_id    BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  keys_json  TEXT NOT NULL DEFAULT '[]',
+  updated_at BIGINT NOT NULL
+);
+
 -- A git repository bound to a team: the owner's chosen device (one of the
 -- owner's own machines, with the owner's git credentials) syncs its
 -- skills/ and agents/ into the team every day and proposes the team's new
@@ -295,6 +322,10 @@ ALTER TABLE devices ADD COLUMN IF NOT EXISTS machine_json TEXT NOT NULL DEFAULT 
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS health_json TEXT NOT NULL DEFAULT '{}';
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS health_at BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS alias TEXT NOT NULL DEFAULT '';
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS scope TEXT NOT NULL DEFAULT 'full';
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS ephemeral INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS idle_ttl_secs INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE devices ADD COLUMN IF NOT EXISTS enroll_key_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE team_repos ADD COLUMN IF NOT EXISTS commit_prefix TEXT NOT NULL DEFAULT '';
 ALTER TABLE team_repos ADD COLUMN IF NOT EXISTS exclude_json TEXT NOT NULL DEFAULT '[]';
 
