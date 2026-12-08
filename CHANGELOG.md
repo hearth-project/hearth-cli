@@ -2,13 +2,20 @@
 
 ## Unreleased
 
-- The macOS menu compares dated local builds with the server release and shows update confirmation, progress and errors in the dropdown.
+## 0.2.1 — 2026-12-08
 
-- macOS: switch between a machine list and a connection map showing locally probed SSH and relay routes.
+### CLI, Setup & Updates
 
-- Bind credentials to individual skills, preserve tokens for skipped MCP imports, and fetch credential values on demand. macOS logins use Keychain, and logout reports device revocation and temporary credential cleanup.
+- **Non-disruptive automatic updates**: Stage daemon self-updates and macOS app updates in the background, switching over only when SSH relay streams and app windows are idle; added relay-safe detached daemon restart (`hearth daemon restart`) and concurrent fleet updates (`hearth self-update --all | --tag | --machines`).
+- **Streamlined health probes, naming & DuCX/ducc/AGY support**: Replaced legacy tool/version warning checks with non-warning informational probes for `ducc`, `ducx`, and `agy`; simplified default machine naming to the lowercased short hostname; added first-class `ducx` (`~/.baidu-cx`) and `ducc` fallback support, `hearth mcp-config import agy`, workspace `.agent` auto-import, and AGY install command docs (`hearth docs env`).
+- **Scoped skill credentials & auth hardening**: Bind credentials to individual skills, preserve tokens for skipped MCP imports, and fetch credential values on demand. macOS logins use Keychain, sliding token expiration syncs via `X-Hearth-Token-Expires`, and `hearth logout` reports device revocation and temporary credential cleanup.
+- **Reliable, concise one-line installer**: Make one-line installs fail reliably with clearer download errors, keep setup output concise, and print the machine name on its own line.
 
-- macOS app: remove the inline Terminal SSH and Copy SSH buttons from expanded machine details, and hide the action row when no removal action is available.
+### macOS Menu Bar App
+
+- **Machine map & details console**: Switch between the machine list and a connection map showing locally probed SSH and relay routes, open machine details directly in the console content pane, and dismiss the menu bar panel cleanly before presenting the console.
+- **Refined actions & tool install commands**: Unified sync skills and refresh into one action, removed redundant inline SSH buttons from expanded machine details, added one-click copy of official install commands for `ducc`, `ducx`, and `agy` in consistent order, and clarified team publishing, machine status, and onboarding feedback.
+- **Clearer update feedback**: Compare dated local builds with the server release and show update confirmation, progress, and errors in the dropdown.
 
 ## 0.2.0 — 2026-12-04
 
