@@ -69,11 +69,14 @@ func DaemonPID(home string) int {
 }
 
 // StartDaemon launches `exe daemon` detached from the terminal, logging to
-// DaemonLog(home), and waits until it holds the lock.
+// DaemonLog(home), and waits until it holds the lock and records its pid.
 func StartDaemon(home, exe string, extraArgs ...string) (int, error) {
 	if pid := DaemonPID(home); pid != 0 {
 		return pid, ErrDaemonRunning
 	}
+	// Clear any stale pid file left by a crashed/killed daemon so we do not
+	// mistake the old pid for the new process while LockDaemon writes daemon.pid.
+	_ = os.Remove(pidPath(home))
 	logf, err := os.OpenFile(DaemonLog(home), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err
@@ -94,8 +97,8 @@ func StartDaemon(home, exe string, extraArgs ...string) (int, error) {
 	pid := cmd.Process.Pid
 	_ = cmd.Process.Release()
 	for i := 0; i < 50; i++ {
-		if DaemonPID(home) != 0 {
-			return pid, nil
+		if cur := DaemonPID(home); cur > 0 {
+			return cur, nil
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
