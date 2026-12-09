@@ -23,7 +23,7 @@ jobs:
         run: |
           scripts/changelog-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
           cat notes.md
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-macos-app
           path: dist
@@ -42,7 +42,7 @@ jobs:
         run: scripts/build-app.sh "$RUNNER_TEMP/out" "${GITHUB_REF_NAME#v}"
       - name: checksum
         run: cd "$RUNNER_TEMP/out" && shasum -a 256 hearth-menubar-darwin.zip > hearth-menubar-darwin.zip.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-macos-app
           if-no-files-found: error
