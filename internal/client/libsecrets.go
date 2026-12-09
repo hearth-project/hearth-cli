@@ -185,6 +185,40 @@ func localOnlyLibFiles(files map[string]string) []string {
 	return out
 }
 
+// libSecretsOnly computes the current credential files and their digest
+// without tarring and gzipping the entire library.
+func (e *Engine) libSecretsOnly() (secSum string, secrets map[string]string) {
+	lib := library.Library{Root: LibraryDir(e.Home)}
+	secrets = libSecretFiles(lib)
+	temp := tempCredFiles(e.Home)
+	for bp, p := range secrets {
+		if temp[p] {
+			delete(secrets, bp)
+		}
+	}
+	return libSecretsSum(secrets), secrets
+}
+
+// localOnlyLibPreserve returns the bundle paths of local-only oversized
+// credential files whose skill still exists in incomingDir, so an incremental
+// library pull leaves them untouched on disk without copying them.
+func (e *Engine) localOnlyLibPreserve(incomingDir string) map[string]bool {
+	files := libSecretFiles(library.Library{Root: LibraryDir(e.Home)})
+	preserve := map[string]bool{}
+	for _, bp := range localOnlyLibFiles(files) {
+		rest, ok := strings.CutPrefix(bp, "skills/")
+		skill, _, _ := strings.Cut(rest, "/")
+		if !ok || skill == "" || strings.Contains(bp, "..") {
+			continue
+		}
+		if _, err := os.Stat(filepath.Join(incomingDir, "skills", skill)); err != nil {
+			continue
+		}
+		preserve[bp] = true
+	}
+	return preserve
+}
+
 // keepLocalOnlyLibFiles copies this library's local-only credential files
 // into the extracted tree dir (bundle layout) before it replaces the
 // library, so a pull does not move them to the backup. Files of skills the

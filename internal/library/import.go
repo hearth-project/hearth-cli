@@ -184,13 +184,19 @@ func CopyTree(src, dst string) (skipped []string, err error) {
 			return err
 		}
 		defer in.Close()
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm()|0o600)
+		wantMode := info.Mode().Perm() | 0o600
+		out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, wantMode)
 		if err != nil {
 			return err
 		}
 		if _, err := io.Copy(out, in); err != nil {
 			out.Close()
 			return err
+		}
+		// os.OpenFile ignores mode when target already exists; sync permissions
+		// explicitly so executable-bit changes (0644 <-> 0755) take effect.
+		if fi, err := out.Stat(); err == nil && fi.Mode().Perm() != wantMode {
+			_ = out.Chmod(wantMode)
 		}
 		return out.Close()
 	})

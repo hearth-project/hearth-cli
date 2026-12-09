@@ -117,6 +117,10 @@ func (e *Engine) ShareTop(dryRun bool) ([]AutoShared, error) {
 			case teamSum == sum:
 				res.Op = "unchanged"
 				stateChanged = state.set(team, it.typ, it.name, sum) || stateChanged
+			case teamSum != "" && last == sum && state.adoptedTeam(team, it.typ, it.name) == teamSum:
+				// Already adopted this exact team version, even though the local
+				// filesystem could not preserve every metadata bit (e.g. chmod).
+				res.Op = "unchanged"
 			case teamSum != "" && (last == "" || last == sum):
 				// This machine has not edited the copy since it last
 				// published (or never had a baseline). The team's version
@@ -132,7 +136,14 @@ func (e *Engine) ShareTop(dryRun bool) ([]AutoShared, error) {
 					break
 				}
 				res.Op, res.Version = "refreshed", v
-				stateChanged = state.set(team, it.typ, it.name, teamSum) || stateChanged
+				// Record the actual post-adopt local hash so a filesystem that
+				// ignores chmod cannot make the next cycle mistake it for a new
+				// local edit and ping-pong the package back to the team.
+				adoptedLocal := teamSum
+				if _, localSum, _, berr := e.bundleItem(it.typ, it.name, false); berr == nil && localSum != "" {
+					adoptedLocal = localSum
+				}
+				stateChanged = state.setAdopted(team, it.typ, it.name, adoptedLocal, teamSum) || stateChanged
 				refreshed = true
 			case teamSum == "" && last != "":
 				// The package was deliberately removed from the team.

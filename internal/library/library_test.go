@@ -309,3 +309,37 @@ func mustLink(t *testing.T, target, at string) string {
 	}
 	return at
 }
+
+// CopyTree must update permissions on already-existing destination files
+// (0644 <-> 0755), because os.OpenFile ignores mode on existing files.
+func TestCopyTreeSyncsExistingFileModes(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "src")
+	dst := filepath.Join(t.TempDir(), "dst")
+	write(t, filepath.Join(src, "SKILL.md"), "same\n")
+	write(t, filepath.Join(src, "run.sh"), "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(src, "SKILL.md"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(src, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	write(t, filepath.Join(dst, "SKILL.md"), "same\n")
+	write(t, filepath.Join(dst, "run.sh"), "#!/bin/sh\n")
+	if err := os.Chmod(filepath.Join(dst, "SKILL.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dst, "run.sh"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := CopyTree(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "SKILL.md")); err != nil || fi.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("SKILL.md kept exec bit after CopyTree: mode=%o err=%v", fi.Mode().Perm(), err)
+	}
+	if fi, err := os.Stat(filepath.Join(dst, "run.sh")); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("run.sh lost exec bit after CopyTree: mode=%o err=%v", fi.Mode().Perm(), err)
+	}
+}
