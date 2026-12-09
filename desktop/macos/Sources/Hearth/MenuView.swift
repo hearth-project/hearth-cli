@@ -10,7 +10,7 @@ struct MenuView: View {
     var snapshot = false
 
     @State var expanded: String? = nil
-    @State var note: String? = nil
+    @StateObject private var note = MenuNote()
     @State private var copyError: String?
     @State private var copying = false
     @State private var confirmUpdate = false
@@ -81,13 +81,19 @@ struct MenuView: View {
         }
     }
 
+    private func showNote(_ message: String) {
+        withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) {
+            note.show(message)
+        }
+    }
+
     private func copyInstallCommand() {
         copying = true
         Task {
             defer { copying = false }
             copyError = nil
             do {
-                note = try await store.copyInstallCommand()
+                showNote(try await store.copyInstallCommand())
             } catch {
                 copyError = error.localizedDescription
             }
@@ -97,7 +103,7 @@ struct MenuView: View {
     private func triggerSync() {
         Task {
             let res = await store.syncNow()
-            withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note = res.message }
+            showNote(res.message)
         }
     }
 
@@ -153,7 +159,7 @@ struct MenuView: View {
                 Text("重新登录后才能查看机器。主密码在终端里输入，不经过这个应用。")
                     .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 Button("重新登录") {
-                    note = Actions.loginInTerminal()
+                    showNote(Actions.loginInTerminal())
                     Task { await store.waitForLogin() }
                 }
                 .modifier(PrimaryButton())
@@ -212,7 +218,7 @@ struct MenuView: View {
 
     private var noteView: some View {
         ZStack {
-            if let n = note {
+            if let n = note.text {
                 Text(n).font(.system(size: 11, weight: .medium)).lineLimit(2).multilineTextAlignment(.center)
                     .padding(.horizontal, 10).padding(.vertical, 5)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.regularMaterial))
@@ -221,9 +227,12 @@ struct MenuView: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 8)
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
+                    .onTapGesture {
+                        withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note.clear() }
+                    }
             }
         }
-        .animation(Theme.motion(Theme.spring, reduce: reduceMotion), value: note)
+        .animation(Theme.motion(Theme.spring, reduce: reduceMotion), value: note.text)
     }
 
     private func section(_ title: String, _ ms: [Machine]) -> some View {
@@ -249,7 +258,7 @@ struct MenuView: View {
                                 expanded = expanded == m.id ? nil : m.id
                             }
                         },
-                        say: { note = $0 },
+                        say: showNote,
                         rename: { name in try await store.rename(m, to: name) },
                         updateTags: { tags in try await store.setTags(m, tags: tags) },
                         compact: true,
@@ -295,12 +304,6 @@ struct MenuView: View {
             .help(store.error ?? store.updated.map { "同步与刷新 · 更新于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "同步与刷新")
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
-        .task(id: note) {
-            if note != nil {
-                do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-                withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note = nil }
-            }
-        }
     }
 
     private var aboutRow: some View {
@@ -366,8 +369,43 @@ struct MenuView: View {
             } else {
                 s = "已是最新版本" + (updates.currentVersion.isEmpty ? "" : " \(updates.currentVersion)")
             }
-            withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note = s }
+            showNote(s)
         }
+    }
+}
+
+/// Ephemeral floating notice inside the menu bar dropdown.
+/// Auto-dismisses independently of SwiftUI's `.task(id:)` lifecycle so closing
+/// or reopening the MenuBarExtra window (or showing the same text twice) cannot
+/// leave a notice stuck on screen.
+@MainActor
+final class MenuNote: ObservableObject {
+    @Published private(set) var text: String?
+    private var generation = 0
+    private var dismissTask: Task<Void, Never>?
+
+    func show(_ message: String, duration: UInt64 = 3_000_000_000) {
+        generation += 1
+        let g = generation
+        dismissTask?.cancel()
+        text = message
+        dismissTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: duration)
+            } catch {
+                return
+            }
+            guard let self, self.generation == g else { return }
+            self.text = nil
+            self.dismissTask = nil
+        }
+    }
+
+    func clear() {
+        generation += 1
+        dismissTask?.cancel()
+        dismissTask = nil
+        text = nil
     }
 }
 
