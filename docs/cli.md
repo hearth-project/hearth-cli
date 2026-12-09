@@ -128,6 +128,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth daemon stop`](#hearth-daemon-stop) | Stop the background daemon |
 | [`hearth daemon restart`](#hearth-daemon-restart) | Restart the background daemon (safe over relay SSH with --detached) |
 | [`hearth daemon status`](#hearth-daemon-status) | Show whether the daemon is running |
+| [`hearth daemon rc`](#hearth-daemon-rc) | Enable, disable, or inspect managed ~/.bashrc and ~/.zshrc identity blocks |
 | [`hearth self-update`](#hearth-self-update) | Replace this binary (or online machines with --all/--tag/--machines) with the server's build |
 | [`hearth login`](#hearth-login) | Log in and register this machine as a device |
 | [`hearth logout`](#hearth-logout) | Revoke this device, clear its local login and clean temporary credentials |
@@ -1631,6 +1632,14 @@ Show whether the daemon is running
 
 ```text
 hearth daemon status
+```
+
+## hearth daemon rc
+
+Enable, disable, or inspect managed ~/.bashrc and ~/.zshrc identity blocks
+
+```text
+hearth daemon rc [on|off|status]
 ```
 
 ## hearth self-update

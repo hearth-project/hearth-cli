@@ -104,3 +104,45 @@ func TestSameFileFollowsLinks(t *testing.T) {
 		t.Fatal("sameFile")
 	}
 }
+
+func TestCollectOnboardWorkspaceLoginHint(t *testing.T) {
+	homeRoot := t.TempDir()
+	t.Setenv("HOME", homeRoot)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HEARTH_HOME", "")
+	t.Setenv("HEARTH_WORKSPACE", "")
+	t.Setenv("HEARTH_USER", "")
+
+	ws := t.TempDir()
+	wsHome, err := client.InitWorkspace(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _ := os.Hostname()
+	cfg := &client.Config{DeviceID: "dev-1", DeviceName: host, Email: "alice@example.com", Server: "https://h.example.com"}
+	if err := client.SaveConfig(wsHome, cfg); err != nil {
+		t.Fatal(err)
+	}
+	client.RememberSetupWorkspace(wsHome, cfg)
+
+	outside := t.TempDir()
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(outside); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chdir(origWD) }()
+
+	st := collectOnboard()
+	if st.LoggedIn {
+		t.Fatal("expected LoggedIn=false outside workspace")
+	}
+	if len(st.WorkspaceLogins) != 1 || !strings.Contains(st.WorkspaceLogins[0], ws) {
+		t.Fatalf("expected workspace login hint for %s, got %+v", ws, st.WorkspaceLogins)
+	}
+	if len(st.Next) != 1 || st.Next[0].ID != "workspace-login" || !strings.Contains(st.Next[0].Command, ws) {
+		t.Fatalf("unexpected next steps: %+v", st.Next)
+	}
+}

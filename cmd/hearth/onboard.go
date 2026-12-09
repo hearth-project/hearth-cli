@@ -53,6 +53,7 @@ type onboardStatus struct {
 	Registration    string                `json:"registration,omitempty"` // invite, open, closed: how new accounts sign up
 	Email           string                `json:"email,omitempty"`
 	HomeLogin       string                `json:"home_login,omitempty"`       // ~/.hearth's account while this workspace has no login
+	WorkspaceLogins []string              `json:"workspace_logins,omitempty"` // verified workspace logins found on this host when ~/.hearth is unlogged
 	IdentityChoices []string              `json:"identity_choices,omitempty"` // accounts known here when none is certain
 	Device          string                `json:"device,omitempty"`
 	Machine         string                `json:"machine"`
@@ -154,6 +155,29 @@ func collectOnboard() onboardStatus {
 	}
 	cfg, err := client.LoadConfig(home)
 	if err != nil {
+		if filepath.Clean(home) == filepath.Clean(client.DefaultHome()) {
+			if wsLogins := client.LocalWorkspaceLogins(); len(wsLogins) > 0 {
+				st.Next = []nextStep{}
+				for _, l := range wsLogins {
+					st.WorkspaceLogins = append(st.WorkspaceLogins, fmt.Sprintf("%s (%s)", l.Workspace, l.Config.Email))
+				}
+				if len(wsLogins) == 1 {
+					l := wsLogins[0]
+					add(nextStep{
+						ID:      "workspace-login",
+						Why:     fmt.Sprintf("checked %s (HEARTH_HOME is unset and current directory is outside %s), where %s is already logged in", home, l.Workspace, l.Config.Email),
+						Command: fmt.Sprintf("cd %s && hearth status   # or: hearth --workspace %s status", l.Workspace, l.Workspace),
+					})
+				} else {
+					add(nextStep{
+						ID:      "workspace-login",
+						Why:     fmt.Sprintf("checked %s (HEARTH_HOME is unset and current directory is outside any workspace), but this host already has workspace logins: %s", home, strings.Join(st.WorkspaceLogins, ", ")),
+						Command: "hearth --workspace <dir> status   # or cd into your workspace / set HEARTH_HOME",
+					})
+				}
+				return st
+			}
+		}
 		if n, ok := moveLoginStep(home, st.Workspace); ok {
 			st.HomeLogin = n.login
 			add(n.step)

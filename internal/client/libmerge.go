@@ -66,6 +66,7 @@ func (e *Engine) libMerge() (LibResult, error) {
 	}
 	libMerging = true
 	defer func() { libMerging = false }()
+	e.cleanLibraryArtifacts()
 	st, err := loadLibState(e.Home)
 	if err != nil {
 		return LibResult{}, err

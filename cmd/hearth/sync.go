@@ -65,7 +65,11 @@ func printStatus() error {
 		t.add("workspace", ws)
 	}
 	if !st.LoggedIn {
-		t.add("account", "not logged in on this machine")
+		if len(st.WorkspaceLogins) > 0 {
+			t.add("account", fmt.Sprintf("not logged in in %s (HEARTH_HOME unset; found workspace login: %s)", home, strings.Join(st.WorkspaceLogins, ", ")))
+		} else {
+			t.add("account", "not logged in on this machine")
+		}
 		t.print()
 		printNext(st.Next)
 		return nil
@@ -379,12 +383,13 @@ func daemonCmd() *cobra.Command {
 						log.Print(msg)
 					}
 					lastSSH = msg
-					// Shared account: this person's shells get their own
-					// agent homes back at the end of the rc files.
-					if ch, err := client.EnsureIdentityRC(e.Home, e.Cfg.Email); err != nil {
+					// Workspace login: keep identity.sh current and upgrade
+					// legacy rc headers in place without moving or re-adding
+					// a block the user removed.
+					if ch, err := client.RefreshIdentityRC(e.Home, e.Cfg.Email); err != nil {
 						log.Printf("identity block: %v", err)
 					} else if len(ch) > 0 {
-						log.Printf("identity block placed at the end of %s", strings.Join(ch, ", "))
+						log.Printf("identity block updated in %s", strings.Join(ch, ", "))
 					}
 				}
 				if ctx.Err() != nil {
@@ -634,6 +639,50 @@ func daemonCmd() *cobra.Command {
 				fmt.Printf("daemon: running (pid %d), log %s\n", pid, client.DaemonLog(client.Home()))
 			}
 			return nil
+		},
+	}, &cobra.Command{
+		Use:   "rc [on|off|status]",
+		Short: "Enable, disable, or inspect managed ~/.bashrc and ~/.zshrc identity blocks",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			home := client.Home()
+			mode := "status"
+			if len(args) == 1 {
+				mode = strings.ToLower(strings.TrimSpace(args[0]))
+			}
+			switch mode {
+			case "status":
+				state := "on"
+				if !client.IdentityRCEnabled(home) {
+					state = "off"
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "shell rc management: %s (home: %s)\n", state, home)
+				return nil
+			case "off":
+				changed, err := client.SetIdentityRC(home, false)
+				if err != nil {
+					return err
+				}
+				if len(changed) > 0 {
+					fmt.Fprintf(cmd.OutOrStdout(), "shell rc management disabled; removed block from %s\n", strings.Join(changed, ", "))
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), "shell rc management disabled")
+				}
+				return nil
+			case "on":
+				changed, err := client.SetIdentityRC(home, true)
+				if err != nil {
+					return err
+				}
+				if len(changed) > 0 {
+					fmt.Fprintf(cmd.OutOrStdout(), "shell rc management enabled; updated %s\n", strings.Join(changed, ", "))
+				} else {
+					fmt.Fprintln(cmd.OutOrStdout(), "shell rc management enabled")
+				}
+				return nil
+			default:
+				return fmt.Errorf("expected on, off, or status (got %q)", args[0])
+			}
 		},
 	})
 	return c

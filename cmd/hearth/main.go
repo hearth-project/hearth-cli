@@ -230,11 +230,13 @@ func initCmd() *cobra.Command {
 }
 
 func engine() (*client.Engine, error) {
-	e, err := client.NewEngine(client.Home())
+	home := client.Home()
+	e, err := client.NewEngine(home)
 	if err == nil {
 		labelEngine = e
+		return e, nil
 	}
-	return e, err
+	return nil, client.DiagnoseNotLoggedIn(home, err)
 }
 
 // Machine names as shown: "alias (host)" for machines the user named. The

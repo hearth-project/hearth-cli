@@ -1,8 +1,10 @@
 package client
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -156,5 +158,49 @@ func TestWorkspaceHomesPerPerson(t *testing.T) {
 	}
 	if InWorkspaceState(ws, filepath.Join(ws, ".hearthx")) {
 		t.Fatal("InWorkspaceState")
+	}
+}
+
+func TestLocalWorkspaceLoginsAndDiagnoseNotLoggedIn(t *testing.T) {
+	homeRoot := t.TempDir()
+	t.Setenv("HOME", homeRoot)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+
+	// Without any workspace login, DiagnoseNotLoggedIn returns ErrNotLoggedIn untouched.
+	if got := DiagnoseNotLoggedIn(DefaultHome(), ErrNotLoggedIn); got != ErrNotLoggedIn {
+		t.Fatalf("expected bare ErrNotLoggedIn, got %v", got)
+	}
+
+	ws := t.TempDir()
+	wsHome, err := InitWorkspace(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &Config{DeviceID: "dev1", DeviceName: hostname(), Email: "alice@example.org", Server: "https://h.example.org"}
+	if err := SaveConfig(wsHome, cfg); err != nil {
+		t.Fatal(err)
+	}
+	RememberSetupWorkspace(wsHome, cfg)
+
+	logins := LocalWorkspaceLogins()
+	if len(logins) != 1 || logins[0].Home != wsHome || logins[0].Workspace != ws {
+		t.Fatalf("LocalWorkspaceLogins: got %+v", logins)
+	}
+
+	diag := DiagnoseNotLoggedIn(DefaultHome(), ErrNotLoggedIn)
+	if !errors.Is(diag, ErrNotLoggedIn) {
+		t.Fatalf("diagnosed error must still wrap ErrNotLoggedIn: %v", diag)
+	}
+	msg := diag.Error()
+	for _, want := range []string{ws, "alice@example.org", "--workspace", "HEARTH_HOME=" + wsHome} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("expected %q in diagnostic:\n%s", want, msg)
+		}
+	}
+
+	// Explicit non-default home should not be rewritten with unrelated hints.
+	otherHome := filepath.Join(t.TempDir(), ".hearth")
+	if got := DiagnoseNotLoggedIn(otherHome, ErrNotLoggedIn); got != ErrNotLoggedIn {
+		t.Fatalf("non-default home should stay bare ErrNotLoggedIn, got %v", got)
 	}
 }

@@ -158,6 +158,7 @@ func (e *Engine) LibPull(force bool) (LibResult, error) {
 }
 
 func (e *Engine) libPull(force bool) (LibResult, error) {
+	e.cleanLibraryArtifacts()
 	st, err := loadLibState(e.Home)
 	if err != nil {
 		return LibResult{}, err
@@ -248,7 +249,13 @@ func (e *Engine) installLibrary(tmp string) error {
 			return err
 		}
 	}
-	return os.Rename(tmp, lib.Root)
+	if err := os.Rename(tmp, lib.Root); err != nil {
+		return err
+	}
+	if n := PruneBackups(e.Home); n > 0 && e.Logf != nil {
+		e.Logf("library: pruned %d old backup(s)", n)
+	}
+	return nil
 }
 
 // SetSkillsDir moves the single skills copy to dir (portable path) and

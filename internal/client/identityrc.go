@@ -11,48 +11,127 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
-func shellDir(home string) string { return filepath.Join(home, "shell") }
+func shellDir(home string) string     { return filepath.Join(home, "shell") }
+func shellOffPath(home string) string { return filepath.Join(home, "shell-off-here") }
+
+// IdentityRCEnabled reports whether Hearth manages the identity block in
+// ~/.bashrc and ~/.zshrc for home (default true; HEARTH_NO_RC=1 or
+// `hearth daemon rc off` disables it).
+func IdentityRCEnabled(home string) bool {
+	if os.Getenv("HEARTH_NO_RC") == "1" {
+		return false
+	}
+	_, err := os.Stat(shellOffPath(home))
+	return err != nil
+}
+
+// SetIdentityRC enables or disables managed shell RC updates for home.
+// Disabling removes any existing managed block and identity script right away.
+func SetIdentityRC(home string, on bool) ([]string, error) {
+	if !on {
+		if err := writeFileAtomic(shellOffPath(home), []byte("disabled\n"), 0o600); err != nil {
+			return nil, err
+		}
+		return removeIdentityRC(home)
+	}
+	if err := os.Remove(shellOffPath(home)); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	cfg, err := LoadConfig(home)
+	if err != nil || cfg.Email == "" {
+		return nil, nil
+	}
+	return EnsureIdentityRC(home, cfg.Email)
+}
 
 func rcBegin(script string) string {
-	return "# >>> hearth env " + script + " (managed; remove with `hearth env uninstall`) >>>"
+	return "# >>> hearth env " + script + " (managed by hearth; disable with `hearth daemon rc off`) >>>"
 }
-func rcEnd(script string) string { return "# <<< hearth env " + script + " <<<" }
+func rcBeginPrefix(script string) string { return "# >>> hearth env " + script + " " }
+func rcEnd(script string) string         { return "# <<< hearth env " + script + " <<<" }
 
 func rcBlock(script string) string {
 	return rcBegin(script) + "\n[ -f " + shq(script) + " ] && . " + shq(script) + "\n" + rcEnd(script) + "\n"
 }
 
-func stripRCBlock(s, script string) string {
-	begin, endMark := rcBegin(script), rcEnd(script)
+// findRCBlock locates the first managed block for script, matching both the
+// current header and legacy headers (such as the old `hearth env uninstall`
+// comment).
+func findRCBlock(s, script string) (int, int, bool) {
+	prefix, endMark := rcBeginPrefix(script), rcEnd(script)
+	offset := 0
 	for {
-		i := strings.Index(s, begin)
-		if i < 0 {
-			return s
+		rel := strings.Index(s[offset:], prefix)
+		if rel < 0 {
+			return 0, 0, false
+		}
+		i := offset + rel
+		if i > 0 && s[i-1] != '\n' {
+			offset = i + len(prefix)
+			continue
+		}
+		lineEnd := strings.IndexByte(s[i:], '\n')
+		var header string
+		if lineEnd < 0 {
+			header = s[i:]
+		} else {
+			header = s[i : i+lineEnd]
+		}
+		if !strings.HasSuffix(header, ">>>") {
+			offset = i + len(prefix)
+			continue
 		}
 		j := strings.Index(s[i:], endMark)
 		if j < 0 {
-			return s
+			return 0, 0, false
 		}
 		end := i + j + len(endMark)
 		if end < len(s) && s[end] == '\n' {
 			end++
 		}
-		s = s[:i] + s[end:]
+		return i, end, true
+	}
+}
+
+func stripRCBlock(s, script string) string {
+	for {
+		start, end, ok := findRCBlock(s, script)
+		if !ok {
+			return s
+		}
+		s = s[:start] + s[end:]
 	}
 }
 
 func installRC(rc, script string) (bool, error) {
+	return installRCMode(rc, script, true)
+}
+
+// installRCMode writes the managed block into rc. When a block for script is
+// already present it is updated in place so user lines appended after it keep
+// their order (and unchanged blocks never rewrite the file). When missing, the
+// block is appended only if appendIfMissing is true.
+func installRCMode(rc, script string, appendIfMissing bool) (bool, error) {
 	old, err := os.ReadFile(rc)
 	if err != nil && !os.IsNotExist(err) {
 		return false, err
 	}
-	stripped := stripRCBlock(string(old), script)
-	next := stripped
-	if next != "" && !strings.HasSuffix(next, "\n") {
-		next += "\n"
+	cur := string(old)
+	block := rcBlock(script)
+	var next string
+	if start, end, ok := findRCBlock(cur, script); ok {
+		next = cur[:start] + block + stripRCBlock(cur[end:], script)
+	} else {
+		if !appendIfMissing {
+			return false, nil
+		}
+		next = cur
+		if next != "" && !strings.HasSuffix(next, "\n") {
+			next += "\n"
+		}
+		next += block
 	}
-	next += rcBlock(script)
-	if next == string(old) {
+	if next == cur {
 		return false, nil
 	}
 	mode := os.FileMode(0o644)
@@ -174,12 +253,66 @@ func agentHomeExports(home string) map[string]string {
 
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'" }
 
+func rcFiles() []string {
+	h, _ := os.UserHomeDir()
+	rcs := []string{filepath.Join(h, ".bashrc")}
+	if _, err := os.Stat(filepath.Join(h, ".zshrc")); err == nil {
+		rcs = append(rcs, filepath.Join(h, ".zshrc"))
+	}
+	return rcs
+}
+
+// isExclusiveWorkspaceLogin reports whether home appears to be the sole Hearth
+// login on this Unix account (no ~/.hearth login and no other active workspace
+// login for this host). When true, identity.sh may safely fall back to home in
+// non-Hearth shells where HEARTH_USER and HEARTH_HOME are unset; when false,
+// it restricts exports strictly to HEARTH_USER == email so colleagues sharing
+// an account do not collide.
+func isExclusiveWorkspaceLogin(home, email string) bool {
+	clean := filepath.Clean(home)
+	if strings.Contains(filepath.ToSlash(clean), "/.hearth/users/") {
+		return false
+	}
+	if _, err := LoadConfig(DefaultHome()); err == nil {
+		return false
+	}
+	if ws := WorkspaceOf(clean); ws != "" {
+		if entries, err := os.ReadDir(filepath.Join(ws, ".hearth", "users")); err == nil {
+			for _, e := range entries {
+				if e.IsDir() {
+					return false
+				}
+			}
+		}
+	}
+	for _, l := range LocalWorkspaceLogins() {
+		if filepath.Clean(l.Home) != clean || !strings.EqualFold(l.Config.Email, email) {
+			return false
+		}
+	}
+	for _, h := range rcIdentityHomes() {
+		if filepath.Clean(h) == clean {
+			continue
+		}
+		if cfg, err := LoadConfig(h); err == nil && cfg.DeviceID != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // identityBody is the script the block sources.
 func identityBody(home, email string) string {
 	var b strings.Builder
-	b.WriteString("# Generated by hearth: on this shared account, sessions of " + email + "'s own sshd\n")
-	b.WriteString("# (HEARTH_USER) use their agent homes, whatever lines before this exported.\n")
-	fmt.Fprintf(&b, "if [ \"${HEARTH_USER:-}\" = %s ]; then\n", shq(email))
+	if isExclusiveWorkspaceLogin(home, email) {
+		b.WriteString("# Generated by hearth: sets workspace and agent homes for " + email + " (matched via\n")
+		b.WriteString("# HEARTH_USER, or as the sole workspace login on this account when HEARTH_USER/HEARTH_HOME are unset).\n")
+		fmt.Fprintf(&b, "if [ \"${HEARTH_USER:-}\" = %s ] || { [ -z \"${HEARTH_USER:-}\" ] && [ -z \"${HEARTH_HOME:-}\" ] && [ ! -f \"${HOME:-}/.hearth/config.json\" ]; }; then\n", shq(email))
+	} else {
+		b.WriteString("# Generated by hearth: on this shared account, sessions of " + email + "'s own sshd\n")
+		b.WriteString("# (HEARTH_USER) use their agent homes, whatever lines before this exported.\n")
+		fmt.Fprintf(&b, "if [ \"${HEARTH_USER:-}\" = %s ]; then\n", shq(email))
+	}
 	fmt.Fprintf(&b, "  export HEARTH_HOME=%s\n", shq(home))
 	if ws := WorkspaceOf(home); ws != "" {
 		fmt.Fprintf(&b, "  export HEARTH_WORKSPACE=%s\n", shq(ws))
@@ -197,29 +330,43 @@ func identityBody(home, email string) string {
 	return b.String()
 }
 
-// EnsureIdentityRC keeps the block at the end of the rc files on a shared
-// account (a workspace); elsewhere it removes it. The daemon runs it each
-// loop, so lines appended after it later (another person's installer) do
-// not win. Returns the rc files it changed.
-func EnsureIdentityRC(home, email string) ([]string, error) {
-	h, _ := os.UserHomeDir()
-	rcs := []string{filepath.Join(h, ".bashrc")}
-	if _, err := os.Stat(filepath.Join(h, ".zshrc")); err == nil {
-		rcs = append(rcs, filepath.Join(h, ".zshrc"))
-	}
+func removeIdentityRC(home string) ([]string, error) {
 	script := identityScript(home)
 	var changed []string
-	if WorkspaceOf(home) == "" || email == "" {
-		for _, rc := range rcs {
-			if c, err := uninstallRC(rc, script); err != nil {
-				return changed, err
-			} else if c {
-				changed = append(changed, rc)
-			}
+	for _, rc := range rcFiles() {
+		if c, err := uninstallRC(rc, script); err != nil {
+			return changed, err
+		} else if c {
+			changed = append(changed, rc)
 		}
-		_ = os.Remove(script)
-		return changed, nil
 	}
+	_ = os.Remove(script)
+	return changed, nil
+}
+
+// EnsureIdentityRC installs or updates the identity script and rc block for a
+// workspace login (unless disabled via `hearth daemon rc off` or HEARTH_NO_RC=1);
+// when email is empty or home is not a workspace it removes them. An existing
+// block is updated in place without reordering lines after it.
+func EnsureIdentityRC(home, email string) ([]string, error) {
+	return syncIdentityRC(home, email, true)
+}
+
+// RefreshIdentityRC keeps identity.sh up to date during daemon loops and
+// upgrades legacy rc headers in place, without re-adding a block the user
+// removed or moving an existing block past user-appended lines.
+func RefreshIdentityRC(home, email string) ([]string, error) {
+	return syncIdentityRC(home, email, false)
+}
+
+func syncIdentityRC(home, email string, appendIfMissing bool) ([]string, error) {
+	if WorkspaceOf(home) == "" || email == "" {
+		return removeIdentityRC(home)
+	}
+	if !IdentityRCEnabled(home) {
+		return nil, nil
+	}
+	script := identityScript(home)
 	if err := os.MkdirAll(filepath.Dir(script), 0o700); err != nil {
 		return nil, err
 	}
@@ -232,8 +379,9 @@ func EnsureIdentityRC(home, email string) ([]string, error) {
 			return nil, err
 		}
 	}
-	for _, rc := range rcs {
-		c, err := installRC(rc, script) // appended last; moved back to the end if lines follow it
+	var changed []string
+	for _, rc := range rcFiles() {
+		c, err := installRCMode(rc, script, appendIfMissing)
 		if err != nil {
 			return changed, err
 		}

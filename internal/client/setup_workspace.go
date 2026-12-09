@@ -2,6 +2,7 @@ package client
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,6 +43,140 @@ type WorkspaceLogin struct {
 	Config          *Config
 }
 
+// rcIdentityHomes extracts Hearth home paths referenced by managed identity
+// blocks in ~/.bashrc and ~/.zshrc without evaluating the files.
+func rcIdentityHomes() []string {
+	h, _ := os.UserHomeDir()
+	seen := map[string]bool{}
+	var out []string
+	for _, rc := range []string{".bashrc", ".zshrc"} {
+		b, _ := os.ReadFile(filepath.Join(h, rc))
+		for line := range strings.SplitSeq(string(b), "\n") {
+			if p, ok := strings.CutPrefix(line, "# <<< hearth env "); ok {
+				if home, ok := strings.CutSuffix(p, "/shell/identity.sh <<<"); ok && filepath.IsAbs(home) {
+					clean := filepath.Clean(home)
+					if !seen[clean] {
+						seen[clean] = true
+						out = append(out, clean)
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func workspaceCandidateHomes(ws string) []string {
+	ws = filepath.Clean(ws)
+	base := filepath.Join(ws, ".hearth")
+	out := []string{base, filepath.Join(base, "hosts", hostKey())}
+	if users, err := os.ReadDir(filepath.Join(base, "users")); err == nil {
+		for _, u := range users {
+			if !u.IsDir() {
+				continue
+			}
+			uh := filepath.Join(base, "users", u.Name())
+			out = append(out, uh, filepath.Join(uh, "hosts", hostKey()))
+		}
+	}
+	return out
+}
+
+func verifyLocalWorkspaceLogin(home string) (WorkspaceLogin, bool) {
+	home = filepath.Clean(home)
+	ws := WorkspaceOf(home)
+	if !filepath.IsAbs(ws) || !InWorkspaceState(ws, home) || home == filepath.Clean(DefaultHome()) {
+		return WorkspaceLogin{}, false
+	}
+	cfg, err := LoadConfig(home)
+	if err != nil || cfg.DeviceID == "" {
+		return WorkspaceLogin{}, false
+	}
+	// Per-host directory or explicit local owner. For a legacy base with
+	// no owner marker, require an exact hostname, not a short-name match.
+	marker, err := os.ReadFile(filepath.Join(home, hostMarker))
+	if err == nil {
+		if strings.TrimSpace(string(marker)) != hostKey() {
+			return WorkspaceLogin{}, false
+		}
+	} else if !os.IsNotExist(err) || (home == filepath.Join(ws, ".hearth") && !strings.EqualFold(cfg.DeviceName, hostname())) {
+		return WorkspaceLogin{}, false
+	}
+	return WorkspaceLogin{Home: home, Workspace: ws, Config: cfg}, true
+}
+
+// LocalWorkspaceLogins returns verified workspace logins belonging to this host
+// across all accounts recorded in setup hints or shell rc markers.
+func LocalWorkspaceLogins() []WorkspaceLogin {
+	candidates := map[string]bool{}
+	if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
+		root := filepath.Join(cacheDir, "hearth", "setup-workspaces")
+		if buckets, err := os.ReadDir(root); err == nil {
+			for _, bucket := range buckets {
+				if !bucket.IsDir() {
+					continue
+				}
+				bdir := filepath.Join(root, bucket.Name())
+				files, _ := os.ReadDir(bdir)
+				for _, f := range files {
+					if !f.Type().IsRegular() || len(f.Name()) != 64 {
+						continue
+					}
+					if b, err := os.ReadFile(filepath.Join(bdir, f.Name())); err == nil && filepath.IsAbs(strings.TrimSpace(string(b))) {
+						for _, h := range workspaceCandidateHomes(strings.TrimSpace(string(b))) {
+							candidates[h] = true
+						}
+					}
+				}
+			}
+		}
+	}
+	for _, h := range rcIdentityHomes() {
+		candidates[h] = true
+		if ws := WorkspaceOf(h); filepath.IsAbs(ws) {
+			for _, ch := range workspaceCandidateHomes(ws) {
+				candidates[ch] = true
+			}
+		}
+	}
+	var matches []WorkspaceLogin
+	for home := range candidates {
+		if m, ok := verifyLocalWorkspaceLogin(home); ok {
+			matches = append(matches, m)
+		}
+	}
+	slices.SortFunc(matches, func(a, b WorkspaceLogin) int { return strings.Compare(a.Home, b.Home) })
+	return matches
+}
+
+// DiagnoseNotLoggedIn enriches ErrNotLoggedIn when Hearth fell back to the
+// unlogged default ~/.hearth while one or more workspace logins exist on this
+// host (for example, in shells where HEARTH_HOME/HEARTH_USER were not set).
+// The returned error still wraps ErrNotLoggedIn.
+func DiagnoseNotLoggedIn(home string, err error) error {
+	if !errors.Is(err, ErrNotLoggedIn) {
+		return err
+	}
+	if filepath.Clean(home) != filepath.Clean(DefaultHome()) {
+		return err
+	}
+	logins := LocalWorkspaceLogins()
+	if len(logins) == 0 {
+		return err
+	}
+	if len(logins) == 1 {
+		l := logins[0]
+		return fmt.Errorf("%w\nchecked %s (HEARTH_HOME is unset and current directory is outside any workspace), but found a workspace login in %s (%s)\nrun from %s, pass --workspace %s, or export HEARTH_HOME=%s",
+			err, home, l.Workspace, l.Config.Email, l.Workspace, l.Workspace, l.Home)
+	}
+	var parts []string
+	for _, l := range logins {
+		parts = append(parts, fmt.Sprintf("%s (%s, HEARTH_HOME=%s)", l.Workspace, l.Config.Email, l.Home))
+	}
+	return fmt.Errorf("%w\nchecked %s (HEARTH_HOME is unset and current directory is outside any workspace), but found workspace logins on this host: %s\ncd into your workspace, pass --workspace <dir>, or set HEARTH_HOME",
+		err, home, strings.Join(parts, "; "))
+}
+
 // SetupWorkspaces finds candidate logins outside the current directory,
 // without walking a shared filesystem or evaluating shell configuration.
 // Paths are only hints: verify the workspace, owner and account locally;
@@ -61,38 +196,19 @@ func SetupWorkspaces(server, email string) []WorkspaceLogin {
 	}
 	// Pre-existing clients leave this exact marker in the shell rc files.
 	// Only read the generated marker; do not source the file or the script.
-	h, _ := os.UserHomeDir()
-	for _, rc := range []string{".bashrc", ".zshrc"} {
-		b, _ := os.ReadFile(filepath.Join(h, rc))
-		for line := range strings.SplitSeq(string(b), "\n") {
-			if p, ok := strings.CutPrefix(line, "# <<< hearth env "); ok {
-				if home, ok := strings.CutSuffix(p, "/shell/identity.sh <<<"); ok && filepath.IsAbs(home) {
-					candidates[filepath.Clean(home)] = true
-				}
-			}
-		}
+	for _, home := range rcIdentityHomes() {
+		candidates[home] = true
 	}
 	var matches []WorkspaceLogin
 	for home := range candidates {
-		ws := WorkspaceOf(home)
-		if !filepath.IsAbs(ws) || !InWorkspaceState(ws, home) || home == DefaultHome() {
+		m, ok := verifyLocalWorkspaceLogin(home)
+		if !ok {
 			continue
 		}
-		cfg, err := LoadConfig(home)
-		if err != nil || cfg.DeviceID == "" || !strings.EqualFold(cfg.Email, email) || strings.TrimRight(cfg.Server, "/") != strings.TrimRight(server, "/") {
+		if !strings.EqualFold(m.Config.Email, email) || strings.TrimRight(m.Config.Server, "/") != strings.TrimRight(server, "/") {
 			continue
 		}
-		// Per-host directory or explicit local owner. For a legacy base with
-		// no owner marker, require an exact hostname, not a short-name match.
-		marker, err := os.ReadFile(filepath.Join(home, hostMarker))
-		if err == nil {
-			if strings.TrimSpace(string(marker)) != hostKey() {
-				continue
-			}
-		} else if !os.IsNotExist(err) || (home == filepath.Join(ws, ".hearth") && !strings.EqualFold(cfg.DeviceName, hostname())) {
-			continue
-		}
-		matches = append(matches, WorkspaceLogin{Home: home, Workspace: ws, Config: cfg})
+		matches = append(matches, m)
 	}
 	slices.SortFunc(matches, func(a, b WorkspaceLogin) int { return strings.Compare(a.Home, b.Home) })
 	return matches
