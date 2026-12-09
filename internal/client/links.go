@@ -241,7 +241,7 @@ func (e *Engine) Publish(team, typ, name string, allowSecrets bool) (int64, bool
 // first unless allowSecrets).
 func (e *Engine) bundleItem(typ, name string, allowSecrets bool) (data []byte, sum, desc string, err error) {
 	lib := library.Library{Root: LibraryDir(e.Home)}
-	tmp, err := os.MkdirTemp(e.Home, "publish-")
+	tmp, err := os.MkdirTemp("", "hearth-publish-")
 	if err != nil {
 		return nil, "", "", err
 	}

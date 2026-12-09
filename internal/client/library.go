@@ -1,10 +1,13 @@
 package client
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -100,15 +103,22 @@ func (e *Engine) libPush(allowSecrets bool) (LibResult, error) {
 	if _, err := EnsureUserConfig(e.Home); err != nil {
 		return LibResult{}, err
 	}
+	data, sum, secSum, secrets, err := e.libBundle()
+	if err != nil {
+		return LibResult{}, err
+	}
+	return e.libPushWith(allowSecrets, data, sum, secSum, secrets)
+}
+
+func (e *Engine) libPushWith(allowSecrets bool, data []byte, sum, secSum string, secrets map[string]string) (LibResult, error) {
+	if _, err := EnsureUserConfig(e.Home); err != nil {
+		return LibResult{}, err
+	}
 	st, err := loadLibState(e.Home)
 	if err != nil {
 		return LibResult{}, err
 	}
 	lib := library.Library{Root: LibraryDir(e.Home)}
-	data, sum, secSum, secrets, err := e.libBundle()
-	if err != nil {
-		return LibResult{}, err
-	}
 	if sum == st.SHA256 && secSum == st.SecretsSHA {
 		return LibResult{Op: "up-to-date", Version: st.Version}, nil
 	}
@@ -150,24 +160,28 @@ func (e *Engine) libPush(allowSecrets bool) (LibResult, error) {
 }
 
 // LibPull brings the server's latest library here. Local changes that
-// were not pushed yet are merged with it (force: replaced); the replaced
-// library is always moved to BackupDir first.
+// were not pushed yet are merged with it (force: replaced); replaced or
+// removed files are backed up in BackupDir first.
 func (e *Engine) LibPull(force bool) (LibResult, error) {
 	defer lockLibrary(e.Home)()
 	return e.libPull(force)
 }
 
 func (e *Engine) libPull(force bool) (LibResult, error) {
+	_, localSum, secSum, _, err := e.libBundle()
+	if err != nil {
+		return LibResult{}, err
+	}
+	return e.libPullWith(force, localSum, secSum)
+}
+
+func (e *Engine) libPullWith(force bool, localSum, secSum string) (LibResult, error) {
 	e.cleanLibraryArtifacts()
 	st, err := loadLibState(e.Home)
 	if err != nil {
 		return LibResult{}, err
 	}
 	lib := library.Library{Root: LibraryDir(e.Home)}
-	_, localSum, secSum, _, err := e.libBundle()
-	if err != nil {
-		return LibResult{}, err
-	}
 	localChanged := localSum != st.SHA256 || secSum != st.SecretsSHA
 	known := st.Version
 	if localChanged {
@@ -190,42 +204,83 @@ func (e *Engine) libPull(force bool) (LibResult, error) {
 	if localChanged && !force && !os.IsNotExist(statErr) {
 		return e.libMerge()
 	}
-	tmp := lib.Root + ".incoming-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	tmpBase, err := os.MkdirTemp("", "hearth-lib-incoming-")
+	if err != nil {
+		return LibResult{}, fmt.Errorf("extract library: %w", err)
+	}
+	defer os.RemoveAll(tmpBase)
+	tmp := filepath.Join(tmpBase, "x")
 	got, err := library.Extract(data, tmp)
 	if err != nil {
-		os.RemoveAll(tmp)
 		return LibResult{}, fmt.Errorf("extract library: %w", err)
 	}
 	if got != sum {
-		os.RemoveAll(tmp)
 		return LibResult{}, fmt.Errorf("library bundle hash mismatch")
-	}
-	if err := e.keepLocalOnlyLibFiles(tmp); err != nil {
-		os.RemoveAll(tmp)
-		return LibResult{}, fmt.Errorf("keep local-only skill files: %w", err)
 	}
 	if err := e.installLibrary(tmp); err != nil {
 		return LibResult{}, err
 	}
 	e.saveLibBase(data)
 	_, _ = e.restoreLibSecrets()
-	_, _, secSum, secrets, _ := e.libBundle()
+	secSum, secrets := e.libSecretsOnly()
 	return LibResult{Op: "pulled", Version: v}, saveJSON(libStatePath(e.Home), libState{Version: v, SHA256: sum, SecretsSHA: secSum, SecretFiles: fileSums(secrets)})
 }
 
 // installLibrary makes the extracted tree tmp the local library. The
 // bundle always carries skills/; config.toml decides whether they live in
-// the library or in the user's own directory.
+// the library or in the user's own directory. When the library already
+// exists and skills.dir did not move, files are updated incrementally in
+// place so unchanged files are not rewritten on slow shared filesystems.
 func (e *Engine) installLibrary(tmp string) error {
 	lib := library.Library{Root: LibraryDir(e.Home)}
 	newLib := library.Library{Root: tmp}
 	newSkills := newLib.SkillsDir()
 	extracted := filepath.Join(tmp, "skills")
+	externalSkills := filepath.Clean(newSkills) != filepath.Clean(extracted)
+	targetSkills := filepath.Join(lib.Root, "skills")
+	if externalSkills {
+		targetSkills = newSkills
+	}
 	oldSkills := lib.SkillsDir()
-	if filepath.Clean(newSkills) != filepath.Clean(extracted) {
+	_, rootErr := os.Stat(lib.Root)
+
+	if rootErr == nil && filepath.Clean(oldSkills) == filepath.Clean(targetSkills) {
+		preserve := e.localOnlyLibPreserve(tmp)
+		bak := e.nextLibraryBackupDir()
+		if !externalSkills {
+			if err := syncLibraryDir(tmp, lib.Root, "", bak, preserve); err != nil {
+				return err
+			}
+		} else {
+			skillsPreserve := map[string]bool{}
+			for bp := range preserve {
+				if rest, ok := strings.CutPrefix(bp, "skills/"); ok {
+					skillsPreserve[rest] = true
+				}
+			}
+			if err := syncLibraryDir(tmp, lib.Root, "skills", bak, nil); err != nil {
+				return err
+			}
+			if err := syncLibraryDir(extracted, targetSkills, "", filepath.Join(bak, "skills"), skillsPreserve); err != nil {
+				return err
+			}
+		}
+		if n := PruneBackups(e.Home); n > 0 && e.Logf != nil {
+			e.Logf("library: pruned %d old backup(s)", n)
+		}
+		return nil
+	}
+
+	// Fresh install or skills.dir relocation: carry local-only files into tmp
+	// and replace the directory cleanly.
+	if rootErr == nil {
+		if err := e.keepLocalOnlyLibFiles(tmp); err != nil {
+			return fmt.Errorf("keep local-only skill files: %w", err)
+		}
+	}
+	if externalSkills {
 		if _, err := os.Stat(extracted); err == nil {
 			if err := moveSkills(extracted, newSkills, filepath.Join(BackupDir(e.Home), time.Now().Format("20060102-150405"))); err != nil {
-				os.RemoveAll(tmp)
 				return err
 			}
 		}
@@ -237,25 +292,189 @@ func (e *Engine) installLibrary(tmp string) error {
 			}
 		}
 	}
-	if _, err := os.Stat(lib.Root); err == nil {
-		bak := filepath.Join(BackupDir(e.Home), time.Now().Format("20060102-150405"), "library")
-		for i := 2; fileExists(bak); i++ { // two syncs within a second
-			bak = filepath.Join(BackupDir(e.Home), time.Now().Format("20060102-150405")+"-"+strconv.Itoa(i), "library")
-		}
-		if err := os.MkdirAll(filepath.Dir(bak), 0o700); err != nil {
-			return err
-		}
-		if err := os.Rename(lib.Root, bak); err != nil {
+	stage := lib.Root + ".incoming-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	if err := os.Rename(tmp, stage); err != nil {
+		// tmp is typically in local OS temp (another filesystem): stage into e.Home.
+		if err := copyTree(tmp, stage); err != nil {
+			os.RemoveAll(stage)
 			return err
 		}
 	}
-	if err := os.Rename(tmp, lib.Root); err != nil {
+	if rootErr == nil {
+		bak := e.nextLibraryBackupDir()
+		if err := os.MkdirAll(filepath.Dir(bak), 0o700); err != nil {
+			os.RemoveAll(stage)
+			return err
+		}
+		if err := os.Rename(lib.Root, bak); err != nil {
+			os.RemoveAll(stage)
+			return err
+		}
+	}
+	if err := os.Rename(stage, lib.Root); err != nil {
+		os.RemoveAll(stage)
 		return err
 	}
 	if n := PruneBackups(e.Home); n > 0 && e.Logf != nil {
 		e.Logf("library: pruned %d old backup(s)", n)
 	}
 	return nil
+}
+
+func (e *Engine) nextLibraryBackupDir() string {
+	stamp := time.Now().Format("20060102-150405")
+	bak := filepath.Join(BackupDir(e.Home), stamp, "library")
+	for i := 2; fileExists(bak); i++ { // two syncs within a second
+		bak = filepath.Join(BackupDir(e.Home), stamp+"-"+strconv.Itoa(i), "library")
+	}
+	return bak
+}
+
+// syncLibraryDir updates dst in place to match src, writing only files whose
+// content or mode changed and removing files absent from src (except dotfiles
+// and paths in preserve). Replaced or removed files are backed up under
+// backupRoot lazily.
+func syncLibraryDir(src, dst, skipTop, backupRoot string, preserve map[string]bool) error {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
+		return err
+	}
+	expected := map[string]bool{}
+	if _, err := os.Stat(src); err == nil {
+		err = filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, _ := filepath.Rel(src, p)
+			if rel == "." {
+				return nil
+			}
+			relSlash := filepath.ToSlash(rel)
+			if skipTop != "" && (relSlash == skipTop || strings.HasPrefix(relSlash, skipTop+"/")) {
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			target := filepath.Join(dst, rel)
+			if d.IsDir() {
+				if fi, lerr := os.Lstat(target); lerr == nil && !fi.IsDir() {
+					if backupRoot != "" {
+						_ = backupRemovedPath(target, filepath.Join(backupRoot, rel))
+					} else {
+						_ = os.Remove(target)
+					}
+				}
+				return os.MkdirAll(target, 0o755)
+			}
+			if !d.Type().IsRegular() {
+				return nil
+			}
+			expected[relSlash] = true
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			wantMode := info.Mode().Perm()
+			if wantMode == 0 {
+				wantMode = 0o644
+			}
+			srcBytes, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			dstInfo, lerr := os.Lstat(target)
+			if lerr == nil && dstInfo.Mode().IsRegular() && dstInfo.Size() == info.Size() {
+				if dstBytes, rerr := os.ReadFile(target); rerr == nil && bytes.Equal(srcBytes, dstBytes) {
+					if dstInfo.Mode().Perm() != wantMode {
+						_ = os.Chmod(target, wantMode)
+					}
+					return nil
+				}
+			}
+			if lerr == nil {
+				if backupRoot != "" {
+					if dstInfo.IsDir() {
+						_ = backupRemovedPath(target, filepath.Join(backupRoot, rel))
+					} else if dstInfo.Mode().IsRegular() {
+						if oldBytes, rerr := os.ReadFile(target); rerr == nil {
+							bakPath := filepath.Join(backupRoot, rel)
+							_ = os.MkdirAll(filepath.Dir(bakPath), 0o700)
+							_ = os.WriteFile(bakPath, oldBytes, dstInfo.Mode().Perm()|0o600)
+						}
+					} else {
+						_ = os.Remove(target)
+					}
+				} else if !dstInfo.Mode().IsRegular() {
+					_ = os.RemoveAll(target)
+				}
+			}
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			return writeFileAtomic(target, srcBytes, wantMode)
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	var dirs []string
+	err := filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dst, p)
+		if rel == "." {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if skipTop != "" && (relSlash == skipTop || strings.HasPrefix(relSlash, skipTop+"/")) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") {
+				return filepath.SkipDir
+			}
+			dirs = append(dirs, p)
+			return nil
+		}
+		if strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		if expected[relSlash] || preserve[relSlash] {
+			return nil
+		}
+		if backupRoot != "" {
+			return backupRemovedPath(p, filepath.Join(backupRoot, rel))
+		}
+		return os.Remove(p)
+	})
+	if err != nil {
+		return err
+	}
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, d := range dirs {
+		_ = os.Remove(d) // removes only if empty
+	}
+	return nil
+}
+
+func backupRemovedPath(src, dst string) error {
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return os.RemoveAll(src)
+	}
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	if fi, err := os.Lstat(src); err == nil && fi.Mode().IsRegular() {
+		if b, err := os.ReadFile(src); err == nil {
+			_ = os.WriteFile(dst, b, fi.Mode().Perm()|0o600)
+		}
+	}
+	return os.RemoveAll(src)
 }
 
 // SetSkillsDir moves the single skills copy to dir (portable path) and
@@ -374,7 +593,7 @@ func (e *Engine) libAuto() (LibResult, error) {
 	if err != nil {
 		return LibResult{}, err
 	}
-	_, localSum, secSum, _, err := e.libBundle()
+	data, localSum, secSum, secrets, err := e.libBundle()
 	if err != nil {
 		return LibResult{}, err
 	}
@@ -382,9 +601,9 @@ func (e *Engine) libAuto() (LibResult, error) {
 	neverSynced := st.SHA256 == "" && os.IsNotExist(statErr)
 	var r LibResult
 	if (localSum != st.SHA256 || secSum != st.SecretsSHA) && !neverSynced {
-		r, err = e.libPush(false) // a conflict is merged
+		r, err = e.libPushWith(false, data, localSum, secSum, secrets) // a conflict is merged
 	} else {
-		r, err = e.libPull(false)
+		r, err = e.libPullWith(false, localSum, secSum)
 	}
 	if err != nil {
 		return r, err

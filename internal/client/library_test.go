@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/library"
@@ -523,5 +524,145 @@ func TestOversizedPrivateSkillFilesStayLocal(t *testing.T) {
 	}
 	if s, _ := os.ReadFile(filepath.Join(LibraryDir(a.Home), "skills/tool/SKILL.md")); !strings.Contains(string(s), "d2") {
 		t.Fatalf("pull did not bring b's change: %s", s)
+	}
+}
+
+// Incremental library pull must only write changed files and update mode-only
+// diffs in place, leaving unchanged files untouched on disk (same mtime).
+func TestLibPullIncrementalSkipsUnchangedFiles(t *testing.T) {
+	en := newEnv(t)
+	a, b := en.machine("a"), en.machine("b")
+	libWrite(t, a, "skills/big/SKILL.md", "---\nname: big\ndescription: big\n---\nbody\n")
+	libWrite(t, a, "skills/big/bin/tool", "pretend-binary-payload")
+	libWrite(t, a, "skills/big/run.sh", "#!/bin/sh\necho hi\n")
+	libWrite(t, a, "skills/old/SKILL.md", "---\nname: old\ndescription: old\n---\nbye\n")
+	if _, err := a.LibPush(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.LibPull(false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stamp an older mtime on the unchanged binary and mode-only script on b.
+	oldTime := os.FileInfo(nil)
+	bigPath := filepath.Join(LibraryDir(b.Home), "skills/big/bin/tool")
+	runPath := filepath.Join(LibraryDir(b.Home), "skills/big/run.sh")
+	past := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	for _, p := range []string{bigPath, runPath} {
+		if err := os.Chtimes(p, past, past); err != nil {
+			t.Fatal(err)
+		}
+	}
+	oldTime, err := os.Stat(bigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// On a: edit one small file, chmod run.sh +x (no content change), delete skills/old.
+	libWrite(t, a, "skills/big/SKILL.md", "---\nname: big\ndescription: big v2\n---\nbody\n")
+	if err := os.Chmod(filepath.Join(LibraryDir(a.Home), "skills/big/run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(LibraryDir(a.Home), "skills/old")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.LibPush(false); err != nil {
+		t.Fatal(err)
+	}
+
+	if r, err := b.LibPull(false); err != nil || r.Op != "pulled" {
+		t.Fatalf("incremental pull: %+v %v", r, err)
+	}
+	// Unchanged file must not have been rewritten.
+	afterBig, err := os.Stat(bigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !afterBig.ModTime().Equal(oldTime.ModTime()) {
+		t.Fatalf("unchanged file was rewritten: mtime %v -> %v", oldTime.ModTime(), afterBig.ModTime())
+	}
+	// Mode-only change must update permissions in place without rewriting content.
+	afterRun, err := os.Stat(runPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterRun.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("run.sh exec bit not synced: mode=%o", afterRun.Mode().Perm())
+	}
+	if !afterRun.ModTime().Equal(past) {
+		t.Fatalf("mode-only file was rewritten instead of chmodded: mtime %v -> %v", past, afterRun.ModTime())
+	}
+	// Edited file updated, removed skill directory cleaned up.
+	if s, _ := os.ReadFile(filepath.Join(LibraryDir(b.Home), "skills/big/SKILL.md")); !strings.Contains(string(s), "big v2") {
+		t.Fatalf("edited SKILL.md not updated: %s", s)
+	}
+	if fileExists(filepath.Join(LibraryDir(b.Home), "skills/old")) {
+		t.Fatal("removed skill directory left behind")
+	}
+}
+
+// Incremental library pull also skips unchanged files when skills.dir lives
+// outside the library directory.
+func TestLibPullIncrementalExternalSkillsDir(t *testing.T) {
+	en := newEnv(t)
+	a, b := en.machine("a"), en.machine("b")
+	ext := filepath.Join(t.TempDir(), "ext-skills")
+	libWrite(t, a, "skills/s1/SKILL.md", "---\nname: s1\ndescription: s1\n---\nbody\n")
+	libWrite(t, a, "skills/s1/bin/tool", "big-tool")
+	if _, err := SetSkillsDir(a.Home, ext); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.LibPush(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.LibPull(false); err != nil {
+		t.Fatal(err)
+	}
+	tool := filepath.Join(ext, "s1/bin/tool")
+	past := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(tool, past, past); err != nil {
+		t.Fatal(err)
+	}
+	// Update only agents/helper.md on a; b pulls incrementally.
+	libWrite(t, a, "agents/helper.md", agentMD)
+	if _, err := a.LibPush(false); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := b.LibPull(false); err != nil || r.Op != "pulled" {
+		t.Fatalf("incremental external pull: %+v %v", r, err)
+	}
+	if fi, err := os.Stat(tool); err != nil || !fi.ModTime().Equal(past) {
+		t.Fatalf("external skill unchanged file rewritten: fi=%v err=%v", fi, err)
+	}
+	if !fileExists(filepath.Join(LibraryDir(b.Home), "agents/helper.md")) {
+		t.Fatal("new agent not pulled")
+	}
+}
+
+// 3-way library merge respects mode-only edits (0644 -> 0755) made on one side.
+func TestLibMergePreservesModeOnlyChanges(t *testing.T) {
+	en := newEnv(t)
+	a, b := en.machine("a"), en.machine("b")
+	libWrite(t, a, "skills/s1/SKILL.md", "---\nname: s1\ndescription: s1\n---\nbody\n")
+	libWrite(t, a, "skills/s1/run.sh", "#!/bin/sh\necho hi\n")
+	if _, err := a.LibPush(false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.LibPull(false); err != nil {
+		t.Fatal(err)
+	}
+	// a makes a mode-only edit (+x on run.sh); b edits a different file.
+	if err := os.Chmod(filepath.Join(LibraryDir(a.Home), "skills/s1/run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.LibPush(false); err != nil {
+		t.Fatal(err)
+	}
+	libWrite(t, b, "agents/helper.md", agentMD)
+	if r, err := b.LibAuto(); err != nil || r.Op != "merged" {
+		t.Fatalf("expected merge, got %+v %v", r, err)
+	}
+	if fi, err := os.Stat(filepath.Join(LibraryDir(b.Home), "skills/s1/run.sh")); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("merge dropped remote +x bit: mode=%o err=%v", fi.Mode().Perm(), err)
 	}
 }

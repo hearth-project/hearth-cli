@@ -430,11 +430,12 @@ func daemonCmd() *cobra.Command {
 				if ctx.Err() != nil {
 					return true, nil
 				}
+				teamChanged := false
 				if hbState, herr := e.API.HeartbeatState(); herr == nil {
 					if hbState.TeamRevision != "" {
 						if lastTeamRevision != "" && hbState.TeamRevision != lastTeamRevision {
-							log.Printf("team packages changed; syncing the library now")
-							lastLib = time.Time{} // the library block below runs now
+							log.Printf("team packages changed; syncing team packages now")
+							teamChanged = true
 						}
 						lastTeamRevision = hbState.TeamRevision
 					}
@@ -450,6 +451,9 @@ func daemonCmd() *cobra.Command {
 					}
 				}
 				hb.LastScan = time.Now().Unix()
+				runTeamSync := teamChanged
+				runShareTop := teamChanged
+				libOK := true
 				if ctx.Err() == nil && time.Since(lastLib) >= libInterval {
 					lastLib = time.Now()
 					// An agent installed after setup gets the hearth skill too.
@@ -468,6 +472,7 @@ func daemonCmd() *cobra.Command {
 					// environment is restored (hearth agents pull), not when its
 					// CLI shows up.
 					r, err := e.LibAuto()
+					libOK = err == nil
 					hb.LastLibrary, hb.LibraryOp = time.Now().Unix(), r.Op
 					if err != nil {
 						hb.Fail("library", err)
@@ -501,11 +506,17 @@ func daemonCmd() *cobra.Command {
 						}
 					}
 					if err == nil {
-						logTeamTop(e, shareSeen)
-						logFollow(e, shareSeen)
+						runTeamSync = true
 						// What a new machine needs, recorded without hearth learn.
 						daemonRecord(e, shareSeen)
 					}
+					runShareTop = true
+				}
+				if ctx.Err() == nil && runTeamSync && libOK {
+					logTeamTop(e, shareSeen)
+					logFollow(e, shareSeen)
+				}
+				if ctx.Err() == nil && runShareTop {
 					// The most used skills and agents follow to the user's teams.
 					if res, err := e.ShareTop(false); err != nil {
 						if msg := "share-top: " + err.Error(); shareSeen[""] != msg {

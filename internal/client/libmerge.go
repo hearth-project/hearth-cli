@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -51,9 +50,13 @@ func fileHashes(dir string) map[string]string {
 		if err != nil {
 			return nil
 		}
+		mode := "644"
+		if info, ierr := d.Info(); ierr == nil && info.Mode()&0o111 != 0 {
+			mode = "755"
+		}
 		rel, _ := filepath.Rel(dir, p)
 		h := sha256.Sum256(b)
-		out[filepath.ToSlash(rel)] = hex.EncodeToString(h[:])
+		out[filepath.ToSlash(rel)] = mode + ":" + hex.EncodeToString(h[:])
 		return nil
 	})
 	return out
@@ -79,7 +82,7 @@ func (e *Engine) libMerge() (LibResult, error) {
 	if err != nil {
 		return LibResult{}, err
 	}
-	work, err := os.MkdirTemp(e.Home, "library-merge-")
+	work, err := os.MkdirTemp("", "hearth-library-merge-")
 	if err != nil {
 		return LibResult{}, err
 	}
@@ -110,7 +113,7 @@ func (e *Engine) libMerge() (LibResult, error) {
 		paths = append(paths, k)
 	}
 	sort.Strings(paths)
-	merged := e.Home + string(filepath.Separator) + "library.merged-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	merged := filepath.Join(work, "merged")
 	if err := os.MkdirAll(merged, 0o755); err != nil {
 		return LibResult{}, err
 	}

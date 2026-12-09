@@ -222,3 +222,160 @@ func TestHeartbeatTeamRevision(t *testing.T) {
 		t.Fatalf("unchanged team got a new revision: %q -> %q", after.TeamRevision, again.TeamRevision)
 	}
 }
+
+// Two machines holding identical skill content with differing executable bits
+// (0644 vs 0755) must converge instead of ping-ponging versions forever.
+func TestShareTopModeOnlyDiffDoesNotPingPong(t *testing.T) {
+	en := newEnv(t)
+	en.clock.add(time.Until(en.clock.now())*-1 + time.Second)
+	alice := en.machine("alice")
+	alice.libTargets(t)
+	if err := alice.API.CreateTeam("infer"); err != nil {
+		t.Fatal(err)
+	}
+	bob := en.user("bob@example.com", "bob")
+	bob.libTargets(t)
+	if err := alice.API.SetMember("infer", "bob@example.com", "maintainer"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	writeUsage := func(m *machine, skill string) {
+		var lines []string
+		for i := 0; i < 5; i++ {
+			b, _ := json.Marshal(map[string]any{"time": now, "event": "get_skill", "skill": skill})
+			lines = append(lines, string(b))
+		}
+		if err := os.WriteFile(filepath.Join(m.Home, "usage.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeUsage(alice, "ku-doc-manage")
+	writeUsage(bob, "ku-doc-manage")
+
+	body := "---\nname: ku-doc-manage\ndescription: ku\n---\nsteps\n"
+	libWrite(t, alice, "skills/ku-doc-manage/SKILL.md", body)
+	if err := os.Chmod(filepath.Join(LibraryDir(alice.Home), "skills/ku-doc-manage/SKILL.md"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	libWrite(t, bob, "skills/ku-doc-manage/SKILL.md", body)
+	if err := os.Chmod(filepath.Join(LibraryDir(bob.Home), "skills/ku-doc-manage/SKILL.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Alice publishes v1 (0644). Bob adopts v1 and must update SKILL.md to 0644.
+	res, err := alice.ShareTop(false)
+	if err != nil || len(res) != 1 || res[0].Op != "shared" || res[0].Version != 1 {
+		t.Fatalf("alice initial share: %+v %v", res, err)
+	}
+	res, err = bob.ShareTop(false)
+	if err != nil || len(res) != 1 || res[0].Op != "refreshed" || res[0].Version != 1 {
+		t.Fatalf("bob adopt v1: %+v %v", res, err)
+	}
+	if fi, err := os.Stat(filepath.Join(LibraryDir(bob.Home), "skills/ku-doc-manage/SKILL.md")); err != nil || fi.Mode().Perm()&0o111 != 0 {
+		t.Fatalf("bob SKILL.md kept exec bit after adopt: mode=%o err=%v", fi.Mode().Perm(), err)
+	}
+
+	// Subsequent rounds must stay completely unchanged at v1.
+	for round := 0; round < 4; round++ {
+		for name, m := range map[string]*machine{"alice": alice, "bob": bob} {
+			res, err := m.ShareTop(false)
+			if err != nil || len(res) != 1 || res[0].Op != "unchanged" {
+				t.Fatalf("round %d %s: got %+v %v, want unchanged", round, name, res, err)
+			}
+		}
+	}
+	pkgs, err := alice.API.Packages("infer")
+	if err != nil || len(pkgs) != 1 || pkgs[0].Version != 1 {
+		t.Fatalf("expected version to stay at 1, got %+v %v", pkgs, err)
+	}
+
+	// Reverse direction: alice chmods +x (genuine edit -> v2), bob must adopt
+	// 0755 cleanly and stay at v2.
+	if err := os.Chmod(filepath.Join(LibraryDir(alice.Home), "skills/ku-doc-manage/SKILL.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	res, err = alice.ShareTop(false)
+	if err != nil || len(res) != 1 || res[0].Op != "updated" || res[0].Version != 2 {
+		t.Fatalf("alice chmod +x publish: %+v %v", res, err)
+	}
+	res, err = bob.ShareTop(false)
+	if err != nil || len(res) != 1 || res[0].Op != "refreshed" || res[0].Version != 2 {
+		t.Fatalf("bob adopt v2: %+v %v", res, err)
+	}
+	if fi, err := os.Stat(filepath.Join(LibraryDir(bob.Home), "skills/ku-doc-manage/SKILL.md")); err != nil || fi.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("bob SKILL.md missing exec bit after adopt v2: mode=%o err=%v", fi.Mode().Perm(), err)
+	}
+	for round := 0; round < 3; round++ {
+		for name, m := range map[string]*machine{"alice": alice, "bob": bob} {
+			res, err := m.ShareTop(false)
+			if err != nil || len(res) != 1 || res[0].Op != "unchanged" {
+				t.Fatalf("v2 round %d %s: got %+v %v, want unchanged", round, name, res, err)
+			}
+		}
+	}
+}
+
+// Even if a filesystem cannot preserve a team bundle's exact hash after
+// adopt (e.g. a mount that ignores chmod), AdoptedTeam prevents both
+// ping-pong republishes and repeated re-adopts.
+func TestShareTopAdoptedTeamPreventsLoopOnNoChmodFS(t *testing.T) {
+	en := newEnv(t)
+	en.clock.add(time.Until(en.clock.now())*-1 + time.Second)
+	alice := en.machine("alice")
+	alice.libTargets(t)
+	if err := alice.API.CreateTeam("infer"); err != nil {
+		t.Fatal(err)
+	}
+	bob := en.user("bob@example.com", "bob")
+	bob.libTargets(t)
+	if err := alice.API.SetMember("infer", "bob@example.com", "maintainer"); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Unix()
+	for _, m := range []*machine{alice, bob} {
+		var lines []string
+		for i := 0; i < 5; i++ {
+			b, _ := json.Marshal(map[string]any{"time": now, "event": "get_skill", "skill": "s"})
+			lines = append(lines, string(b))
+		}
+		if err := os.WriteFile(filepath.Join(m.Home, "usage.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	body := "---\nname: s\ndescription: s\n---\nv1\n"
+	libWrite(t, alice, "skills/s/SKILL.md", body)
+	libWrite(t, bob, "skills/s/SKILL.md", body)
+	if err := os.Chmod(filepath.Join(LibraryDir(bob.Home), "skills/s/SKILL.md"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := alice.ShareTop(false); err != nil {
+		t.Fatal(err)
+	}
+	pkgs, err := alice.API.Packages("infer")
+	if err != nil || len(pkgs) != 1 {
+		t.Fatalf("packages: %+v %v", pkgs, err)
+	}
+	_, bobLocalSum, _, err := bob.bundleItem("skill", "s", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate bob having adopted alice's 0644 bundle on a mount that kept 0755.
+	st := loadShareState(bob.Home)
+	st.setAdopted("infer", "skill", "s", bobLocalSum, pkgs[0].SHA256)
+	if err := st.save(bob.Home); err != nil {
+		t.Fatal(err)
+	}
+	res, err := bob.ShareTop(false)
+	if err != nil || len(res) != 1 || res[0].Op != "unchanged" {
+		t.Fatalf("expected unchanged for already-adopted team version, got %+v %v", res, err)
+	}
+	// A genuine team v2 still triggers a refresh.
+	libWrite(t, alice, "skills/s/SKILL.md", "---\nname: s\ndescription: s\n---\nv2\n")
+	if _, err := alice.ShareTop(false); err != nil {
+		t.Fatal(err)
+	}
+	res, err = bob.ShareTop(false)
+	if err != nil || len(res) != 1 || res[0].Op != "refreshed" || res[0].Version != 2 {
+		t.Fatalf("expected refresh on team v2, got %+v %v", res, err)
+	}
+}

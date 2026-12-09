@@ -1,10 +1,12 @@
 package client
 
 import (
+	"bytes"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/hearth-project/hearth-cli/internal/library"
@@ -21,7 +23,7 @@ func (e *Engine) adoptTeamPackage(team, typ, name, wantSum string) (int64, error
 	if wantSum != "" && sum != wantSum {
 		return 0, fmt.Errorf("team %s %s %s changed while syncing (now v%d); it will be picked up next time", team, typ, name, version)
 	}
-	tmpBase, err := os.MkdirTemp(e.Home, "share-adopt-")
+	tmpBase, err := os.MkdirTemp("", "hearth-share-adopt-")
 	if err != nil {
 		return 0, err
 	}
@@ -58,10 +60,12 @@ func (e *Engine) adoptTeamPackage(team, typ, name, wantSum string) (int64, error
 }
 
 // syncSkillTree copies the team's files over the local skill and removes
-// files that no longer exist in the team copy. Local credential files are
-// kept: they are intentionally absent from the shared package.
+// files that no longer exist in the team copy. Unchanged files are skipped
+// (only syncing permissions when needed) to avoid rewriting large binaries on
+// slow filesystems. Local credential files are kept: they are intentionally
+// absent from the shared package.
 func syncSkillTree(src, dst string) error {
-	if _, err := library.CopyTree(src, dst); err != nil {
+	if err := os.MkdirAll(dst, 0o755); err != nil {
 		return err
 	}
 	expected := map[string]bool{}
@@ -69,11 +73,41 @@ func syncSkillTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
+		rel, _ := filepath.Rel(src, p)
+		if rel == "." {
 			return nil
 		}
-		rel, _ := filepath.Rel(src, p)
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
 		expected[filepath.ToSlash(rel)] = true
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		wantMode := info.Mode().Perm() | 0o600
+		srcBytes, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if dstInfo, lerr := os.Lstat(target); lerr == nil && dstInfo.Mode().IsRegular() && dstInfo.Size() == info.Size() {
+			if dstBytes, rerr := os.ReadFile(target); rerr == nil && bytes.Equal(srcBytes, dstBytes) {
+				if dstInfo.Mode().Perm() != wantMode {
+					_ = os.Chmod(target, wantMode)
+				}
+				return nil
+			}
+		}
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		if err := writeFileAtomic(target, srcBytes, wantMode); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {
@@ -85,13 +119,17 @@ func syncSkillTree(src, dst string) error {
 			credentials[filepath.ToSlash(f.File)] = true
 		}
 	}
-	return filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+	var dirs []string
+	err = filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			if p != dst && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
+			}
+			if p != dst {
+				dirs = append(dirs, p)
 			}
 			return nil
 		}
@@ -105,4 +143,12 @@ func syncSkillTree(src, dst string) error {
 		}
 		return os.Remove(p)
 	})
+	if err != nil {
+		return err
+	}
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, d := range dirs {
+		_ = os.Remove(d) // removes only if empty
+	}
+	return nil
 }
