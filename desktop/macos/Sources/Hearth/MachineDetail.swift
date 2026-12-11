@@ -16,6 +16,10 @@ struct MachineDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
+                if !machine.isThis {
+                    Button("移除这台机器…", role: .destructive, action: remove)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 GroupBox {
                     property("主机名", machine.name)
                     if let ip = info?.ip ?? machine.ip { Divider(); property("IP 地址", ip) }
@@ -70,7 +74,6 @@ struct MachineDetail: View {
                         }
                     } label: { sectionTitle("需要关注") }
                 }
-                if !machine.isThis { Button("移除这台机器…", role: .destructive, action: remove) }
             }
             .frame(maxWidth: 760).padding(32).frame(maxWidth: .infinity)
         }
