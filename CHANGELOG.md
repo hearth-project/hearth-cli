@@ -2,9 +2,7 @@
 
 ## Unreleased
 
-- The macOS Machines page scrolls to details below the connection map or list and lets you add machine tags from the filter bar.
-
-## 0.2.1 — 2026-12-08
+## 0.2.1 — 2026-12-12
 
 ### CLI, Setup & Updates
 
@@ -16,6 +14,7 @@
 ### macOS Menu Bar App
 
 - **Machine map & details console**: Switch between the machine list and a connection map showing locally probed SSH and relay routes, open machine details directly in the console content pane, and dismiss the menu bar panel cleanly before presenting the console.
+- The Machines page scrolls to details below the connection map or list and lets you add machine tags from the filter bar.
 - **Refined actions & tool install commands**: Unified sync skills and refresh into one action, removed redundant inline SSH buttons from expanded machine details, added one-click copy of official install commands for `ducc`, `ducx`, and `agy` in consistent order, and clarified team publishing, machine status, and onboarding feedback.
 - **Clearer update feedback**: Compare dated local builds with the server release and show update confirmation, progress, and errors in the dropdown.
 
