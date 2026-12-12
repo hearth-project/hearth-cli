@@ -204,7 +204,7 @@ func serverCmd() *cobra.Command {
 	c.Flags().StringVar(&publicURL, "public-url", os.Getenv("HEARTH_PUBLIC_URL"), "URL clients use to reach this server; enables /install.sh [$HEARTH_PUBLIC_URL]")
 	c.Flags().StringVar(&quota, "quota", envOr("HEARTH_QUOTA", "unlimited"), "default storage quota per user, e.g. 10GiB (per-user: hearth server admin quota) [$HEARTH_QUOTA]")
 	c.Flags().IntVar(&expireDays, "expire-days", 30, "deprecated: legacy session expiry days")
-	c.Flags().IntVar(&deviceDays, "device-days", envInt("HEARTH_DEVICE_DAYS", 7), "forget machines not seen for N days (offline, reclaimed or revoked: their entry, health report and login; 0 = keep) [$HEARTH_DEVICE_DAYS]")
+	c.Flags().IntVar(&deviceDays, "device-days", envInt("HEARTH_DEVICE_DAYS", 1), "forget machines offline for more than N days (offline, reclaimed or revoked: their entry, health report and login; 0 = keep) [$HEARTH_DEVICE_DAYS]")
 	c.Flags().IntVar(&graceDays, "grace-days", 7, "deprecated: legacy session grace days")
 	_ = c.Flags().MarkHidden("expire-days")
 	_ = c.Flags().MarkHidden("grace-days")

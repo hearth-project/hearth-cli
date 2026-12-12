@@ -9,7 +9,8 @@ const (
 type gcStats struct {
 	Expired, Deleted, TombstonesPurged int64
 	DevicesRemoved                     int64
-	users                              []int64 // whose devices were removed (auth cache)
+	users                              []int64  // whose devices were removed (auth cache)
+	devices                            []string // removed device IDs (relay disconnect)
 }
 
 // runEphemeralGC reaps stale ephemeral devices whose last_seen is older than
@@ -83,30 +84,45 @@ func (s *store) runGC(now, _, _, _, deviceTTL int64) (gcStats, error) {
 		}
 	}
 
-	// Machines not seen for deviceTTL (offline, reclaimed, revoked) are
-	// forgotten: their row, health report and logins. A machine that comes
-	// back logs in again.
+	// Machines offline for more than deviceTTL (offline, reclaimed, revoked)
+	// are forgotten: their row, health report and logins. A machine that comes
+	// back logs in again. Both last_seen and offline_at must be older than cut
+	// so a gracefully stopped device is kept for the full deviceTTL after it
+	// signed off.
 	if deviceTTL > 0 {
 		cut := now - deviceTTL
-		rows, err := tx.Query(`SELECT DISTINCT user_id FROM devices WHERE last_seen < ?`, cut)
+		rows, err := tx.Query(`SELECT id, user_id FROM devices WHERE last_seen < ? AND offline_at < ?`, cut, cut)
 		if err != nil {
 			return st, err
 		}
+		seenUsers := map[int64]struct{}{}
 		for rows.Next() {
+			var did string
 			var uid int64
-			if rows.Scan(&uid) == nil {
+			if err := rows.Scan(&did, &uid); err != nil {
+				rows.Close()
+				return st, err
+			}
+			st.devices = append(st.devices, did)
+			if _, ok := seenUsers[uid]; !ok {
+				seenUsers[uid] = struct{}{}
 				st.users = append(st.users, uid)
 			}
 		}
 		rows.Close()
-		if _, err := tx.Exec(`DELETE FROM tokens WHERE device_id IN (SELECT id FROM devices WHERE last_seen < ?)`, cut); err != nil {
+		if err := rows.Err(); err != nil {
 			return st, err
 		}
-		res, err := tx.Exec(`DELETE FROM devices WHERE last_seen < ?`, cut)
-		if err != nil {
-			return st, err
+		if len(st.devices) > 0 {
+			if _, err := tx.Exec(`DELETE FROM tokens WHERE device_id IN (SELECT id FROM devices WHERE last_seen < ? AND offline_at < ?)`, cut, cut); err != nil {
+				return st, err
+			}
+			res, err := tx.Exec(`DELETE FROM devices WHERE last_seen < ? AND offline_at < ?`, cut, cut)
+			if err != nil {
+				return st, err
+			}
+			st.DevicesRemoved, _ = res.RowsAffected()
 		}
-		st.DevicesRemoved, _ = res.RowsAffected()
 	}
 	if err := tx.Commit(); err != nil {
 		return st, err

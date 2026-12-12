@@ -1761,7 +1761,7 @@ Flags:
       --bootstrap-addr string                optional HTTP listen address for verified offline install bundles, on the public URL host (e.g. 10.0.0.5:8788) [$HEARTH_BOOTSTRAP_ADDR]
       --data string                          data directory (default database, blobs, TLS files) [$HEARTH_DATA] (default "./hearth-data")
       --db string                            metadata database: empty = SQLite in --data, sqlite:///path, or postgres://user:pass@host/db [$HEARTH_DB]
-      --device-days int                      forget machines not seen for N days (offline, reclaimed or revoked: their entry, health report and login; 0 = keep) [$HEARTH_DEVICE_DAYS] (default 7)
+      --device-days int                      forget machines offline for more than N days (offline, reclaimed or revoked: their entry, health report and login; 0 = keep) [$HEARTH_DEVICE_DAYS] (default 1)
       --dist-dir string                      directory with client builds hearth-<os>-<arch> for other platforms (scripts/build-dist.sh; default <data>/dist) [$HEARTH_DIST_DIR]
       --gc-interval duration                 how often to run expiry (default 1h0m0s)
       --no-client-auto-update[=true|false]   client daemons do not install new builds by themselves (hearth self-update still works) [$HEARTH_NO_CLIENT_AUTO_UPDATE=1]

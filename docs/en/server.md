@@ -100,7 +100,7 @@ The app and `hearth app call` / `admin-call` sign in with the machine's own logi
 
 ## Offline device expiry
 
-- Machines not seen for `--device-days` (default 7, `$HEARTH_DEVICE_DAYS`; 0 = keep) are forgotten: their entry, environment report and login. A machine that comes back after that runs `hearth setup` again; your skills library, teams and credentials remain intact.
+- Machines offline for more than `--device-days` (default 1, i.e. 24 hours, `$HEARTH_DEVICE_DAYS`; 0 = keep) are forgotten: their entry, environment report and login. A machine that comes back after that runs `hearth setup` again; your skills library, teams and credentials remain intact.
 
 ## Backups and migration
 

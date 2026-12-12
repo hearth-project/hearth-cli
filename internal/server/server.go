@@ -42,7 +42,7 @@ type Config struct {
 	ExpireAfter         time.Duration // default 30 days without access
 	Grace               time.Duration // default 7 days after expiry
 	TombstoneTTL        time.Duration // default 365 days
-	DeviceTTL           time.Duration // machines not seen this long are forgotten; default 7 days, <0 = never
+	DeviceTTL           time.Duration // offline machines not seen this long are forgotten; default 24 hours, <0 = never
 	GCInterval          time.Duration // default 1 hour
 	EphemeralGCInterval time.Duration // short-cycle GC for ephemeral devices; default 30s, <0 = disabled
 	TokenTTL            time.Duration // default 30 days
@@ -107,7 +107,7 @@ func New(cfg Config) (*Server, error) {
 		cfg.TombstoneTTL = 365 * 24 * time.Hour
 	}
 	if cfg.DeviceTTL == 0 {
-		cfg.DeviceTTL = 7 * 24 * time.Hour
+		cfg.DeviceTTL = 24 * time.Hour
 	}
 	if cfg.GCInterval == 0 {
 		cfg.GCInterval = time.Hour
@@ -228,6 +228,9 @@ func (s *Server) RunGC() (gcStats, error) {
 	}
 	for _, uid := range st.users {
 		s.auth.purgeUser(uid)
+	}
+	for _, did := range st.devices {
+		s.disconnectRelay(did)
 	}
 	if ephRemoved, e := s.RunEphemeralGC(); e != nil && err == nil {
 		err = e

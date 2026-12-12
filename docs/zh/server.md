@@ -100,7 +100,7 @@ hearth app admin-call GET /v1/admin/audit      # 向管理接口发一个请求�
 
 ## 离线设备清理
 
-- 超过 `--device-days`（默认 7 天，`$HEARTH_DEVICE_DAYS`；0 为永久保留）没有上报的机器会被清理：机器条目、环境检查信息和它的登录。之后再回来的机器需要重新 `hearth setup`，账号里的 skills library、团队关系和凭证不受影响。
+- 离线超过 `--device-days`（默认 1 天，即 24 小时，`$HEARTH_DEVICE_DAYS`；0 为永久保留）没有上报的机器会被清理：机器条目、环境检查信息和它的登录。之后再回来的机器需要重新 `hearth setup`，账号里的 skills library、团队关系和凭证不受影响。
 
 ## 备份与迁移
 
