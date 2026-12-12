@@ -40,3 +40,17 @@ func TestFilterEnvDropsRetiredToolChecks(t *testing.T) {
 		t.Fatalf("envSummary = %q", got)
 	}
 }
+
+func TestMachineTagHasNoPushFlag(t *testing.T) {
+	cmd, _, err := machineCmd().Find([]string{"tag"})
+	if err != nil {
+		t.Fatalf("find machine tag: %v", err)
+	}
+	f := cmd.Flags().Lookup("no-push")
+	if f == nil {
+		t.Fatal("machine tag missing --no-push flag")
+	}
+	if f.DefValue != "false" {
+		t.Fatalf("--no-push default = %q, want false", f.DefValue)
+	}
+}

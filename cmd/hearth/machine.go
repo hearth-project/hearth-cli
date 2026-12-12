@@ -283,7 +283,7 @@ func machineCmd() *cobra.Command {
 		return nil
 	}}
 	installCmd.Flags().BoolVar(&cmdJSON, "json", false, "machine-readable (the macOS menu bar app reads it)")
-	var tagSet, tagRemove, tagClear bool
+	var tagSet, tagRemove, tagClear, tagNoPush bool
 	tagCmd := &cobra.Command{
 		Use:   "tag <machine> [tag...]",
 		Short: "View or update tags on a machine (synced via config.toml [ssh.tags])",
@@ -333,8 +333,10 @@ func machineCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, pushErr := e.LibPush(false); pushErr != nil {
-				fmt.Fprintf(os.Stderr, "note: saved locally (library push: %v)\n", pushErr)
+			if !tagNoPush {
+				if _, pushErr := e.LibPush(false); pushErr != nil {
+					fmt.Fprintf(os.Stderr, "note: saved locally (library push: %v)\n", pushErr)
+				}
 			}
 			if len(updated) == 0 {
 				fmt.Printf("%s: tags cleared\n", client.DeviceLabel(d))
@@ -347,6 +349,7 @@ func machineCmd() *cobra.Command {
 	tagCmd.Flags().BoolVar(&tagSet, "set", false, "replace existing tags instead of adding")
 	tagCmd.Flags().BoolVar(&tagRemove, "rm", false, "remove the given tags")
 	tagCmd.Flags().BoolVar(&tagClear, "clear", false, "clear all configured tags on the machine")
+	tagCmd.Flags().BoolVar(&tagNoPush, "no-push", false, "save locally without waiting for library upload (daemon or `hearth lib push` syncs it)")
 
 	c.AddCommand(list, inspect, check, add, tagCmd, installCmd, enrollKeyCmd(), machineWaitCmd(),
 		&cobra.Command{Use: "rm <name>", Short: "Remove a profile", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, a []string) error {

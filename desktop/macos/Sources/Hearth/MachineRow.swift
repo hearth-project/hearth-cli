@@ -96,7 +96,7 @@ struct MachineRow: View {
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, compact ? 5 : 8)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowPressStyle())
@@ -388,30 +388,37 @@ struct TagEditorRow: View {
     }
 
     private func commitAdd() {
-        let added = draft
-            .split(whereSeparator: { $0 == "," || $0 == " " })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+        guard !busy else { return }
+        let added: [String]
+        do {
+            added = try MachineTag.parse(draft)
+        } catch {
+            say(error.localizedDescription)
+            return
+        }
         guard !added.isEmpty else { return }
-        save(Array(Set(tags + added)).sorted(), message: "已更新标签")
-        draft = ""
-        adding = false
+        save(Array(Set(tags + added)).sorted(), message: "已更新标签", clearDraftOnSuccess: true)
     }
 
     private func remove(_ tag: String) {
-        save(tags.filter { $0 != tag }, message: "已移除标签 #\(tag)")
+        guard !busy else { return }
+        save(tags.filter { $0 != tag }, message: "已移除标签 #\(tag)", clearDraftOnSuccess: false)
     }
 
-    private func save(_ next: [String], message: String) {
+    private func save(_ next: [String], message: String, clearDraftOnSuccess: Bool) {
         busy = true
         Task {
+            defer { busy = false }
             do {
                 try await onSave(next)
+                if clearDraftOnSuccess {
+                    draft = ""
+                    adding = false
+                }
                 say(message)
             } catch {
                 say(error.localizedDescription)
             }
-            busy = false
         }
     }
 }

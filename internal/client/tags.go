@@ -76,6 +76,11 @@ func HasTag(home string, d api.Device, tag string) bool {
 // SetDeviceTags replaces the configured tags for deviceID in [ssh.tags].
 // Passing an empty slice removes the device's entry.
 func SetDeviceTags(home, deviceID string, tags []string) ([]string, error) {
+	defer lockLibrary(home)()
+	return setDeviceTagsLocked(home, deviceID, tags)
+}
+
+func setDeviceTagsLocked(home, deviceID string, tags []string) ([]string, error) {
 	clean, err := normalizeTagList(tags)
 	if err != nil {
 		return nil, err
@@ -104,6 +109,7 @@ func AddDeviceTags(home, deviceID string, tags []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	defer lockLibrary(home)()
 	c, err := UserConfig(home)
 	if err != nil {
 		return nil, err
@@ -113,7 +119,7 @@ func AddDeviceTags(home, deviceID string, tags []string) ([]string, error) {
 		cur = append(cur, c.SSH.Tags[deviceID]...)
 	}
 	cur = append(cur, add...)
-	return SetDeviceTags(home, deviceID, cur)
+	return setDeviceTagsLocked(home, deviceID, cur)
 }
 
 // RemoveDeviceTags removes tags from deviceID's entry in [ssh.tags].
@@ -126,6 +132,7 @@ func RemoveDeviceTags(home, deviceID string, tags []string) ([]string, error) {
 	for _, t := range rm {
 		rmSet[t] = true
 	}
+	defer lockLibrary(home)()
 	c, err := UserConfig(home)
 	if err != nil {
 		return nil, err
@@ -138,7 +145,7 @@ func RemoveDeviceTags(home, deviceID string, tags []string) ([]string, error) {
 			}
 		}
 	}
-	return SetDeviceTags(home, deviceID, keep)
+	return setDeviceTagsLocked(home, deviceID, keep)
 }
 
 func normalizeTagList(tags []string) ([]string, error) {

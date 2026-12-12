@@ -221,27 +221,34 @@ struct MachineDetail: View {
     }
 
     private func commitAddTag() {
-        let added = tagDraft
-            .split(whereSeparator: { $0 == "," || $0 == " " })
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-            .filter { !$0.isEmpty }
+        guard !tagBusy else { return }
+        let added: [String]
+        do {
+            added = try MachineTag.parse(tagDraft)
+        } catch {
+            Toasts.shared.show(error.localizedDescription, error: true)
+            return
+        }
         guard !added.isEmpty else { return }
         let label = added.map { "#\($0)" }.joined(separator: " ")
-        saveTags(Array(Set(machine.tagList + added)).sorted(), message: "已添加标签 \(label)")
-        tagDraft = ""
-        addingTag = false
+        saveTags(Array(Set(machine.tagList + added)).sorted(), message: "已添加标签 \(label)", clearDraftOnSuccess: true)
     }
 
     private func removeTag(_ tag: String) {
-        saveTags(machine.tagList.filter { $0 != tag }, message: "已移除标签 #\(tag)")
+        guard !tagBusy else { return }
+        saveTags(machine.tagList.filter { $0 != tag }, message: "已移除标签 #\(tag)", clearDraftOnSuccess: false)
     }
 
-    private func saveTags(_ next: [String], message: String) {
+    private func saveTags(_ next: [String], message: String, clearDraftOnSuccess: Bool) {
         tagBusy = true
         Task {
             defer { tagBusy = false }
             do {
                 try await updateTags(next)
+                if clearDraftOnSuccess {
+                    tagDraft = ""
+                    addingTag = false
+                }
                 Toasts.shared.show(message, error: false)
             } catch {
                 Toasts.shared.show(error.localizedDescription, error: true)
