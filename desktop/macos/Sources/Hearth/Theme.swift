@@ -12,11 +12,19 @@ enum Theme {
     static let purple = Color(red: 0.55, green: 0.40, blue: 0.85)
     static let teal = Color(red: 0.16, green: 0.64, blue: 0.66)
     static let slate = Color(red: 0.42, green: 0.47, blue: 0.56)
-    /// The grouped cards: nearly white on a light menu, a lifted gray on dark.
+    /// Menu bar panel canvas: soft off-white in light mode so white cards keep
+    /// clear elevation on macOS 26 (where windowBackgroundColor is pure white),
+    /// and the system window background in dark mode.
+    static let menuBackground = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.windowBackgroundColor
+            : NSColor(white: 0.955, alpha: 1)
+    })
+    /// The grouped cards: crisp white on a light menu, a lifted gray on dark.
     static let card = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? NSColor(white: 1, alpha: 0.07)
-            : NSColor(white: 1, alpha: 0.72)
+            : NSColor(white: 1, alpha: 1)
     })
     static let surfaceMuted = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua

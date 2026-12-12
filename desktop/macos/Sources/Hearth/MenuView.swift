@@ -38,7 +38,7 @@ struct MenuView: View {
             footer
         }
         .frame(width: 384)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Theme.menuBackground)
         .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             if store.loginExpired || store.error != nil { Task { await store.refresh() } }
@@ -107,8 +107,8 @@ struct MenuView: View {
     }
 
     private var maxListHeight: CGFloat {
-        let screen = NSScreen.main?.visibleFrame.height ?? 800
-        return max(160, min(460, screen - 260))
+        let screen = (menuWindow.tracker?.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
+        return max(160, min(560, screen - 260))
     }
 
     private var header: some View {
@@ -192,7 +192,7 @@ struct MenuView: View {
                         hiddenMachines
                     }
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 12)
                 .padding(.top, 2)
                 .padding(.bottom, 12)
                 .background(GeometryReader { g in
@@ -202,6 +202,17 @@ struct MenuView: View {
             .onPreferenceChange(ListHeight.self) { listHeight = $0 }
             .frame(height: snapshot ? nil : min(max(listHeight, 44), maxListHeight))
             .fixedSize(horizontal: false, vertical: snapshot)
+            .overlay(alignment: .bottom) {
+                if !snapshot && listHeight > maxListHeight + 1 {
+                    LinearGradient(
+                        colors: [Theme.menuBackground.opacity(0), Theme.menuBackground.opacity(0.9)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 14)
+                    .allowsHitTesting(false)
+                }
+            }
         }
     }
 
@@ -284,6 +295,7 @@ struct MenuView: View {
                     if copying { ProgressView().controlSize(.small) } else { Image(systemName: "plus") }
                 }
             }
+            .modifier(SecondaryButton())
             .disabled(copying || store.loginExpired)
             .help("复制命令，在新机器的终端运行")
             Spacer(minLength: 0)
@@ -297,6 +309,7 @@ struct MenuView: View {
                 }
                 .frame(width: 18, height: 18)
             }
+            .modifier(SecondaryButton())
             .disabled(store.syncing || store.loading || store.loginExpired)
             .accessibilityLabel("同步与刷新")
             .help(store.error ?? store.updated.map { "同步与刷新 · 更新于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "同步与刷新")
@@ -513,6 +526,21 @@ struct PrimaryButton: ViewModifier {
         }
         #else
         content.buttonStyle(.borderedProminent).tint(Theme.accent)
+        #endif
+    }
+}
+
+struct SecondaryButton: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduce
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !reduce, !Snapshot.active {
+            content.buttonStyle(.glass)
+        } else {
+            content.buttonStyle(.bordered)
+        }
+        #else
+        content.buttonStyle(.bordered)
         #endif
     }
 }
