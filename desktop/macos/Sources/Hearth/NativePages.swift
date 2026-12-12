@@ -5,7 +5,7 @@ struct MachinesPage: View {
     @ObservedObject var portal: PortalStore
 
     @AppStorage("machines.showConnectionMap") private var showMap = true
-    @State private var selectedID: String?
+    @State var selectedID: String? = nil
     @State private var query = ""
     @State private var selectedTag: String? = nil
     @State private var copying = false
@@ -31,14 +31,14 @@ struct MachinesPage: View {
 
     var body: some View {
         GeometryReader { geometry in
-            HStack(spacing: 0) {
+            VStack(spacing: 0) {
                 collection
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if let machine = selectedMachine {
                     Divider()
                     detailPane(machine)
-                        .frame(width: min(440, max(340, geometry.size.width * 0.36)))
-                        .frame(maxHeight: .infinity)
+                        .id(machine.id)
+                        .frame(height: min(380, geometry.size.height * 0.42))
                 }
             }
         }

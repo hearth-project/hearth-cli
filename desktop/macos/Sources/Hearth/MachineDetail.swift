@@ -14,7 +14,7 @@ struct MachineDetail: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 16) {
                 header
                 if !machine.isThis {
                     Button("移除这台机器…", role: .destructive, action: remove)
@@ -75,7 +75,7 @@ struct MachineDetail: View {
                     } label: { sectionTitle("需要关注") }
                 }
             }
-            .frame(maxWidth: 760).padding(32).frame(maxWidth: .infinity)
+            .padding(.horizontal, 28).padding(.vertical, 16)
         }
         .sheet(isPresented: $editing) { editor }
     }
@@ -101,17 +101,18 @@ struct MachineDetail: View {
     }
 
     private var header: some View {
-        VStack(spacing: 10) {
-            Image(systemName: machine.os == "darwin" ? "laptopcomputer" : "server.rack")
-                .font(.system(size: 48, weight: .light)).foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(machine.title).font(.largeTitle.bold()).multilineTextAlignment(.center).textSelection(.enabled)
-            HStack(spacing: 7) {
-                Circle().fill(machine.online ? Theme.ok : Theme.idle).frame(width: 7, height: 7)
-                Text([machine.isThis ? "本机" : "", machine.online ? "在线" : "离线 · " + Words.ago(machine.last_seen), Words.facts(machine)]
-                    .filter { !$0.isEmpty }.joined(separator: "  ·  "))
+        HStack(spacing: 12) {
+            MachineIcon(m: machine)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(machine.title).font(.title3.bold()).textSelection(.enabled)
+                HStack(spacing: 7) {
+                    Circle().fill(machine.online ? Theme.ok : Theme.idle).frame(width: 7, height: 7)
+                    Text([machine.isThis ? "本机" : "", machine.online ? "在线" : "离线 · " + Words.ago(machine.last_seen), Words.facts(machine)]
+                        .filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                }
+                .font(.callout).foregroundStyle(.secondary)
             }
-            .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
             HStack {
                 if machine.online && !machine.isThis {
                     Button("打开 SSH") { Toasts.shared.show(Actions.openSSHInTerminal(machine.host), error: false) }
@@ -126,9 +127,8 @@ struct MachineDetail: View {
                 } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("更多操作")
             }
-            .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 8)
+        .padding(.trailing, 24)
     }
 
     private var editor: some View {

@@ -20,6 +20,10 @@ enum Snapshot {
         let expired = MachineStore(fixture: list)
         expired.loginExpired = true
         expired.list = nil
+        if let first {
+            let page = MachinesPage(store: store, portal: PortalStore(), selectedID: first)
+            renderNativePages([("machine-detail", AnyView(page))], outDir: outDir)
+        }
         if let pf = ProcessInfo.processInfo.environment["HEARTH_PORTAL_FIXTURE"] {
             renderNative(store: store, portalFixture: pf, outDir: outDir)
         }
@@ -51,19 +55,18 @@ enum Snapshot {
             return
         }
         let portal = PortalStore(fixture: reply)
-        var pages: [(String, AnyView)] = [
+        let pages: [(String, AnyView)] = [
             ("overview", AnyView(OverviewPage(portal: portal, machines: store, go: { _ in }))),
             ("machines", AnyView(MachinesPage(store: store, portal: portal))),
             ("library", AnyView(LibraryPage(portal: portal, machines: store))),
             ("teams", AnyView(TeamsPage(portal: portal))),
             ("settings", AnyView(MySettingsPage(portal: portal))),
         ]
-        if let machine = store.machines.first(where: { $0.online && !$0.isThis && $0.resources != nil }) ?? store.machines.first {
-            pages.append(("machine-detail", AnyView(MachineDetail(
-                machine: machine, info: portal.device(machine), rename: { _ in },
-                updateTags: { _ in }, remove: {}
-            ))))
-        }
+        renderNativePages(pages, outDir: outDir)
+        renderSheets(portal: portal, outDir: outDir)
+    }
+
+    @MainActor private static func renderNativePages(_ pages: [(String, AnyView)], outDir: String) {
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             for (page, v) in pages {
                 let view = v.frame(width: 900, height: 760)
@@ -80,7 +83,6 @@ enum Snapshot {
                 print(path)
             }
         }
-        renderSheets(portal: portal, outDir: outDir)
     }
 
     /// The invite sheet in each of its states, from sample accounts (no
