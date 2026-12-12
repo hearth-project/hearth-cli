@@ -108,7 +108,7 @@ struct MachineRow: View {
                 .help("复制 \(m.host)")
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, compact ? 5 : 8)
+            .padding(.vertical, compact ? 0 : 8)
             .contextMenu {
                 Button("复制机器名", action: copyName)
                 if !m.isThis && m.online {
