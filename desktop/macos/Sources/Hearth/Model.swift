@@ -449,21 +449,16 @@ final class MachineStore: ObservableObject {
         await refresh()
     }
 
-    func addTag(_ tag: String, to machineID: String) async throws {
-        _ = try await HearthCLI.run(["machine", "tag", "--", machineID, tag], timeout: 25)
-        if let runningRefresh { await runningRefresh.value }
-        await reload()
-    }
-
     /// Replaces the synced tags on a machine (`hearth machine tag --set|--clear`).
     func setTags(_ m: Machine, tags: [String]) async throws {
         let cleaned = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
         if cleaned.isEmpty {
-            _ = try await HearthCLI.run(["machine", "tag", "--clear", m.id], timeout: 25)
+            _ = try await HearthCLI.run(["machine", "tag", "--clear", "--", m.id], timeout: 25)
         } else {
-            _ = try await HearthCLI.run(["machine", "tag", "--set", m.id] + cleaned, timeout: 25)
+            _ = try await HearthCLI.run(["machine", "tag", "--set", "--", m.id] + cleaned, timeout: 25)
         }
-        await refresh()
+        if let runningRefresh { await runningRefresh.value }
+        await reload()
     }
 
     /// Syncs local skills, agents and config, then refreshes machines even if sync fails.

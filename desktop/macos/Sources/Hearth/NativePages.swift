@@ -5,15 +5,13 @@ struct MachinesPage: View {
     @ObservedObject var portal: PortalStore
 
     private enum ScrollTarget: Hashable {
-        case map, row(String), detail(String)
+        case map, detail(String)
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("machines.showConnectionMap") private var showMap = true
     @State var selectedID: String? = nil
     @State private var query = ""
     @State private var selectedTag: String? = nil
-    @State private var tagTarget: Machine?
     @State private var copying = false
     @State private var removing: Machine?
     @State private var removingID: String?
@@ -44,9 +42,6 @@ struct MachinesPage: View {
         }
         .onChange(of: store.list?.machines.map(\.id)) { ids in
             if let id = selectedID, ids?.contains(id) != true { selectedID = nil }
-        }
-        .sheet(item: $tagTarget) { target in
-            AddMachineTagSheet(store: store, machineID: target.id)
         }
         .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
             Button("好") { result = nil }
@@ -135,14 +130,8 @@ struct MachinesPage: View {
 
         return PageScroll(title: "机器", trailing: store.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) }) {
             HStack(spacing: 10) {
-                Picker("机器视图", selection: $showMap) {
-                    Label("地图", systemImage: "point.3.connected.trianglepath.dotted").tag(true)
-                    Label("列表", systemImage: "list.bullet").tag(false)
-                }
-                .pickerStyle(.segmented).labelsHidden().frame(width: 130)
-
                 SearchField(placeholder: "搜索机器名或标签", text: $query)
-                    .frame(maxWidth: 230)
+                    .frame(maxWidth: 260)
                 Spacer(minLength: 4)
                 Button(action: copyCommand) {
                     Label(copying ? "正在获取…" : "复制接入命令", systemImage: "doc.on.doc")
@@ -151,7 +140,7 @@ struct MachinesPage: View {
                 .disabled(copying || store.loginExpired)
             }
 
-            if let list = store.list, !list.machines.isEmpty {
+            if !store.allTags.isEmpty {
                 Flow(spacing: 6) {
                     FilterChip(title: "全部", selected: selectedTag == nil) {
                         selectedTag = nil
@@ -162,13 +151,6 @@ struct MachinesPage: View {
                             selectedTag = (selectedTag == tag) ? nil : tag
                         }
                     }
-                    Button {
-                        tagTarget = selectedMachine ?? filteredMachines.first ?? list.machines.first
-                    } label: {
-                        Label("添加标签", systemImage: "plus")
-                    }
-                    .buttonStyle(.borderless)
-                    .controlSize(.small)
                 }
             }
 
@@ -200,96 +182,16 @@ struct MachinesPage: View {
                         }
                     }
                 }
-            } else if showMap {
+            } else {
                 MachineMap(machines: all, local: store.list?.machines.first(where: \.isThis), select: select)
                     .id(ScrollTarget.map)
-            } else {
-                group("在线", all.filter(\.online), select: select)
-                group("离线", all.filter { !$0.online }, select: select)
             }
             if let machine = selectedMachine {
                 detailPane(machine) {
                     selectedID = nil
-                    scroll(to: showMap ? .map : .row(machine.id), using: proxy)
+                    scroll(to: .map, using: proxy)
                 }
                 .id(ScrollTarget.detail(machine.id))
-            }
-        }
-    }
-
-    @ViewBuilder private func group(_ title: String, _ ms: [Machine], select: @escaping (Machine) -> Void) -> some View {
-        if !ms.isEmpty {
-            Panel(title: "\(title)  \(ms.count)") {
-                VStack(spacing: 0) {
-                    ForEach(Array(ms.enumerated()), id: \.element.id) { i, m in
-                        if i > 0 { Divider().opacity(0.5) }
-                        MachineRow(
-                            m: m,
-                            open: false,
-                            toggle: { select(m) },
-                            say: { msg in Toasts.shared.show(msg, error: false) },
-                            rename: { try await store.rename(m, to: $0) },
-                            updateTags: { try await store.setTags(m, tags: $0) },
-                            compact: false,
-                            info: portal.device(m),
-                            remove: m.isThis ? nil : { removing = m }
-                        )
-                        .id(ScrollTarget.row(m.id))
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct AddMachineTagSheet: View {
-    @ObservedObject var store: MachineStore
-    @State var machineID: String
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft = ""
-    @State private var saving = false
-    @State private var error: String?
-
-    private var tag: String { draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("添加标签").font(.title2.bold())
-            Picker("机器", selection: $machineID) {
-                if let list = store.list {
-                    ForEach(list.displayOrder, id: \.self) { index in
-                        let machine = list.machines[index]
-                        Text(machine.title).tag(machine.id)
-                    }
-                }
-            }
-            TextField("标签名", text: $draft, prompt: Text("例如 gpu 或 staging"))
-                .textFieldStyle(.roundedBorder)
-            if let error { Text(error).foregroundStyle(.red) }
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(saving ? "正在添加…" : "添加", action: save)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(tag.isEmpty || store.list?.machines.contains(where: { $0.id == machineID }) != true)
-            }
-        }
-        .padding(24).frame(width: 380)
-        .disabled(saving).interactiveDismissDisabled(saving)
-    }
-
-    private func save() {
-        guard !saving else { return }
-        saving = true
-        error = nil
-        Task {
-            defer { saving = false }
-            do {
-                try await store.addTag(tag, to: machineID)
-                Toasts.shared.show("已添加标签 #" + tag, error: false)
-                dismiss()
-            } catch {
-                self.error = error.localizedDescription
             }
         }
     }

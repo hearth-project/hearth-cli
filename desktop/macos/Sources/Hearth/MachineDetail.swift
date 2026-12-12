@@ -11,10 +11,16 @@ struct MachineDetail: View {
     @State private var draft = ""
     @State private var saving = false
     @State private var editError: String?
+    @State private var addingTag = false
+    @State private var tagDraft = ""
+    @State private var tagBusy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            header
+            VStack(alignment: .leading, spacing: 10) {
+                header
+                tagsBar
+            }
             GroupBox {
                 property("主机名", machine.name)
                 if let ip = info?.ip ?? machine.ip { Divider(); property("IP 地址", ip) }
@@ -24,7 +30,6 @@ struct MachineDetail: View {
                     Divider()
                     property("加入日期", Date(timeIntervalSince1970: TimeInterval(joined)).formatted(date: .abbreviated, time: .omitted))
                 }
-                if !machine.tagList.isEmpty { Divider(); property("标签", machine.tagList.joined(separator: " · ")) }
             } label: { sectionTitle("设备信息") }
 
             if machine.online, let r = machine.resources, Words.resources(r) != nil {
@@ -71,6 +76,10 @@ struct MachineDetail: View {
             }
         }
         .padding(16)
+        .onChange(of: machine.id) { _ in
+            addingTag = false
+            tagDraft = ""
+        }
         .sheet(isPresented: $editing) { editor }
     }
 
@@ -155,6 +164,89 @@ struct MachineDetail: View {
             }
         }
         .padding(24).frame(width: 440).disabled(saving).interactiveDismissDisabled(saving)
+    }
+
+    private var tagsBar: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Flow(spacing: 6) {
+                ForEach(machine.tagList, id: \.self) { t in
+                    HStack(spacing: 4) {
+                        Text("#\(t)").font(.system(size: 11.5, weight: .medium))
+                        Button { removeTag(t) } label: {
+                            Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Theme.blue.opacity(0.75))
+                        .disabled(tagBusy)
+                        .help("移除标签 #\(t)")
+                    }
+                    .padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 3)
+                    .background(Capsule().fill(Theme.blue.opacity(0.12)))
+                    .foregroundStyle(Theme.blue)
+                }
+                if addingTag {
+                    HStack(spacing: 6) {
+                        TextField("gpu, dev", text: $tagDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 11.5))
+                            .controlSize(.small)
+                            .frame(width: 130)
+                            .disabled(tagBusy)
+                            .onSubmit(commitAddTag)
+                        Button("添加", action: commitAddTag)
+                            .controlSize(.small)
+                            .disabled(tagBusy || tagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("取消") { addingTag = false; tagDraft = "" }
+                            .buttonStyle(.plain)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Button { addingTag = true } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus").font(.system(size: 9.5, weight: .bold))
+                            Text("添加标签").font(.system(size: 11.5, weight: .medium))
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(tagBusy)
+                }
+            }
+            if tagBusy { ProgressView().controlSize(.small).scaleEffect(0.7) }
+        }
+        .padding(.leading, 38)
+    }
+
+    private func commitAddTag() {
+        let added = tagDraft
+            .split(whereSeparator: { $0 == "," || $0 == " " })
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty }
+        guard !added.isEmpty else { return }
+        let label = added.map { "#\($0)" }.joined(separator: " ")
+        saveTags(Array(Set(machine.tagList + added)).sorted(), message: "已添加标签 \(label)")
+        tagDraft = ""
+        addingTag = false
+    }
+
+    private func removeTag(_ tag: String) {
+        saveTags(machine.tagList.filter { $0 != tag }, message: "已移除标签 #\(tag)")
+    }
+
+    private func saveTags(_ next: [String], message: String) {
+        tagBusy = true
+        Task {
+            defer { tagBusy = false }
+            do {
+                try await updateTags(next)
+                Toasts.shared.show(message, error: false)
+            } catch {
+                Toasts.shared.show(error.localizedDescription, error: true)
+            }
+        }
     }
 
     private func sectionTitle(_ title: String) -> some View {
