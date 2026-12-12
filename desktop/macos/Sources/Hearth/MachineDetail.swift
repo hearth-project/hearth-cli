@@ -13,70 +13,64 @@ struct MachineDetail: View {
     @State private var editError: String?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                header
-                if !machine.isThis {
-                    Button("移除这台机器…", role: .destructive, action: remove)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            GroupBox {
+                property("主机名", machine.name)
+                if let ip = info?.ip ?? machine.ip { Divider(); property("IP 地址", ip) }
+                if !machine.isThis, let ssh = Words.ssh(machine) { Divider(); property("SSH 连接", ssh) }
+                if let version = machine.version { Divider(); property("Hearth 版本", version) }
+                if let joined = info?.created_at, joined > 0 {
+                    Divider()
+                    property("加入日期", Date(timeIntervalSince1970: TimeInterval(joined)).formatted(date: .abbreviated, time: .omitted))
                 }
-                GroupBox {
-                    property("主机名", machine.name)
-                    if let ip = info?.ip ?? machine.ip { Divider(); property("IP 地址", ip) }
-                    if !machine.isThis, let ssh = Words.ssh(machine) { Divider(); property("SSH 连接", ssh) }
-                    if let version = machine.version { Divider(); property("Hearth 版本", version) }
-                    if let joined = info?.created_at, joined > 0 {
-                        Divider()
-                        property("加入日期", Date(timeIntervalSince1970: TimeInterval(joined)).formatted(date: .abbreviated, time: .omitted))
-                    }
-                    if !machine.tagList.isEmpty { Divider(); property("标签", machine.tagList.joined(separator: " · ")) }
-                } label: { sectionTitle("设备信息") }
+                if !machine.tagList.isEmpty { Divider(); property("标签", machine.tagList.joined(separator: " · ")) }
+            } label: { sectionTitle("设备信息") }
 
-                if machine.online, let r = machine.resources, Words.resources(r) != nil {
-                    VStack(alignment: .leading, spacing: 8) {
-                        sectionTitle("资源")
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), spacing: 10)], spacing: 10) {
-                            if let cores = r.cpu_cores, cores > 0 { metric("处理器", "\(cores) 核") }
-                            if let load = r.load1 { metric("一分钟平均负载", load.formatted(.number.precision(.fractionLength(1)))) }
-                            if let total = r.mem_total_mb, total > 0 {
-                                let available = r.mem_avail_mb.map { "  ·  可用 " + memory($0) } ?? ""
-                                metric("内存", memory(total) + available)
-                            }
-                            if let free = r.disk_free_gb { metric("可用磁盘", "\(free.formatted(.number.precision(.fractionLength(0)))) GB") }
-                            ForEach(r.gpus ?? [], id: \.index) { gpu in
-                                metric(gpu.name ?? "GPU \(gpu.index)", "\(gpu.util_pct)%  ·  \(memory(Int64(gpu.mem_used_mb))) / \(memory(Int64(gpu.mem_total_mb)))")
-                            }
+            if machine.online, let r = machine.resources, Words.resources(r) != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    sectionTitle("资源")
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 215), spacing: 10)], spacing: 10) {
+                        if let cores = r.cpu_cores, cores > 0 { metric("处理器", "\(cores) 核") }
+                        if let load = r.load1 { metric("一分钟平均负载", load.formatted(.number.precision(.fractionLength(1)))) }
+                        if let total = r.mem_total_mb, total > 0 {
+                            let available = r.mem_avail_mb.map { "  ·  可用 " + memory($0) } ?? ""
+                            metric("内存", memory(total) + available)
+                        }
+                        if let free = r.disk_free_gb { metric("可用磁盘", "\(free.formatted(.number.precision(.fractionLength(0)))) GB") }
+                        ForEach(r.gpus ?? [], id: \.index) { gpu in
+                            metric(gpu.name ?? "GPU \(gpu.index)", "\(gpu.util_pct)%  ·  \(memory(Int64(gpu.mem_used_mb))) / \(memory(Int64(gpu.mem_total_mb)))")
                         }
                     }
-                }
-
-                if !orderedTools.isEmpty {
-                    GroupBox {
-                        ForEach(Array(orderedTools.enumerated()), id: \.element.name) { idx, item in
-                            if idx > 0 { Divider() }
-                            HStack {
-                                property(item.name, item.tool.installed ? item.tool.version ?? "已安装" : "未安装")
-                                if let cmd = Actions.toolInstallCommands[item.name] {
-                                    Button { copy(cmd, message: "已复制 \(item.name) 安装命令") } label: { Image(systemName: "doc.on.doc") }
-                                        .buttonStyle(.borderless)
-                                        .accessibilityLabel("复制 \(item.name) 安装命令")
-                                        .help("点击复制 \(item.name) 安装命令\n\(cmd)")
-                                }
-                            }
-                        }
-                    } label: { sectionTitle("开发工具") }
-                }
-                if !machine.problems.isEmpty {
-                    GroupBox {
-                        ForEach(machine.problems, id: \.self) { problem in
-                            Label(Words.problem(problem), systemImage: "exclamationmark.circle")
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                        }
-                    } label: { sectionTitle("需要关注") }
                 }
             }
-            .frame(maxWidth: 760).padding(32).frame(maxWidth: .infinity)
+
+            if !orderedTools.isEmpty {
+                GroupBox {
+                    ForEach(Array(orderedTools.enumerated()), id: \.element.name) { idx, item in
+                        if idx > 0 { Divider() }
+                        HStack {
+                            property(item.name, item.tool.installed ? item.tool.version ?? "已安装" : "未安装")
+                            if let cmd = Actions.toolInstallCommands[item.name] {
+                                Button { copy(cmd, message: "已复制 \(item.name) 安装命令") } label: { Image(systemName: "doc.on.doc") }
+                                    .buttonStyle(.borderless)
+                                    .accessibilityLabel("复制 \(item.name) 安装命令")
+                                    .help("点击复制 \(item.name) 安装命令\n\(cmd)")
+                            }
+                        }
+                    }
+                } label: { sectionTitle("开发工具") }
+            }
+            if !machine.problems.isEmpty {
+                GroupBox {
+                    ForEach(machine.problems, id: \.self) { problem in
+                        Label(Words.problem(problem), systemImage: "exclamationmark.circle")
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    }
+                } label: { sectionTitle("需要关注") }
+            }
         }
+        .padding(16)
         .sheet(isPresented: $editing) { editor }
     }
 
@@ -101,21 +95,27 @@ struct MachineDetail: View {
     }
 
     private var header: some View {
-        VStack(spacing: 10) {
-            Image(systemName: machine.os == "darwin" ? "laptopcomputer" : "server.rack")
-                .font(.system(size: 48, weight: .light)).foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            Text(machine.title).font(.largeTitle.bold()).multilineTextAlignment(.center).textSelection(.enabled)
-            HStack(spacing: 7) {
-                Circle().fill(machine.online ? Theme.ok : Theme.idle).frame(width: 7, height: 7)
-                Text([machine.isThis ? "本机" : "", machine.online ? "在线" : "离线 · " + Words.ago(machine.last_seen), Words.facts(machine)]
-                    .filter { !$0.isEmpty }.joined(separator: "  ·  "))
+        HStack(spacing: 12) {
+            MachineIcon(m: machine)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(machine.title).font(.title3.bold()).textSelection(.enabled)
+                HStack(spacing: 7) {
+                    Circle().fill(machine.online ? Theme.ok : Theme.idle).frame(width: 7, height: 7)
+                    Text([machine.isThis ? "本机" : "", machine.online ? "在线" : "离线 · " + Words.ago(machine.last_seen), Words.facts(machine)]
+                        .filter { !$0.isEmpty }.joined(separator: "  ·  "))
+                }
+                .font(.callout).foregroundStyle(.secondary)
             }
-            .foregroundStyle(.secondary)
+            Spacer(minLength: 8)
             HStack {
-                if machine.online && !machine.isThis {
-                    Button("打开 SSH") { Toasts.shared.show(Actions.openSSHInTerminal(machine.host), error: false) }
-                        .buttonStyle(.borderedProminent)
+                if !machine.isThis {
+                    Group {
+                        if machine.online {
+                            Button("打开 SSH") { Toasts.shared.show(Actions.openSSHInTerminal(machine.host), error: false) }
+                        }
+                        Button("移除机器…", role: .destructive, action: remove)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
                 Button("编辑…") { draft = machine.alias ?? ""; editError = nil; editing = true }
                 Menu {
@@ -126,9 +126,8 @@ struct MachineDetail: View {
                 } label: { Image(systemName: "ellipsis") }
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("更多操作")
             }
-            .padding(.top, 4)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 8)
+        .padding(.trailing, 24)
     }
 
     private var editor: some View {
