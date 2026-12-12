@@ -94,3 +94,16 @@ func TestOwnerOnlyMediaUsesFileSignature(t *testing.T) {
 		t.Errorf("files that should remain private: %v", want)
 	}
 }
+
+func TestScanSecretsExcluding(t *testing.T) {
+	d := t.TempDir()
+	write(t, filepath.Join(d, "skills/a/config.yaml"), "access_key: \"6+uUabcdefghijklmnop\"\n")
+	write(t, filepath.Join(d, "recipes/r.yaml"), "token: \"9Btwc3eYzqV7hGs1L8uP\"\n")
+	fs, err := ScanSecretsExcluding(d, "skills")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fs) != 1 || filepath.ToSlash(fs[0].File) != "recipes/r.yaml" {
+		t.Fatalf("findings: %v", fs)
+	}
+}

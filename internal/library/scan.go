@@ -58,7 +58,19 @@ func credentialName(name string) bool {
 // ScanSecrets looks for likely credentials in text files under root. A line
 // containing "hearth:allow-secret" is ignored (for documented examples).
 func ScanSecrets(root string) ([]Finding, error) {
+	return ScanSecretsExcluding(root)
+}
+
+// ScanSecretsExcluding behaves like ScanSecrets while skipping the given
+// top-level directories directly under root.
+func ScanSecretsExcluding(root string, skipTopDirs ...string) ([]Finding, error) {
 	var out []Finding
+	skip := make(map[string]bool, len(skipTopDirs))
+	for _, name := range skipTopDirs {
+		if name != "" {
+			skip[name] = true
+		}
+	}
 	// A skill (or the skills dir): files only the owner may read are
 	// credentials by intent. Elsewhere in the library (config, profiles)
 	// Hearth itself writes 0600 files.
@@ -72,8 +84,13 @@ func ScanSecrets(root string) ([]Finding, error) {
 			return err
 		}
 		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") && p != root {
-				return filepath.SkipDir
+			if p != root {
+				if strings.HasPrefix(d.Name(), ".") {
+					return filepath.SkipDir
+				}
+				if len(skip) > 0 && filepath.Dir(p) == root && skip[d.Name()] {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}

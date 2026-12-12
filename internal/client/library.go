@@ -124,16 +124,11 @@ func (e *Engine) libPushWith(allowSecrets bool, data []byte, sum, secSum string,
 	}
 	if !allowSecrets {
 		// Outside the skills (config, recipes, files) a credential is a
-		// mistake to fix, not a file to keep encrypted.
-		fs, err := library.ScanSecrets(lib.Root)
+		// mistake to fix, not a file to keep encrypted. Skip skills/ so a
+		// large skills tree is not walked and scanned a second time.
+		bad, err := library.ScanSecretsExcluding(lib.Root, "skills")
 		if err != nil {
 			return LibResult{}, err
-		}
-		var bad []library.Finding
-		for _, f := range fs {
-			if !strings.HasPrefix(filepath.ToSlash(f.File), "skills/") {
-				bad = append(bad, f)
-			}
 		}
 		if len(bad) > 0 {
 			return LibResult{}, &SecretsError{Findings: bad}

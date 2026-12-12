@@ -668,9 +668,10 @@ Tags sync across machines with your library and can be used with `hearth exec --
 hearth machine tag <machine> [tag...] [flags]
 
 Flags:
-      --clear[=true|false]   clear all configured tags on the machine
-      --rm[=true|false]      remove the given tags
-      --set[=true|false]     replace existing tags instead of adding
+      --clear[=true|false]     clear all configured tags on the machine
+      --no-push[=true|false]   save locally without waiting for library upload (daemon or hearth lib push syncs it)
+      --rm[=true|false]        remove the given tags
+      --set[=true|false]       replace existing tags instead of adding
 ```
 
 ## hearth machine install-command

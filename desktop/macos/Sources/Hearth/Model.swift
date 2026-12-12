@@ -15,11 +15,9 @@ struct MachineList: Decodable {
 
     private enum CodingKeys: String, CodingKey { case server, email, machines }
 
-    init(from decoder: Decoder) throws {
-        let data = try decoder.container(keyedBy: CodingKeys.self)
-        server = try data.decode(String.self, forKey: .server)
-        email = try data.decode(String.self, forKey: .email)
-        let rows = try data.decode([Machine].self, forKey: .machines)
+    init(server: String, email: String, machines rows: [Machine]) {
+        self.server = server
+        self.email = email
         machines = rows
         displayOrder = rows.indices.sorted { left, right in
             let a = rows[left], b = rows[right]
@@ -40,9 +38,51 @@ struct MachineList: Decodable {
         allTags = counts.keys.sorted()
     }
 
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        let server = try data.decode(String.self, forKey: .server)
+        let email = try data.decode(String.self, forKey: .email)
+        let rows = try data.decode([Machine].self, forKey: .machines)
+        self.init(server: server, email: email, machines: rows)
+    }
+
+    func updatingTags(for machineID: String, to tags: [String]) -> MachineList {
+        let rows = machines.map { machine -> Machine in
+            guard machine.id == machineID else { return machine }
+            var updated = machine
+            updated.tags = tags.isEmpty ? nil : tags
+            return updated
+        }
+        return MachineList(server: server, email: email, machines: rows)
+    }
+
     static func load() async throws -> MachineList {
         let data = try await HearthCLI.run(["machine", "list", "--json"], probeRoutes: true)
         return try JSONDecoder().decode(MachineList.self, from: data)
+    }
+}
+
+enum MachineTag {
+    static func parse(_ raw: String) throws -> [String] {
+        let parts = raw
+            .split(whereSeparator: { $0 == "," || $0 == "，" || $0.isWhitespace })
+            .map { part -> String in
+                var s = part.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                while s.hasPrefix("#") { s.removeFirst() }
+                return s
+            }
+            .filter { !$0.isEmpty }
+        var seen = Set<String>()
+        var out: [String] = []
+        for tag in parts {
+            if tag.range(of: #"^[a-z0-9][a-z0-9._:-]{0,63}$"#, options: .regularExpression) == nil {
+                throw HearthCLI.Failure.failed("标签 \"\(tag)\" 格式无效（仅支持小写字母、数字和 . _ : -，不超过 64 个字符）")
+            }
+            if seen.insert(tag).inserted {
+                out.append(tag)
+            }
+        }
+        return out
     }
 }
 
@@ -390,6 +430,10 @@ final class MachineStore: ObservableObject {
     var allTags: [String] { list?.allTags ?? [] }
     @Published var syncing = false
     private var runningRefresh: Task<Void, Never>?
+    private var mutationVersion = 0
+    private var supportsTagNoPush = true
+    private var tagPushTask: Task<Void, Never>?
+    private var tagPushPending = false
 
     func refresh() async {
         if let runningRefresh {
@@ -405,20 +449,27 @@ final class MachineStore: ObservableObject {
     private func reload() async {
         loading = true
         defer { loading = false }
-        do {
-            list = try await MachineList.load()
-            error = nil
-            loginExpired = false
-            updated = Date()
-        } catch {
-            if case HearthCLI.Failure.loginExpired = error {
-                // Do not keep showing the last list as if it were current.
-                loginExpired = true
-                list = nil
-                self.error = nil
-            } else {
-                self.error = error.localizedDescription
+        for _ in 0..<2 {
+            let version = mutationVersion
+            do {
+                let loaded = try await MachineList.load()
+                if mutationVersion != version { continue }
+                list = loaded
+                error = nil
+                loginExpired = false
+                updated = Date()
+            } catch {
+                if mutationVersion != version { continue }
+                if case HearthCLI.Failure.loginExpired = error {
+                    // Do not keep showing the last list as if it were current.
+                    loginExpired = true
+                    list = nil
+                    self.error = nil
+                } else {
+                    self.error = error.localizedDescription
+                }
             }
+            return
         }
     }
 
@@ -446,19 +497,58 @@ final class MachineStore: ObservableObject {
     /// then reloads the list.
     func rename(_ m: Machine, to name: String) async throws {
         _ = try await HearthCLI.run(["device", "rename", m.id, name])
+        mutationVersion += 1
         await refresh()
     }
 
     /// Replaces the synced tags on a machine (`hearth machine tag --set|--clear`).
+    /// Saves locally with `--no-push` when supported so the UI updates immediately,
+    /// then coalesces library upload in the background instead of blocking on a
+    /// full library bundle push or SSH route probe.
     func setTags(_ m: Machine, tags: [String]) async throws {
-        let cleaned = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty })).sorted()
-        if cleaned.isEmpty {
-            _ = try await HearthCLI.run(["machine", "tag", "--clear", "--", m.id], timeout: 25)
-        } else {
-            _ = try await HearthCLI.run(["machine", "tag", "--set", "--", m.id] + cleaned, timeout: 25)
+        let cleaned = Array(Set(tags.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })).sorted()
+        let baseArgs = cleaned.isEmpty
+            ? ["machine", "tag", "--clear", "--", m.id]
+            : ["machine", "tag", "--set", "--", m.id] + cleaned
+        var usedNoPush = false
+        if supportsTagNoPush {
+            let fastArgs = ["machine", "tag", "--no-push"] + Array(baseArgs.dropFirst(2))
+            do {
+                _ = try await HearthCLI.run(fastArgs, timeout: 20)
+                usedNoPush = true
+            } catch let HearthCLI.Failure.failed(msg) where msg.contains("unknown flag: --no-push") {
+                supportsTagNoPush = false
+            }
         }
-        if let runningRefresh { await runningRefresh.value }
-        await reload()
+        if !usedNoPush {
+            // Older CLIs push the entire library synchronously; allow enough
+            // time for large libraries and conflict merges without SIGTERMing
+            // mid-merge.
+            _ = try await HearthCLI.run(baseArgs, timeout: 120)
+        }
+        mutationVersion += 1
+        if let list {
+            self.list = list.updatingTags(for: m.id, to: cleaned)
+        } else {
+            await refresh()
+        }
+        if usedNoPush {
+            scheduleTagPush()
+        }
+    }
+
+    private func scheduleTagPush() {
+        tagPushPending = true
+        guard tagPushTask == nil else { return }
+        tagPushTask = Task { [weak self] in
+            while let self, self.tagPushPending {
+                self.tagPushPending = false
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if self.tagPushPending { continue }
+                _ = try? await HearthCLI.run(["lib", "push"], timeout: 120)
+            }
+            self?.tagPushTask = nil
+        }
     }
 
     /// Syncs local skills, agents and config, then refreshes machines even if sync fails.

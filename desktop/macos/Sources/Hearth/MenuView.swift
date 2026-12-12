@@ -19,6 +19,7 @@ struct MenuView: View {
     @State private var checkingUpdate = false
     @State private var aboutMenu = SideMenu()
     @State private var menuWindow = MenuWindowAnchor.Reference()
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var listHeight: CGFloat = 0
 
@@ -38,7 +39,7 @@ struct MenuView: View {
             footer
         }
         .frame(width: 384)
-        .background(Theme.menuBackground)
+        .background(snapshot || reduceTransparency ? AnyView(Theme.menuBackground) : AnyView(Color.clear))
         .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             if store.loginExpired || store.error != nil { Task { await store.refresh() } }
@@ -192,7 +193,7 @@ struct MenuView: View {
                         hiddenMachines
                     }
                 }
-                .padding(.horizontal, 12)
+                .padding(.horizontal, 10)
                 .padding(.top, 2)
                 .padding(.bottom, 12)
                 .background(GeometryReader { g in
@@ -200,19 +201,9 @@ struct MenuView: View {
                 })
             }
             .onPreferenceChange(ListHeight.self) { listHeight = $0 }
+            .scrollIndicators(.never) // .hidden still shows them when a mouse is connected
             .frame(height: snapshot ? nil : min(max(listHeight, 44), maxListHeight))
             .fixedSize(horizontal: false, vertical: snapshot)
-            .overlay(alignment: .bottom) {
-                if !snapshot && listHeight > maxListHeight + 1 {
-                    LinearGradient(
-                        colors: [Theme.menuBackground.opacity(0), Theme.menuBackground.opacity(0.9)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 14)
-                    .allowsHitTesting(false)
-                }
-            }
         }
     }
 
