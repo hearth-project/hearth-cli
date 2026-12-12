@@ -8,6 +8,7 @@ struct MachinesPage: View {
     @State var selectedID: String? = nil
     @State private var query = ""
     @State private var selectedTag: String? = nil
+    @State private var tagTarget: Machine?
     @State private var copying = false
     @State private var removing: Machine?
     @State private var removingID: String?
@@ -44,6 +45,9 @@ struct MachinesPage: View {
         }
         .onChange(of: store.list?.machines.map(\.id)) { ids in
             if let id = selectedID, ids?.contains(id) != true { selectedID = nil }
+        }
+        .sheet(item: $tagTarget) { target in
+            AddMachineTagSheet(store: store, machineID: target.id)
         }
         .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
             Button("好") { result = nil }
@@ -137,7 +141,7 @@ struct MachinesPage: View {
                 .disabled(copying || store.loginExpired)
             }
 
-            if !store.allTags.isEmpty {
+            if let list = store.list, !list.machines.isEmpty {
                 Flow(spacing: 6) {
                     FilterChip(title: "全部", selected: selectedTag == nil) {
                         selectedTag = nil
@@ -148,6 +152,13 @@ struct MachinesPage: View {
                             selectedTag = (selectedTag == tag) ? nil : tag
                         }
                     }
+                    Button {
+                        tagTarget = selectedMachine ?? filteredMachines.first ?? list.machines.first
+                    } label: {
+                        Label("添加标签", systemImage: "plus")
+                    }
+                    .buttonStyle(.borderless)
+                    .controlSize(.small)
                 }
             }
 
@@ -207,6 +218,59 @@ struct MachinesPage: View {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+private struct AddMachineTagSheet: View {
+    @ObservedObject var store: MachineStore
+    @State var machineID: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ""
+    @State private var saving = false
+    @State private var error: String?
+
+    private var tag: String { draft.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("添加标签").font(.title2.bold())
+            Picker("机器", selection: $machineID) {
+                if let list = store.list {
+                    ForEach(list.displayOrder, id: \.self) { index in
+                        let machine = list.machines[index]
+                        Text(machine.title).tag(machine.id)
+                    }
+                }
+            }
+            TextField("标签名", text: $draft, prompt: Text("例如 gpu 或 staging"))
+                .textFieldStyle(.roundedBorder)
+            if let error { Text(error).foregroundStyle(.red) }
+            HStack {
+                Spacer()
+                Button("取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(saving ? "正在添加…" : "添加", action: save)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(tag.isEmpty || store.list?.machines.contains(where: { $0.id == machineID }) != true)
+            }
+        }
+        .padding(24).frame(width: 380)
+        .disabled(saving).interactiveDismissDisabled(saving)
+    }
+
+    private func save() {
+        guard !saving else { return }
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await store.addTag(tag, to: machineID)
+                Toasts.shared.show("已添加标签 #" + tag, error: false)
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
             }
         }
     }
