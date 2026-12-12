@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The macOS Machines page scrolls to details below the connection map or list and lets you add machine tags from the filter bar.
+
 ## 0.2.1 — 2026-12-08
 
 ### CLI, Setup & Updates
