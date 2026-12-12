@@ -16,10 +16,6 @@ struct MachineDetail: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 header
-                if !machine.isThis {
-                    Button("移除这台机器…", role: .destructive, action: remove)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
                 GroupBox {
                     property("主机名", machine.name)
                     if let ip = info?.ip ?? machine.ip { Divider(); property("IP 地址", ip) }
@@ -114,9 +110,14 @@ struct MachineDetail: View {
             }
             Spacer(minLength: 8)
             HStack {
-                if machine.online && !machine.isThis {
-                    Button("打开 SSH") { Toasts.shared.show(Actions.openSSHInTerminal(machine.host), error: false) }
-                        .buttonStyle(.borderedProminent)
+                if !machine.isThis {
+                    Group {
+                        if machine.online {
+                            Button("打开 SSH") { Toasts.shared.show(Actions.openSSHInTerminal(machine.host), error: false) }
+                        }
+                        Button("移除机器…", role: .destructive, action: remove)
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
                 Button("编辑…") { draft = machine.alias ?? ""; editError = nil; editing = true }
                 Menu {
