@@ -19,7 +19,6 @@ struct MenuView: View {
     @State private var checkingUpdate = false
     @State private var aboutMenu = SideMenu()
     @State private var menuWindow = MenuWindowAnchor.Reference()
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var listHeight: CGFloat = 0
 
@@ -39,7 +38,7 @@ struct MenuView: View {
             footer
         }
         .frame(width: 384)
-        .background(snapshot || reduceTransparency ? AnyView(Color(nsColor: .windowBackgroundColor)) : AnyView(Color.clear))
+        .background(Color(nsColor: .windowBackgroundColor))
         .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             if store.loginExpired || store.error != nil { Task { await store.refresh() } }
@@ -201,7 +200,6 @@ struct MenuView: View {
                 })
             }
             .onPreferenceChange(ListHeight.self) { listHeight = $0 }
-            .scrollIndicators(.never)
             .frame(height: snapshot ? nil : min(max(listHeight, 44), maxListHeight))
             .fixedSize(horizontal: false, vertical: snapshot)
         }
@@ -280,7 +278,7 @@ struct MenuView: View {
             } label: {
                 Label("打开控制台", systemImage: "macwindow")
             }
-            .buttonStyle(.borderedProminent)
+            .modifier(PrimaryButton())
             Button(action: copyInstallCommand) {
                 Label { Text("复制接入命令") } icon: {
                     if copying { ProgressView().controlSize(.small) } else { Image(systemName: "plus") }
