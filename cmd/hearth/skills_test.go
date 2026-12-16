@@ -16,9 +16,11 @@ func TestInstallSkillsForAllAgents(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("HEARTH_HOME", filepath.Join(home, ".hearth")) // never the developer's real library
-	t.Setenv("CODEX_HOME", "")
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	t.Setenv("PATH", t.TempDir()) // no agent CLIs
+	for _, key := range []string{"CODEX_HOME", "CLAUDE_CONFIG_DIR", "DUCX_HOME", "AGY_HOME", "ANTIGRAVITY_HOME", "HEARTH_COMATE_HOME"} {
+		t.Setenv(key, "")
+	}
+	t.Setenv("HEARTH_NO_LOGIN_PATH", "1") // don't discover host tools through the login shell
+	t.Setenv("PATH", t.TempDir())         // no agent CLIs
 	for _, d := range []string{".codex", ".claude", ".comate"} {
 		os.MkdirAll(filepath.Join(home, d), 0o755)
 	}
@@ -70,10 +72,18 @@ func TestInstallSkillsForAllAgents(t *testing.T) {
 	if b, _ := os.ReadFile(p); strings.HasPrefix(string(b), "old") {
 		t.Fatal("hearth-installed skill not updated")
 	}
-	// No agent at all: nothing written.
+	// Simulate no agent installed, even if the host running the test has CLIs.
 	empty := t.TempDir()
 	t.Setenv("HOME", empty)
-	installSetupSkill(false)
+	t.Setenv("HEARTH_HOME", filepath.Join(empty, ".hearth"))
+	noAgentCLI := func(string) (string, error) { return "", os.ErrNotExist }
+	targets := skillTargetsWithCLI(noAgentCLI)
+	if len(targets) != 0 {
+		t.Fatalf("unexpected skill targets without agents: %v", targets)
+	}
+	if _, err := installSetupSkillToTargets(false, false, targets); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := os.Stat(filepath.Join(empty, ".codex")); err == nil {
 		t.Fatal("created an agent directory that did not exist")
 	}
