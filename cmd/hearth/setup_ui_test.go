@@ -9,6 +9,30 @@ import (
 	"testing"
 )
 
+func TestChooseSetupAccount(t *testing.T) {
+	const saved = "alex@example.org"
+	for _, tc := range []struct {
+		answer, want string
+		cancel       bool
+	}{
+		{"1", saved, false},
+		{"2", "", false}, // end setup and run a personal command in the shell
+		{"3", "", true}, {"", "", true}, {"EOF", "", true},
+	} {
+		asked := false
+		got, err := chooseSetupAccount(saved, "/opt/output", func(prompt string) (string, bool) {
+			if asked {
+				t.Fatal("unexpected second prompt for account details")
+			}
+			asked = true
+			return tc.answer, tc.answer != "EOF"
+		})
+		if got != tc.want || (err != nil) != tc.cancel {
+			t.Errorf("%q: got %q, %v", tc.answer, got, err)
+		}
+	}
+}
+
 func TestSetupSummaryKeepsWarningsVisible(t *testing.T) {
 	dir := t.TempDir()
 	exe, err := os.Executable()
@@ -47,7 +71,7 @@ func TestSetupSummaryKeepsWarningsVisible(t *testing.T) {
 			}
 
 			if tc.err == nil {
-				printSetupSummary(out, "sample-node", "/opt/output", "192.0.2.42:8022", false)
+				printSetupSummary(out, "alex@example.org", "sample-node", "/opt/output", "192.0.2.42:8022", false)
 			}
 			out.close(tc.err)
 			visible, err := os.ReadFile(output.Name())
@@ -57,7 +81,7 @@ func TestSetupSummaryKeepsWarningsVisible(t *testing.T) {
 			text := string(visible)
 			if tc.err == nil {
 				want := fmt.Sprintf("\nHearth %s %s\n\n", version, tc.want) +
-					"  Machine     sample-node\n  Workspace   /opt/output\n  SSH         192.0.2.42:8022\n"
+					"  Account     alex@example.org\n  Machine     sample-node\n  Workspace   /opt/output\n  SSH         192.0.2.42:8022\n"
 				if !strings.HasPrefix(text, want) {
 					t.Fatalf("summary = %q, want prefix %q", text, want)
 				}

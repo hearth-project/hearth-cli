@@ -68,10 +68,14 @@ type onboardStatus struct {
 // every agent with a skills directory in the library targets whose home
 // exists (or whose CLI is installed).
 func skillTargets() map[string]string {
+	return skillTargetsWithCLI(client.LookAgentCLI)
+}
+
+func skillTargetsWithCLI(lookAgentCLI func(string) (string, error)) map[string]string {
 	out := map[string]string{}
 	for _, t := range library.DefaultTargets() {
 		if _, err := os.Stat(t.Root); err != nil {
-			if _, err := client.LookAgentCLI(t.Name); err != nil {
+			if _, err := lookAgentCLI(t.Name); err != nil {
 				continue // agent not on this machine
 			}
 		}
@@ -426,10 +430,13 @@ func installSetupSkill(verbose bool) error {
 // installSetupSkillTo installs the hearth skill; with hint it prints where
 // and how to use it. Returns the agents that have it.
 func installSetupSkillTo(verbose, hint bool) ([]string, error) {
+	return installSetupSkillToTargets(verbose, hint, skillTargets())
+}
+
+func installSetupSkillToTargets(verbose, hint bool, targets map[string]string) ([]string, error) {
 	if os.Getenv("HEARTH_NO_SKILLS") == "1" {
 		return nil, nil
 	}
-	targets := skillTargets()
 	var agents []string
 	for a := range targets {
 		agents = append(agents, a)

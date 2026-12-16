@@ -43,12 +43,13 @@ func libraryCounts(home string) (skills, agents int) {
 	return
 }
 
-func printSetupSummary(out *setupOut, name, workspace, sshAddress string, noDaemon bool) {
+func printSetupSummary(out *setupOut, email, name, workspace, sshAddress string, noDaemon bool) {
 	status := "ready"
 	if len(out.warnings) > 0 {
 		status = "setup finished with warnings"
 	}
 	fmt.Fprintf(out.real, "\nHearth %s %s\n\n", version, status)
+	out.printLine("Account", email)
 	out.printLine("Machine", name)
 	if workspace != "" {
 		out.printLine("Workspace", workspace)

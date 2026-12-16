@@ -89,6 +89,8 @@ hearth setup --server https://<server> --email you@example.com
 
 之后在该目录下运行的 hearth 命令都使用 `<工作目录>/.hearth`。
 
+通用安装命令在当前目录发现同一服务器的已有登录时，会先询问是继续使用该账号、登录另一个账号，还是取消。回车默认取消；非交互安装请指定 `--email`。选择「其他账号」后安装器退出，保留原登录。在自己的 Hearth App 里复制一次性安装命令，回到同一目录的终端粘贴并运行。也可以直接运行这条命令，跳过账号选择。无需输入邮箱或密码；命令过期或已用过时请重新复制。安装结束后核对 `Account`。共享目录下，在当前网页终端执行 `This shell` 提示的命令；安装程序无法替父终端切换账号。
+
 多人也可以共用同一个目录。`~/.hearth` 或这个目录里已经有同事的登录时，`hearth setup` 不动它，你的登录放在 `<工作目录>/.hearth/users/<邮箱>`（共享盘的其他机器上是 `.../users/<邮箱>/hosts/<主机名>`）。目录本身分不出是谁在操作，所以在这里运行的命令按 `HEARTH_USER` 选登录；Hearth 的 sshd 会给每个人的会话设置它（`hearth ssh`、`~/.ssh/config` 里的主机）。没有设置时用第一个人的登录，在终端里会提示；在其他 shell（比如平台的网页终端）里请先 `export HEARTH_USER=<你的邮箱>`。
 
 如果之前已经在没有工作目录的情况下登录过（`~/.hearth`），请把这份登录移进工作目录，而不是再登录一次（那样会多出一台设备）：`hearth init --move-login <目录> && cd <目录> && hearth daemon start`。`~/.hearth` 的账号与工作目录的身份一致时，`hearth onboard status` 会给出这一步；`hearth setup` 不会在同一台机器上把同一账号再登录一次。

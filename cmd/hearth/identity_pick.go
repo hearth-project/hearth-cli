@@ -61,6 +61,23 @@ func chooseIdentity(choices []client.LocalIdentity, ask func(string) (string, bo
 	return "", errors.New("no account chosen; run again with --email <you@example.com>")
 }
 
+// A saved login identifies the workspace, not the person running setup.
+// An empty choice without an error hands control back to the shell for a
+// personal install command. Do not read or execute shell commands here.
+func chooseSetupAccount(saved, workspace string, ask func(string) (string, bool)) (string, error) {
+	prompt := fmt.Sprintf("\nHearth is already set up in %s.\n\n  1) Continue as %s\n  2) Use another account’s one-time install command (return to shell)\n  3) Cancel\n\n[1/2/3, Enter to cancel] >>> ", workspace, saved)
+	answer, ok := ask(prompt)
+	if ok {
+		switch answer {
+		case "1":
+			return saved, nil
+		case "2":
+			return "", nil
+		}
+	}
+	return "", errors.New("setup cancelled; no account selected")
+}
+
 func choiceName(c client.LocalIdentity) string {
 	if c.Email != "" {
 		return c.Email
