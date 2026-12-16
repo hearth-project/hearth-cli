@@ -9,6 +9,68 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/client"
 )
 
+// Stop before any sign-in: the fixture has only workspace metadata and no
+// vault. This exercises setup's actual home selection without a live server.
+func TestSetupSharedAccountSelection(t *testing.T) {
+	const server = "https://hearth.example.org"
+	const first, second = "alex@example.org", "sam@example.org"
+	for _, tc := range []struct {
+		name       string
+		args       []string
+		wantErr    string
+		wantSecond bool
+	}{
+		{"generic unattended", []string{"--yes"}, "pass --email", false},
+		{"one-time cannot register", []string{"--email", second, "--token", "test-only", "--new"}, "cannot be combined", false},
+		{"incomplete one-time", []string{"--token", "test-only"}, "requires --email", false},
+		{"one-time in inherited shell", []string{"--email", second, "--token", "test-only"}, "cannot reuse login", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("XDG_CACHE_HOME", t.TempDir())
+			t.Setenv("HEARTH_INSTALL_TOKEN", "")
+			t.Setenv("HEARTH_USER", "")
+			ws := t.TempDir()
+			t.Chdir(ws)
+			ws, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, email := range []string{first, second} {
+				home, err := client.InitWorkspaceHome(ws, client.WorkspaceHomeFor(ws, email))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := client.SaveConfig(home, &client.Config{Email: email, Server: server, DeviceID: email}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			primary := client.WorkspaceHome(ws)
+			t.Setenv("HEARTH_HOME", primary)
+			t.Setenv("HEARTH_WORKSPACE", ws)
+			for _, key := range []string{"HEARTH_WORKSPACE_FROM_PROFILE", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "AGY_HOME"} {
+				t.Setenv(key, "")
+			}
+			cmd := setupCmd()
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.SetArgs(append([]string{"--server", server}, tc.args...))
+			if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("unexpected result: %v", err)
+			}
+			want := primary
+			if tc.wantSecond {
+				want = client.WorkspaceHomeFor(ws, second)
+			}
+			if got := client.Home(); got != want {
+				t.Fatalf("got home %q, want %q", got, want)
+			}
+			if cfg, err := client.LoadConfig(primary); err != nil || cfg.Email != first {
+				t.Fatal("first login changed")
+			}
+		})
+	}
+}
+
 func TestExistingSetupWorkspaceDoesNotGuess(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())

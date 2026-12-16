@@ -41,6 +41,31 @@ func setupCmd() *cobra.Command {
 				}
 			}
 			cfg, err := client.LoadConfig(home)
+			if installToken == "" {
+				installToken = os.Getenv("HEARTH_INSTALL_TOKEN")
+			}
+			// A copied one-time command names its account. Never guess it from the
+			// shared directory if that part of the command is missing.
+			if installToken != "" && (create || invite != "") {
+				return errors.New("a one-time install cannot be combined with --new or --invite; copy a fresh install command")
+			}
+			if installToken != "" && strings.TrimSpace(email) == "" {
+				return errors.New("a one-time install requires --email; copy the complete install command")
+			}
+			if email == "" && err == nil && !switchLogin && !create && invite == "" && sameServer(cfg.Server, server) {
+				if !isTTY() || yes {
+					return errors.New("a Hearth login already exists; pass --email <your email> to choose the account")
+				}
+				picked, pickErr := chooseSetupAccount(cfg.Email, orDefault(client.WorkspaceOf(home), home), askLine)
+				if pickErr != nil {
+					return pickErr
+				}
+				if picked == "" {
+					out.printLine("Next", "In your Hearth app, copy your own one-time install command from Machines. Paste and run it at the shell prompt in this directory. The existing login is unchanged.")
+					return nil
+				}
+				email = picked
+			}
 			if email == "" {
 				// Same as login: the account comes from this machine's local
 				// identity (existing login, $HEARTH_IDENTITY, git user.email).
@@ -64,13 +89,14 @@ func setupCmd() *cobra.Command {
 					out.line("account", email)
 				}
 			}
-			if installToken == "" {
-				installToken = os.Getenv("HEARTH_INSTALL_TOKEN")
-			}
 			// A workspace directory another person uses too (a shared Unix
 			// account): their login there is left alone, this person gets a
 			// home of their own in it (<ws>/.hearth/users/<email>).
-			if ws := client.WorkspaceOf(home); ws != "" && implicitHome && !switchLogin && err == nil && !strings.EqualFold(cfg.Email, email) {
+			// The first login's shell startup file may have exported HEARTH_HOME
+			// before this workspace was shared. Stay within the same workspace.
+			ws := client.WorkspaceOf(home)
+			sharedShell := ws != "" && os.Getenv("HEARTH_USER") == "" && client.FindWorkspace(".") == ws && filepath.Clean(home) == filepath.Clean(client.WorkspaceHome(ws))
+			if ws != "" && (implicitHome || sharedShell) && !switchLogin && err == nil && !strings.EqualFold(cfg.Email, email) {
 				if own := client.WorkspaceHomeFor(ws, email); filepath.Clean(own) != filepath.Clean(home) {
 					other := cfg.Email
 					if own, err = client.InitWorkspaceHome(ws, own); err != nil {
@@ -80,7 +106,7 @@ func setupCmd() *cobra.Command {
 					os.Setenv("HEARTH_HOME", own)
 					os.Setenv("HEARTH_WORKSPACE", ws)
 					os.Unsetenv("HEARTH_WORKSPACE_FROM_PROFILE")
-					home = own
+					home = client.Activate()
 					cfg, err = client.LoadConfig(home)
 					out.fact("workspace", fmt.Sprintf("%s is also used by %s; your state is kept apart in %s", ws, other, home))
 				}
@@ -155,7 +181,7 @@ func setupCmd() *cobra.Command {
 			}
 			switch {
 			case err == nil && sameServer(cfg.Server, server) && strings.EqualFold(cfg.Email, email):
-				if installToken != "" && !create && invite == "" {
+				if installToken != "" {
 					if err := prepareServer(server, caCert, insecure); err != nil {
 						return err
 					}
@@ -181,19 +207,15 @@ func setupCmd() *cobra.Command {
 						return fmt.Errorf("%s needs an invite code for new accounts (ask its admin: hearth server invite); pass --invite", server)
 					}
 				}
-				loggedIn, via := false, ""
-				if installToken != "" && !create && invite == "" {
-					// One-time install command (the Hearth app): no password.
-					if nc, err := client.LoginWithInstallToken(home, server, email, installToken, device); err == nil {
-						cfg, loggedIn = nc, true
-						via = " with the one-time install command (no password needed)"
-					} else if !errors.Is(err, client.ErrInstallToken) {
+				via := ""
+				if installToken != "" {
+					// A one-time install never falls back to a password prompt.
+					cfg, err = client.LoginWithInstallToken(home, server, email, installToken, device)
+					if err != nil {
 						return err
-					} else {
-						fmt.Fprintf(os.Stderr, "  %v\n", err)
 					}
-				}
-				if !loggedIn {
+					via = " with the one-time install command (no password needed)"
+				} else {
 					pw, err := readPassword("Hearth password for "+email+": ", create || invite != "")
 					if err != nil {
 						return err
@@ -391,7 +413,10 @@ func setupCmd() *cobra.Command {
 			if workspace == "" {
 				workspace, _ = os.UserHomeDir()
 			}
-			printSetupSummary(out, thisAlias(e), workspace, sshAddress, noDaemon)
+			printSetupSummary(out, e.Cfg.Email, thisAlias(e), workspace, sshAddress, noDaemon)
+			if ws := client.WorkspaceOf(home); ws != "" && len(client.WorkspacePeople(ws)) > 1 {
+				out.printLine("This shell", "export HEARTH_USER="+shellWord(e.Cfg.Email)+" HEARTH_HOME="+shellWord(home))
+			}
 			return nil
 		},
 	}
