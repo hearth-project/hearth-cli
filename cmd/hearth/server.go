@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -100,6 +101,9 @@ func serverCmd() *cobra.Command {
 				dist.BootstrapURL = "http://" + net.JoinHostPort(origin.Hostname(), port)
 			}
 			cfg := sto.config()
+			if err := applyAIGateConfig(&cfg, data); err != nil {
+				return err
+			}
 			cfg.Registration = registration
 			cfg.ExpireAfter = time.Duration(expireDays) * 24 * time.Hour
 			cfg.DeviceTTL = time.Duration(deviceDays) * 24 * time.Hour
@@ -353,4 +357,147 @@ func envInt(name string, def int) int {
 		return v
 	}
 	return def
+}
+
+// applyAIGateConfig populates AIGate/EAC settings on cfg from process
+// environment variables, falling back to <dataDir>/aigate.env when a variable
+// is unset in the process environment.
+func applyAIGateConfig(cfg *server.Config, dataDir string) error {
+	var fileEnv map[string]string
+	if dataDir != "" {
+		var err error
+		fileEnv, err = loadAIGateEnvFile(filepath.Join(dataDir, "aigate.env"))
+		if err != nil {
+			return err
+		}
+	}
+	get := func(key string) string {
+		if v, ok := os.LookupEnv(key); ok {
+			return v
+		}
+		return fileEnv[key]
+	}
+	cfg.AIGateGatewayKey = get("HEARTH_AIGATE_GATEWAY_KEY")
+	cfg.AIGateAppKey = get("HEARTH_AIGATE_APP_KEY")
+	cfg.AIGateSecretKey = get("HEARTH_AIGATE_SECRET_KEY")
+	cfg.AIGateEnv = get("HEARTH_AIGATE_ENV")
+	cfg.AIGateUUAPURL = get("HEARTH_AIGATE_UUAP_URL")
+	cfg.AIGateRedirectURL = get("HEARTH_AIGATE_REDIRECT_URL")
+	cfg.AIGateVaultKey = get("HEARTH_AIGATE_VAULT_KEY")
+	cfg.AIGateEmailDomain = get("HEARTH_AIGATE_EMAIL_DOMAIN")
+	return nil
+}
+
+// loadAIGateEnvFile parses HEARTH_AIGATE_* entries from an env file (typically
+// <data>/aigate.env, mode 0600). Supports # comments, optional `export `
+// prefixes, and single/double-quoted values.
+func loadAIGateEnvFile(path string) (map[string]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	defer f.Close()
+
+	values := make(map[string]string)
+	sc := bufio.NewScanner(f)
+	lineNo := 0
+	for sc.Scan() {
+		lineNo++
+		line := strings.TrimSpace(strings.TrimSuffix(sc.Text(), "\r"))
+		if lineNo == 1 {
+			line = strings.TrimPrefix(line, "\ufeff")
+			line = strings.TrimSpace(line)
+		}
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "export") && len(line) > len("export") && (line[len("export")] == ' ' || line[len("export")] == '\t') {
+			line = strings.TrimSpace(line[len("export"):])
+		}
+		key, rawVal, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("%s:%d: expected KEY=VALUE", path, lineNo)
+		}
+		key = strings.TrimSpace(key)
+		if key == "" {
+			return nil, fmt.Errorf("%s:%d: empty variable name", path, lineNo)
+		}
+		if !strings.HasPrefix(key, "HEARTH_AIGATE_") {
+			continue
+		}
+		val, err := parseAIGateEnvValue(rawVal)
+		if err != nil {
+			return nil, fmt.Errorf("%s:%d: %w", path, lineNo, err)
+		}
+		values[key] = val
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return values, nil
+}
+
+func parseAIGateEnvValue(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	switch v[0] {
+	case '\'':
+		end := strings.IndexByte(v[1:], '\'')
+		if end < 0 {
+			return "", errors.New("unterminated single-quoted value")
+		}
+		rest := strings.TrimSpace(v[end+2:])
+		if rest != "" && !strings.HasPrefix(rest, "#") {
+			return "", errors.New("unexpected text after closing quote")
+		}
+		return v[1 : end+1], nil
+	case '"':
+		var b strings.Builder
+		escaped := false
+		for i := 1; i < len(v); i++ {
+			ch := v[i]
+			if escaped {
+				switch ch {
+				case '"', '\\':
+					b.WriteByte(ch)
+				case 'n':
+					b.WriteByte('\n')
+				case 'r':
+					b.WriteByte('\r')
+				case 't':
+					b.WriteByte('\t')
+				default:
+					b.WriteByte('\\')
+					b.WriteByte(ch)
+				}
+				escaped = false
+				continue
+			}
+			if ch == '\\' {
+				escaped = true
+				continue
+			}
+			if ch == '"' {
+				rest := strings.TrimSpace(v[i+1:])
+				if rest != "" && !strings.HasPrefix(rest, "#") {
+					return "", errors.New("unexpected text after closing quote")
+				}
+				return b.String(), nil
+			}
+			b.WriteByte(ch)
+		}
+		return "", errors.New("unterminated double-quoted value")
+	default:
+		for i := 1; i < len(v); i++ {
+			if v[i] == '#' && (v[i-1] == ' ' || v[i-1] == '\t') {
+				return strings.TrimRight(v[:i], " \t"), nil
+			}
+		}
+		return v, nil
+	}
 }

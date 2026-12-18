@@ -37,7 +37,7 @@ func TestOfflineBundlesAndPairing(t *testing.T) {
 	if !strings.Contains(cmdline, d.PublicURL+"/install.sh") || strings.Contains(cmdline, d.BootstrapURL) || strings.Contains(cmdline, ".tar") {
 		t.Fatalf("unexpected pairing command: %s", cmdline)
 	}
-	for _, path := range []string{"/", "/install.sh", "/v1/me", "/v1/auth/install/login", "/v1/dist", "/bootstrap/unknown.tar"} {
+	for _, path := range []string{"/", "/install.sh", "/v1/me", "/v1/auth/install/login", "/v1/auth/aigate/callback", "/v1/dist", "/bootstrap/unknown.tar"} {
 		r := httptest.NewRecorder()
 		s.BootstrapHandler().ServeHTTP(r, httptest.NewRequest("GET", path, nil))
 		if r.Code != 404 {
@@ -114,5 +114,55 @@ func TestOfflineBundlesAndPairing(t *testing.T) {
 	}
 	if out, err := run(); err != nil || out != "--email\nme@example.org\n--token\nTOKEN\n" {
 		t.Fatalf("pairing arguments: %v %q", err, out)
+	}
+}
+
+func TestBootstrapHandlerAIGateCallback(t *testing.T) {
+	// Legacy gateway-key mode does not enable EAC OAuth2 callback on bootstrap HTTP.
+	sLegacy, err := New(Config{
+		DataDir:          t.TempDir(),
+		AIGateGatewayKey: strings.Repeat("k", 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sLegacy.Close()
+	r := httptest.NewRecorder()
+	sLegacy.BootstrapHandler().ServeHTTP(r, httptest.NewRequest("GET", "/v1/auth/aigate/callback", nil))
+	if r.Code != 404 {
+		t.Fatalf("legacy mode callback on bootstrap: got %d want 404", r.Code)
+	}
+
+	// EAC ApiGo mode mounts only GET /v1/auth/aigate/callback on bootstrap HTTP.
+	sEAC, err := New(Config{
+		DataDir:         t.TempDir(),
+		AIGateAppKey:    "test-app",
+		AIGateSecretKey: "test-secret",
+		AuthPerMin:      100,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sEAC.Close()
+	h := sEAC.BootstrapHandler()
+
+	// GET callback is mounted (missing state -> 400 HTML, not 404).
+	r = httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest("GET", "/v1/auth/aigate/callback", nil))
+	if r.Code != 400 || !strings.Contains(r.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("GET callback on bootstrap: code=%d ct=%q", r.Code, r.Header().Get("Content-Type"))
+	}
+	// POST callback is rejected with 405; all other AIGate/auth endpoints remain 404.
+	r = httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest("POST", "/v1/auth/aigate/callback", strings.NewReader("{}")))
+	if r.Code != 405 {
+		t.Fatalf("POST callback on bootstrap: got %d want 405", r.Code)
+	}
+	for _, path := range []string{"/v1/auth/aigate/start", "/v1/auth/aigate/poll", "/v1/auth/aigate/session", "/v1/auth/aigate/attest"} {
+		r = httptest.NewRecorder()
+		h.ServeHTTP(r, httptest.NewRequest("POST", path, strings.NewReader("{}")))
+		if r.Code != 404 {
+			t.Fatalf("%s on bootstrap: got %d want 404", path, r.Code)
+		}
 	}
 }

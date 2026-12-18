@@ -191,6 +191,7 @@ Log in, enable SSH, and start background sync (new machine; --full also syncs sk
 hearth setup [flags]
 
 Flags:
+      --aigate[=true|false]        sign in with Ruliu/EAC (direct OAuth2 by default; uses aigate-cli when HEARTH_AIGATE_PATH is set)
       --alias string               optional name for this machine (default: auto-generated; rename later with hearth device rename or the Hearth app)
       --ca-cert string             PEM certificate to trust for a self-signed server
       --device string              device name (default: hostname)
@@ -1667,12 +1668,13 @@ Flags:
 ## hearth login
 
 Logs in with the account this machine already knows: an existing login, $HEARTH_IDENTITY, or
-global git user.email for --email. Only the password is asked for; pass --switch to replace another account.
+global git user.email for --email. Pass --aigate for Ruliu/EAC login (direct OAuth2 by default, or aigate-cli when HEARTH_AIGATE_PATH is set); pass --switch to replace another account.
 
 ```text
 hearth login [flags]
 
 Flags:
+      --aigate[=true|false]     sign in with Ruliu/EAC (direct OAuth2 by default; uses aigate-cli when HEARTH_AIGATE_PATH is set)
       --ca-cert string          PEM certificate to trust for a self-signed server
       --device string           device name (default: hostname)
       --email string            account email (default: the local identity)

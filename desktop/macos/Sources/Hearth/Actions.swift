@@ -13,11 +13,21 @@ enum Actions {
 
     /// Opens Terminal running `hearth login` only when the local login token
     /// has expired (the master password must never pass through this app).
-    static func loginInTerminal() -> String {
+    static func loginInTerminal(aigate: Bool = false) -> String {
         guard let bin = HearthCLI.binary else { return "没有找到 hearth 命令" }
         let quoted = "'" + bin.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let script = "#!/bin/zsh\nclear\n\(quoted) login\necho\nread -k 1 '?按任意键关闭…'\nexit\n"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hearth-login.command")
+        let login = aigate ? "login --aigate" : "login --aigate=false"
+        var envFallback = ""
+        if aigate {
+            for key in ["HEARTH_SERVER", "HEARTH_AIGATE_PATH", "HEARTH_AIGATE_ENV", "HEARTH_AIGATE_DUAL_TICKET"] {
+                if let val = ProcessInfo.processInfo.environment[key], !val.isEmpty {
+                    let qVal = "'" + val.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                    envFallback += "if [ -z \"${\(key):-}\" ]; then export \(key)=\(qVal); fi\n"
+                }
+            }
+        }
+        let script = "#!/bin/zsh\nrm -- \"$0\"\nclear\n\(envFallback)\(quoted) \(login)\necho\nread -k 1 '?按任意键关闭…'\nexit\n"
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hearth-login-\(UUID().uuidString).command")
         do {
             try script.write(to: url, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
@@ -25,7 +35,7 @@ enum Actions {
             return "打不开终端：\(error.localizedDescription)"
         }
         NSWorkspace.shared.open(url)
-        return "已在终端打开 hearth login"
+        return "已在终端打开 hearth \(login)"
     }
 
     static func showAbout() {

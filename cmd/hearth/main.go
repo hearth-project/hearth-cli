@@ -318,13 +318,13 @@ func registerCmd() *cobra.Command {
 
 func loginCmd() *cobra.Command {
 	var server, email, device, caCert string
-	var insecure, switchLogin bool
+	var insecure, switchLogin, aigate bool
 	c := &cobra.Command{
 		Use:   "login",
 		Short: "Log in and register this machine as a device",
 		Long: "Logs in with the account this machine already knows: an existing login, $HEARTH_IDENTITY, or\n" +
-			"global git user.email for --email. Only the password is asked for; pass --switch to replace another account.",
-		RunE: func(*cobra.Command, []string) error {
+			"global git user.email for --email. Pass --aigate for Ruliu/EAC login (direct OAuth2 by default, or aigate-cli when HEARTH_AIGATE_PATH is set); pass --switch to replace another account.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			home := client.Home()
 			cfg, cfgErr := client.LoadConfig(home)
 			if server == "" && cfgErr == nil {
@@ -338,6 +338,26 @@ func loginCmd() *cobra.Command {
 			}
 			if err := prepareServer(server, caCert, insecure); err != nil {
 				return err
+			}
+			if aigate {
+				scan, err := client.ScanAIGateForServer(cmd.Context(), home, server, email)
+				if err != nil {
+					return err
+				}
+				if !switchLogin {
+					if err = client.CheckSwitch(home, server, scan.Email); err != nil {
+						return err
+					}
+				}
+				if device == "" {
+					device, _ = os.Hostname()
+				}
+				cfg, err = scan.Login(home, server, device, os.Getenv("HEARTH_INSTALL_TOKEN"), func() ([]byte, error) { return readPassword("Unlock Hearth vault for "+scan.Email+": ", false) })
+				if err != nil {
+					return err
+				}
+				fmt.Printf("Logged in as %s on device %s (%s).\n", cfg.Email, cfg.DeviceName, cfg.DeviceID)
+				return nil
 			}
 			if email == "" {
 				detect := client.DetectIdentity
@@ -386,6 +406,7 @@ func loginCmd() *cobra.Command {
 	c.Flags().StringVar(&device, "device", "", "device name (default: hostname)")
 	c.Flags().StringVar(&caCert, "ca-cert", "", "PEM certificate to trust for a self-signed server")
 	c.Flags().BoolVar(&insecure, "insecure", false, "allow plain HTTP to a non-loopback server")
+	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "sign in with Ruliu/EAC (direct OAuth2 by default; uses aigate-cli when HEARTH_AIGATE_PATH is set)")
 	c.Flags().BoolVar(&switchLogin, "switch", false, "replace an existing login to another account or server")
 	return c
 }

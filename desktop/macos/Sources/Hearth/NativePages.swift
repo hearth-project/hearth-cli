@@ -155,7 +155,11 @@ struct MachinesPage: View {
             }
 
             if store.loginExpired {
-                Button("重新登录") {
+                Button("如流扫码登录") {
+                    Toasts.shared.show(Actions.loginInTerminal(aigate: true), error: false)
+                    Task { await store.waitForLogin() }
+                }
+                Button("主密码登录") {
                     Toasts.shared.show(Actions.loginInTerminal(), error: false)
                     Task { await store.waitForLogin() }
                 }

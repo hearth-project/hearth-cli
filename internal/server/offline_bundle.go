@@ -73,10 +73,16 @@ func (d *distState) prepareBundles() error {
 }
 
 // BootstrapHandler is the entire HTTP listener. Never mount the API, login,
-// install script, checksum manifest or one-time command on this port.
+// install script, checksum manifest or one-time command on this port. When EAC
+// OAuth2 login is enabled it also accepts the browser GET callback, which only
+// consumes a one-time code/state and renders a static status page without
+// issuing any session token or vault key.
 func (s *Server) BootstrapHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /bootstrap/{name}", s.handleBundle)
+	if s.aigateApiGoEnabled() {
+		mux.HandleFunc("GET /v1/auth/aigate/callback", s.limited(s.aigateOAuthCallbackGet))
+	}
 	return mux
 }
 

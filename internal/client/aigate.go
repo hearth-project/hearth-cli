@@ -1,0 +1,481 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"net/mail"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/hearth-project/hearth-cli/internal/api"
+	"github.com/hearth-project/hearth-cli/internal/crypto"
+)
+
+// AIGateAuthURLHandler is an optional hook invoked when EAC direct login
+// produces an authorize URL (used by tests to drive the browser callback).
+var AIGateAuthURLHandler func(authorizeURL string)
+
+// AIGateScan is local to one login attempt. Only the digest of verifier
+// travels through the gateway. The server checks the attested email again.
+type AIGateScan struct {
+	Email    string
+	verifier string
+}
+
+func validAIGatePath(path string) bool {
+	return strings.HasPrefix(path, "/") && len(path) > 1 && !strings.ContainsAny(path, " \t\r\n?#")
+}
+
+func parseAIGateEmail(raw string) string {
+	email := strings.TrimSpace(raw)
+	if email == "" {
+		return ""
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email {
+		return ""
+	}
+	return email
+}
+
+func parseAIGateAttestEmail(out []byte) string {
+	tryJSON := func(b []byte) string {
+		var resp struct {
+			Email string `json:"email"`
+		}
+		if err := json.Unmarshal(b, &resp); err == nil {
+			if email := strings.TrimSpace(resp.Email); email != "" {
+				return email
+			}
+		}
+		return ""
+	}
+	trimmed := bytes.TrimSpace(out)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	if email := tryJSON(trimmed); email != "" {
+		return email
+	}
+	lines := strings.Split(string(trimmed), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		if email := tryJSON([]byte(line)); email != "" {
+			return email
+		}
+		if idx := strings.IndexByte(line, '{'); idx > 0 {
+			if email := tryJSON([]byte(line[idx:])); email != "" {
+				return email
+			}
+		}
+	}
+	return ""
+}
+
+func openBrowserURL(rawURL string) {
+	if os.Getenv("HEARTH_NO_BROWSER") == "1" {
+		return
+	}
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", rawURL)
+	case "linux":
+		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+			return
+		}
+		cmd = exec.Command("xdg-open", rawURL)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL)
+	default:
+		return
+	}
+	_ = cmd.Start()
+}
+
+func notifyAIGateAuthorizeURL(authorizeURL string) {
+	fmt.Fprintf(os.Stderr, "Open this URL in your browser to sign in with Ruliu / EAC:\n  %s\nWaiting for authentication...\n", authorizeURL)
+	if AIGateAuthURLHandler != nil {
+		AIGateAuthURLHandler(authorizeURL)
+	}
+	openBrowserURL(authorizeURL)
+}
+
+func ScanAIGate(ctx context.Context, expected string) (*AIGateScan, error) {
+	return ScanAIGateForServer(ctx, Home(), "", expected)
+}
+
+func ScanAIGateForServer(ctx context.Context, home, server, expected string) (*AIGateScan, error) {
+	if strings.TrimSpace(os.Getenv("HEARTH_AIGATE_PATH")) != "" {
+		return scanAIGateCLI(ctx, expected)
+	}
+	return scanAIGateEAC(ctx, home, server, expected)
+}
+
+type loopbackCallbackResult struct {
+	state   string
+	code    string
+	errCode string
+	errDesc string
+}
+
+func writeLoopbackHTML(w http.ResponseWriter, status int, title, body string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>%s</title></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:480px;margin:80px auto;padding:0 20px;line-height:1.6\"><h2>%s</h2><p>%s</p></body></html>",
+		html.EscapeString(title), html.EscapeString(title), html.EscapeString(body))
+}
+
+func scanAIGateEAC(ctx context.Context, home, server, expected string) (*AIGateScan, error) {
+	if server == "" {
+		server = DefaultServer(home)
+	}
+	if server == "" {
+		return nil, errors.New("which server? pass --server <url>")
+	}
+	if err := adoptCA(home); err != nil {
+		return nil, err
+	}
+	hc, err := HTTPClient(home)
+	if err != nil {
+		return nil, err
+	}
+	a := NewAPI(server, "", hc)
+
+	verifier := hex.EncodeToString(crypto.RandomBytes(32))
+	hash := sha256.Sum256([]byte(verifier))
+	challenge := hex.EncodeToString(hash[:])
+
+	var startResp api.AIGateStartResponse
+	if _, err := a.do("POST", "/v1/auth/aigate/start", api.AIGateStartRequest{Challenge: challenge}, nil, nil, &startResp); err != nil {
+		if StatusOf(err) == 404 {
+			return nil, errors.New("server does not have EAC direct login enabled (or configure HEARTH_AIGATE_PATH for aigate-cli)")
+		}
+		return nil, err
+	}
+
+	if startResp.NeedLoopback {
+		return scanAIGateEACLoopback(ctx, a, verifier, challenge, expected)
+	}
+	if startResp.State == "" || startResp.AuthorizeURL == "" {
+		return nil, errors.New("invalid EAC start response from server")
+	}
+
+	ttl := time.Duration(startResp.ExpiresIn) * time.Second
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	notifyAIGateAuthorizeURL(startResp.AuthorizeURL)
+
+	deadline := time.NewTimer(ttl)
+	defer deadline.Stop()
+	interval := 200 * time.Millisecond
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-deadline.C:
+			return nil, errors.New("EAC login timed out")
+		case <-time.After(interval):
+		}
+		if interval < time.Second {
+			interval = min(interval*2, time.Second)
+		}
+		var pollResp api.AIGatePollResponse
+		_, err := a.do("POST", "/v1/auth/aigate/poll", api.AIGatePollRequest{State: startResp.State, Challenge: challenge}, nil, nil, &pollResp)
+		if err != nil {
+			return nil, err
+		}
+		if pollResp.Status == "ready" {
+			email := parseAIGateEmail(pollResp.Email)
+			if email == "" {
+				return nil, errors.New("EAC login did not return a valid email")
+			}
+			if expected != "" && !strings.EqualFold(email, expected) {
+				return nil, errors.New("scanned account differs from requested Hearth account")
+			}
+			return &AIGateScan{Email: email, verifier: verifier}, nil
+		}
+	}
+}
+
+func scanAIGateEACLoopback(ctx context.Context, a *API, verifier, challenge, expected string) (*AIGateScan, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("listen loopback callback: %w", err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	loopbackURI := fmt.Sprintf("http://localhost:%d/callback", port)
+
+	cbCh := make(chan loopbackCallbackResult, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		res := loopbackCallbackResult{
+			state:   q.Get("state"),
+			code:    q.Get("code"),
+			errCode: q.Get("error"),
+			errDesc: q.Get("error_description"),
+		}
+		select {
+		case cbCh <- res:
+		default:
+		}
+		if res.errCode != "" {
+			msg := res.errCode
+			if res.errDesc != "" {
+				msg += ": " + res.errDesc
+			}
+			writeLoopbackHTML(w, http.StatusBadRequest, "Hearth 登录认证失败", msg)
+			return
+		}
+		writeLoopbackHTML(w, http.StatusOK, "Hearth 登录认证成功", "已收到登录回调，正在完成认证，可关闭此窗口返回终端。")
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Shutdown(shutCtx)
+		cancel()
+	}()
+
+	var startResp api.AIGateStartResponse
+	if _, err := a.do("POST", "/v1/auth/aigate/start", api.AIGateStartRequest{
+		Challenge:           challenge,
+		LoopbackRedirectURI: loopbackURI,
+	}, nil, nil, &startResp); err != nil {
+		return nil, err
+	}
+	if startResp.State == "" || startResp.AuthorizeURL == "" {
+		return nil, errors.New("invalid EAC loopback start response from server")
+	}
+
+	ttl := time.Duration(startResp.ExpiresIn) * time.Second
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	notifyAIGateAuthorizeURL(startResp.AuthorizeURL)
+
+	timer := time.NewTimer(ttl)
+	defer timer.Stop()
+	var cb loopbackCallbackResult
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, errors.New("EAC login timed out")
+	case cb = <-cbCh:
+	}
+
+	if cb.state != startResp.State {
+		return nil, errors.New("EAC callback state mismatch")
+	}
+	var cbResp struct {
+		Email string `json:"email"`
+	}
+	if _, err := a.do("POST", "/v1/auth/aigate/callback", api.AIGateCallbackRequest{
+		State:            cb.state,
+		Code:             cb.code,
+		Error:            cb.errCode,
+		ErrorDescription: cb.errDesc,
+	}, nil, nil, &cbResp); err != nil {
+		return nil, err
+	}
+	email := parseAIGateEmail(cbResp.Email)
+	if email == "" {
+		return nil, errors.New("EAC login did not return a valid email")
+	}
+	if expected != "" && !strings.EqualFold(email, expected) {
+		return nil, errors.New("scanned account differs from requested Hearth account")
+	}
+	return &AIGateScan{Email: email, verifier: verifier}, nil
+}
+
+func scanAIGateCLI(ctx context.Context, expected string) (*AIGateScan, error) {
+	path := strings.TrimSpace(os.Getenv("HEARTH_AIGATE_PATH"))
+	if !validAIGatePath(path) {
+		return nil, errors.New("set HEARTH_AIGATE_PATH to the published ApiGo Hearth login route (e.g. /<route> or /open-plat/api/v2/apigo/<route>)")
+	}
+	env := strings.ToUpper(strings.TrimSpace(os.Getenv("HEARTH_AIGATE_ENV")))
+	switch env {
+	case "", "PROD", "BETA":
+	default:
+		return nil, fmt.Errorf("invalid HEARTH_AIGATE_ENV %q (want PROD or BETA)", env)
+	}
+	dualTicket := strings.TrimSpace(os.Getenv("HEARTH_AIGATE_DUAL_TICKET"))
+	useDualTicket := dualTicket == "1" || strings.EqualFold(dualTicket, "true")
+
+	EnsureUserPath()
+	bin, err := exec.LookPath("aigate-cli")
+	if err != nil {
+		return nil, fmt.Errorf("AIGate login requires aigate-cli: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	loginArgs := []string{"login", "-f", "--qrcode"}
+	if useDualTicket {
+		loginArgs = append(loginArgs, "-a")
+	}
+	if env != "" {
+		loginArgs = append(loginArgs, "-e", env)
+	}
+	login := exec.CommandContext(ctx, bin, loginArgs...)
+	login.Stdin, login.Stdout, login.Stderr = os.Stdin, os.Stdout, os.Stderr
+	if err = login.Run(); err != nil {
+		return nil, fmt.Errorf("AIGate QR login: %w", err)
+	}
+
+	userArgs := []string{"user", "-p", "email"}
+	if env != "" {
+		userArgs = append(userArgs, "-e", env)
+	}
+	var localEmail string
+	if profile, userErr := exec.CommandContext(ctx, bin, userArgs...).Output(); userErr == nil {
+		localEmail = parseAIGateEmail(string(profile))
+		if expected != "" && localEmail != "" && !strings.EqualFold(localEmail, expected) {
+			return nil, errors.New("scanned account differs from requested Hearth account")
+		}
+	}
+
+	verifier := hex.EncodeToString(crypto.RandomBytes(32))
+	hash := sha256.Sum256([]byte(verifier))
+	body, _ := json.Marshal(map[string]string{"challenge": hex.EncodeToString(hash[:])})
+	reqArgs := []string{"request", "-m", "POST", "-p", path, "-H", "Content-Type=application/json", "-d", string(body)}
+	if env != "" {
+		reqArgs = append(reqArgs, "-e", env)
+	}
+	request := exec.CommandContext(ctx, bin, reqArgs...)
+	request.Stderr = os.Stderr
+	out, err := request.Output()
+	if err != nil {
+		return nil, fmt.Errorf("AIGate gateway request failed for %s: %w", path, err)
+	}
+
+	email := parseAIGateEmail(parseAIGateAttestEmail(out))
+	if email == "" {
+		email = localEmail
+	}
+	if email == "" {
+		return nil, errors.New("AIGate did not return an email")
+	}
+	if expected != "" && !strings.EqualFold(email, expected) {
+		return nil, errors.New("scanned account differs from requested Hearth account")
+	}
+	return &AIGateScan{Email: email, verifier: verifier}, nil
+}
+
+func (s *AIGateScan) Login(home, server, device, install string, password func() ([]byte, error)) (*Config, error) {
+	if err := adoptCA(home); err != nil {
+		return nil, err
+	}
+	hc, err := HTTPClient(home)
+	if err != nil {
+		return nil, err
+	}
+	a := NewAPI(server, "", hc)
+	req := api.AIGateSessionRequest{Verifier: s.verifier, DeviceName: device, Email: s.Email}
+	const path = "/v1/auth/aigate/session"
+	var resp api.LoginResponse
+	var unwrap func([]byte) ([]byte, error)
+	bootstrap := crypto.RandomBytes(crypto.KeySize)
+	req.BootstrapKey = bootstrap
+	unwrapBootstrap := func(b []byte) ([]byte, error) { return crypto.UnwrapWithKEK(b, bootstrap) }
+	if install != "" {
+		id, secret, err := ParseInstallToken(install)
+		if err != nil {
+			return nil, err
+		}
+		req.InstallID, req.InstallAuth = id, crypto.InstallAuth(secret)
+		unwrap = func(b []byte) ([]byte, error) { return crypto.UnwrapWithInstall(b, crypto.InstallKey(secret)) }
+	}
+	cfg, vault, loadErr := loadSession(home)
+	if loadErr != nil && !errors.Is(loadErr, ErrNotLoggedIn) {
+		return nil, loadErr
+	}
+	if loadErr == nil && vault != nil && strings.EqualFold(cfg.Email, s.Email) && strings.TrimRight(cfg.Server, "/") == a.Base {
+		_, err = a.do("POST", path, req, nil, map[string]string{"Authorization": "Bearer " + cfg.Token}, &resp)
+		if err == nil {
+			if resp.Token == "" || resp.DeviceID != cfg.DeviceID {
+				return nil, errors.New("AIGate renewal returned a different device")
+			}
+			unlock, err := lockLogin(home)
+			if err != nil {
+				return nil, err
+			}
+			defer unlock()
+			current, err := LoadConfig(home)
+			if err != nil {
+				return nil, err
+			}
+			if current.Server != cfg.Server || current.DeviceID != cfg.DeviceID || current.Token != cfg.Token {
+				return nil, errors.New("local login changed during scan")
+			}
+			current.ExpiresAt = max(current.ExpiresAt, resp.ExpiresAt)
+			if current.Token == resp.Token {
+				return current, SaveConfig(home, current)
+			}
+			current.Token = resp.Token
+			return current, saveLoginLocked(home, current, vault.Key())
+		}
+		if StatusOf(err) != 412 {
+			return nil, err
+		}
+	}
+	if install != "" {
+		_, err = a.do("POST", path, req, nil, nil, &resp)
+		if err != nil {
+			return nil, err
+		}
+	} else if unwrap == nil {
+		_, err = a.do("POST", path, req, nil, nil, &resp)
+		if err == nil {
+			unwrap = unwrapBootstrap
+		} else if StatusOf(err) != 428 {
+			return nil, err
+		}
+	}
+	if unwrap == nil {
+		req.BootstrapKey = nil
+		pre, err := a.Prelogin(s.Email)
+		if err != nil {
+			return nil, err
+		}
+		pw, err := password()
+		if err != nil {
+			return nil, err
+		}
+		keys, err := crypto.DeriveUserKeys(pw, pre.Salt, pre.KDF)
+		if err != nil {
+			return nil, err
+		}
+		req.AuthKey = keys.AuthKey
+		unwrap = func(b []byte) ([]byte, error) { return crypto.UnwrapWithKEK(b, keys.KEK) }
+		_, err = a.do("POST", path, req, nil, nil, &resp)
+		if err != nil {
+			return nil, err
+		}
+	}
+	key, err := unwrap(resp.EncVaultKey)
+	if err != nil {
+		return nil, fmt.Errorf("AIGate vault response for device %s has %d bytes: %w", resp.DeviceID, len(resp.EncVaultKey), err)
+	}
+	cfg = &Config{Server: a.Base, Email: s.Email, DeviceName: device, DeviceID: resp.DeviceID, Token: resp.Token, ExpiresAt: resp.ExpiresAt}
+	return cfg, saveLogin(home, cfg, key)
+}

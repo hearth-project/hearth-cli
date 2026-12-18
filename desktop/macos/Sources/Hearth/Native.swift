@@ -268,9 +268,13 @@ struct ExpiredView: View {
         VStack(spacing: 12) {
             Image(systemName: "lock.trianglebadge.exclamationmark").font(.system(size: 34)).foregroundStyle(Theme.warn)
             Text("登录已过期").font(.system(size: 17, weight: .semibold))
-            Text("重新登录后才能查看。主密码在终端里输入，不经过这个应用。")
+            Text("重新登录后才能查看。选择如流扫码或输入主密码。")
                 .font(.system(size: 12)).foregroundStyle(.secondary)
-            Button("重新登录") {
+            Button("如流扫码登录") {
+                note = Actions.loginInTerminal(aigate: true)
+                waiting = true
+            }
+            Button("主密码登录") {
                 note = Actions.loginInTerminal()
                 waiting = true
             }
