@@ -83,6 +83,10 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /v1/intents/{id}", s.authed(s.handleDoneIntent))
 	m.HandleFunc("POST /v1/devices/self/offline", s.authedWorkerOK(s.handleDeviceOffline))
 
+	if s.cfg.AIGateGatewayKey != "" {
+		m.HandleFunc("POST /v1/auth/aigate/attest", s.aigateAttest)
+		m.HandleFunc("POST /v1/auth/aigate/session", s.limited(s.aigateSession))
+	}
 	s.teamRoutes(m)
 	s.teamRepoRoutes(m)
 	s.adminRoutes(m)

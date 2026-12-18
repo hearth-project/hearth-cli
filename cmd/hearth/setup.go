@@ -21,6 +21,7 @@ import (
 func setupCmd() *cobra.Command {
 	var server, email, device, caCert, invite, team string
 	var installToken string
+	var aigate bool
 	var insecure, noDaemon, yes, create, switchLogin, noRegister, noImport, noApp, full, newLogin bool
 	var alias string
 	var continued *takenOver
@@ -46,6 +47,23 @@ func setupCmd() *cobra.Command {
 			}
 			// A copied one-time command names its account. Never guess it from the
 			// shared directory if that part of the command is missing.
+			if !cmd.Flags().Changed("aigate") && (create || invite != "" || installToken != "") {
+				aigate = false // Explicit registration and one-time provisioning have their own bootstrap flows.
+			}
+			var scan *client.AIGateScan
+			if aigate {
+				if create || invite != "" {
+					return errors.New("register the Hearth account before linking AIGate")
+				}
+				if prepErr := prepareServer(server, caCert, insecure); prepErr != nil {
+					return prepErr
+				}
+				scanned, scanErr := client.ScanAIGate(cmd.Context(), email)
+				if scanErr != nil {
+					return scanErr
+				}
+				scan, email = scanned, scanned.Email
+			}
 			if installToken != "" && (create || invite != "") {
 				return errors.New("a one-time install cannot be combined with --new or --invite; copy a fresh install command")
 			}
@@ -137,10 +155,12 @@ func setupCmd() *cobra.Command {
 					if err := prepareServer(server, caCert, insecure); err != nil {
 						return err
 					}
-					if err := verifySetupReuse(home, m.Home, m.Config, installToken); err != nil {
-						return err
+					if !aigate {
+						if err := verifySetupReuse(home, m.Home, m.Config, installToken); err != nil {
+							return err
+						}
+						installToken = "" // consumed against the existing device
 					}
-					installToken = "" // consumed against the existing device, not a new login
 					client.LeaveHome(home)
 					os.Setenv("HEARTH_HOME", m.Home)
 					os.Setenv("HEARTH_WORKSPACE", m.Workspace)
@@ -179,7 +199,15 @@ func setupCmd() *cobra.Command {
 				return fmt.Errorf("~/.hearth is already logged in as %s on this machine; move that login into this workspace instead:\n"+
 					"  hearth init --move-login %s && cd %s && hearth daemon start", def.Email, ws, ws)
 			}
+
 			switch {
+			case scan != nil && err == nil && sameServer(cfg.Server, server) && strings.EqualFold(cfg.Email, email):
+				name := orDefault(device, cfg.DeviceName)
+				cfg, err = scan.Login(home, server, name, installToken, func() ([]byte, error) { return readPassword("Unlock Hearth vault for "+email+": ", false) })
+				if err != nil {
+					return err
+				}
+				out.line("login", "verified "+email+" with AIGate")
 			case err == nil && sameServer(cfg.Server, server) && strings.EqualFold(cfg.Email, email):
 				if installToken != "" {
 					if err := prepareServer(server, caCert, insecure); err != nil {
@@ -208,7 +236,13 @@ func setupCmd() *cobra.Command {
 					}
 				}
 				via := ""
-				if installToken != "" {
+				if scan != nil {
+					cfg, err = scan.Login(home, server, device, installToken, func() ([]byte, error) { return readPassword("Unlock Hearth vault for "+email+": ", false) })
+					if err != nil {
+						return err
+					}
+					via = " with AIGate"
+				} else if installToken != "" {
 					// A one-time install never falls back to a password prompt.
 					cfg, err = client.LoginWithInstallToken(home, server, email, installToken, device)
 					if err != nil {
@@ -420,6 +454,7 @@ func setupCmd() *cobra.Command {
 			return nil
 		},
 	}
+	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "scan with Ruliu using the configured AIGate personal gateway")
 	c.Flags().StringVar(&server, "server", "", "server URL (default: this login's, $HEARTH_SERVER, or the server hearth was installed from)")
 	c.Flags().StringVar(&email, "email", "", "account email (default: this machine's local identity, as hearth login)")
 	c.Flags().StringVar(&device, "device", "", "device name (default: hostname)")

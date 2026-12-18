@@ -41,7 +41,7 @@ var migrateTables = []struct {
 	name   string
 	object string // column naming a blob to copy along
 }{
-	{"server_kv", ""}, {"users", ""}, {"devices", ""}, {"tokens", ""}, {"invites", ""},
+	{"server_kv", ""}, {"users", ""}, {"aigate_accounts", ""}, {"devices", ""}, {"tokens", ""}, {"invites", ""},
 	{"sessions", ""}, {"session_chunks", "object"}, {"session_tombstones", ""},
 	{"libraries", "object"}, {"teams", ""}, {"team_members", ""}, {"packages", ""},
 	{"package_versions", "object"}, {"secrets", ""}, {"usage_daily", ""},

@@ -57,7 +57,8 @@ type Config struct {
 	// TransferFile is the admin's settings for `hearth transfer` (service
 	// address, shared token, path rules), served to logged-in users;
 	// "" = <DataDir>/transfer.json. Keep it mode 0600: it holds a token.
-	TransferFile string
+	AIGateGatewayKey string // private credential of the verified personal-identity ingress
+	TransferFile     string
 }
 
 // Server is an http.Handler backed by a metadata database (SQLite or
@@ -94,6 +95,9 @@ type Server struct {
 
 // New opens (or creates) the data directory and returns a ready server.
 func New(cfg Config) (*Server, error) {
+	if cfg.AIGateGatewayKey != "" && len(cfg.AIGateGatewayKey) < 32 {
+		return nil, errors.New("AIGate gateway key requires at least 32 characters")
+	}
 	if cfg.TransferFile == "" {
 		cfg.TransferFile = filepath.Join(cfg.DataDir, "transfer.json")
 	}

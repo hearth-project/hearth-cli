@@ -100,6 +100,7 @@ func serverCmd() *cobra.Command {
 				dist.BootstrapURL = "http://" + net.JoinHostPort(origin.Hostname(), port)
 			}
 			cfg := sto.config()
+			cfg.AIGateGatewayKey = os.Getenv("HEARTH_AIGATE_GATEWAY_KEY")
 			cfg.Registration = registration
 			cfg.ExpireAfter = time.Duration(expireDays) * 24 * time.Hour
 			cfg.DeviceTTL = time.Duration(deviceDays) * 24 * time.Hour

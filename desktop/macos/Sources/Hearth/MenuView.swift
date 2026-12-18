@@ -156,9 +156,13 @@ struct MenuView: View {
                 Image(systemName: "person.crop.circle.badge.exclamationmark")
                     .font(.system(size: 26)).foregroundStyle(Theme.warn)
                 Text("登录已过期").font(.system(size: 13, weight: .semibold))
-                Text("重新登录后才能查看机器。主密码在终端里输入，不经过这个应用。")
+                Text("重新登录后才能查看机器。选择如流扫码或输入主密码。")
                     .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("重新登录") {
+                Button("如流扫码登录") {
+                    showNote(Actions.loginInTerminal(aigate: true))
+                    Task { await store.waitForLogin() }
+                }
+                Button("主密码登录") {
                     showNote(Actions.loginInTerminal())
                     Task { await store.waitForLogin() }
                 }

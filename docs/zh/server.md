@@ -158,3 +158,25 @@ cp /tmp/hearth-app/hearth-menubar-darwin.zip $D/dist/
 4. 接收人在**任意机器**上执行 `hearth recover --reset-code --server <服务地址> --email <目标账号邮箱>`，按提示输入重置码和新密码。知道目标邮箱、持有有效码的人就能兑换。账号保留原来的备份、凭证、团队角色、设备登录和 Recovery Key。要在新机登录，另行执行 `hearth login`。
 
 管理员只能为提前授权的账号签发重置码。未开启的账号仍可用 Recovery Key 找回。如果两者已经丢失，请保留还处于登录状态的旧设备。服务端备份会保存加密的恢复授权，临时重置码除外。
+
+## 如流扫码登录
+
+完整的协议、数据模型、生命周期和验收项见[如流扫码鉴权设计](aigate-auth-design.md)。
+
+场内客户端安装支持 `login -f --qrcode` 的 `aigate-cli`。管理员在开放平台发布一条用于 Hearth 的个人身份 POST 路由，并把实际路径配置到客户端环境变量 `HEARTH_AIGATE_PATH`。例如，部署时将下列占位符换成平台实际分配的路径。
+
+```sh
+export HEARTH_AIGATE_PATH='/open-plat/<实际发布的路径>'
+hearth login --aigate
+# 新机器初始化
+hearth setup --aigate --server https://<Hearth服务器>
+```
+
+配置路径后，普通登录和交互式账号接入默认使用扫码。macOS App 的「如流扫码登录」在终端打开同一流程，因此也要让终端能找到 CLI 和该环境变量。使用主密码入口或 `--aigate=false` 可选择原登录方式。
+
+**网关和服务端的接入约定**
+
+1. 为网关的受信任后端和 Hearth 服务进程配置同一个高熵随机密钥（至少 32 个字符）。在 Hearth 服务端使用 `HEARTH_AIGATE_GATEWAY_KEY`，各实例使用相同值。仅配置密钥的服务端开启这组 API。
+2. 网关验证调用者为已认证的个人后，通过 HTTPS 将客户端的 JSON 请求体 `{"challenge":"<64位十六进制摘要>"}` 转发至 `POST /v1/auth/aigate/attest`。网关须覆盖下游的 `Authorization: Bearer <后端密钥>`、`X-Hearth-Identity-Type: PERSONAL`、`X-Hearth-Subject: <稳定且唯一的个人标识>` 和 `X-Hearth-Email: <已验证的账号邮箱>`。这些是 Hearth 定义的后端字段，由网关或受信任的适配服务从平台验证结果生成。调用者自带的同名标头一律丢弃。成功返回 HTTP 200。
+3. 客户端通过 Hearth 连接向 `POST /v1/auth/aigate/session` 提交原始随机值。服务端要求本次扫码身份与 Hearth 账号一致，成功兑换后立即消费授权，有效期五分钟。首次扫码会用本机生成的一次性 bootstrap key 创建账号和本地 vault。已有 Hearth 账号首次绑定场内身份时，需要主密码、已授权的一次性安装凭证或本机有效的完整设备会话。已有绑定的完整设备可以扫码续期。
+4. 新设备通过主密码或已登录设备提供的一次性安装凭证解锁原有 vault。安装凭证可配合 `hearth setup --aigate --token …` 使用。可信的场内个人身份首次扫码时会自动创建 Hearth 账号，因此可以关闭普通注册入口。普通密码注册仍可按服务器注册策略使用。

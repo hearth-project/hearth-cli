@@ -345,3 +345,16 @@ CREATE TABLE IF NOT EXISTS password_reset_codes (
 );
 
 ALTER TABLE secrets ADD COLUMN IF NOT EXISTS metadata BYTEA;
+
+-- Only a trusted personal-identity gateway may insert grants.
+CREATE TABLE IF NOT EXISTS aigate_grants (
+  challenge TEXT PRIMARY KEY,
+  subject TEXT NOT NULL,
+  email TEXT NOT NULL,
+  expires_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS aigate_expiry ON aigate_grants(expires_at);
+CREATE TABLE IF NOT EXISTS aigate_accounts (
+  user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  subject TEXT UNIQUE NOT NULL
+);
