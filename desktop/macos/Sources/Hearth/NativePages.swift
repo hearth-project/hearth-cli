@@ -155,14 +155,10 @@ struct MachinesPage: View {
             }
 
             if store.loginExpired {
-                Button("如流扫码登录") {
-                    Toasts.shared.show(Actions.loginInTerminal(aigate: true), error: false)
-                    Task { await store.waitForLogin() }
-                }
-                Button("主密码登录") {
-                    Toasts.shared.show(Actions.loginInTerminal(), error: false)
-                    Task { await store.waitForLogin() }
-                }
+                UnauthenticatedLoginContainer(onLoginSuccess: {
+                    NativeController.shared.handleLoginSuccess(source: .inAppCallback)
+                })
+                .frame(minHeight: 360)
             } else if let error = store.error {
                 HStack {
                     Text(error).foregroundStyle(Theme.bad)
@@ -317,5 +313,65 @@ struct LibraryPage: View {
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.quaternary).padding(.top, 4)
         }
         .padding(.vertical, 8)
+    }
+}
+
+/// Clean, standalone login host shown in the compact centered window (380×480)
+/// whenever the user is unauthenticated or their session has expired.
+/// All authenticated console chrome (sidebar, toolbar, tabs, "打开控制台", and
+/// terminal-launch buttons) is hidden in this mode.
+///
+/// Worker 2 (`QRLoginView`) single-line merge point:
+/// Replace `LoginPlaceholderCard(onLoginSuccess: onLoginSuccess)` below with:
+///     `QRLoginView(onLoginSuccess: onLoginSuccess)`
+struct UnauthenticatedLoginContainer: View {
+    var onLoginSuccess: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // WORKER2_MERGE_POINT: Replace this single line with `QRLoginView(onLoginSuccess: onLoginSuccess)`
+            LoginPlaceholderCard(onLoginSuccess: onLoginSuccess)
+        }
+        .padding(.horizontal, 28)
+        .padding(.top, 36)
+        .padding(.bottom, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+}
+
+/// Minimal zero-dependency placeholder compiled on the window-lifecycle branch
+/// prior to merging Worker 2's `QRLoginView`.
+private struct LoginPlaceholderCard: View {
+    var onLoginSuccess: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer(minLength: 0)
+
+            AppTile(size: 52)
+
+            VStack(spacing: 6) {
+                Text("登录 Hearth")
+                    .font(.system(size: 20, weight: .semibold))
+                Text("扫码登录后自动进入控制台")
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(spacing: 10) {
+                Image(systemName: "qrcode")
+                    .font(.system(size: 64, weight: .light))
+                    .foregroundStyle(.secondary)
+                Text("正在准备扫码登录")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+            }
+            .frame(width: 200, height: 200)
+            .cardSurface(radius: 16)
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

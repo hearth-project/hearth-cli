@@ -32,8 +32,15 @@ enum Entry {
 }
 
 struct HearthApp: App {
-    @StateObject private var store = MachineStore()
+    @NSApplicationDelegateAdaptor(HearthAppDelegate.self) private var appDelegate
+    @StateObject private var store: MachineStore
     @StateObject private var updates = AppUpdateStore()
+
+    init() {
+        let machineStore = MachineStore()
+        _store = StateObject(wrappedValue: machineStore)
+        NativeController.shared.attach(machines: machineStore)
+    }
 
     var body: some Scene {
         MenuBarExtra {
