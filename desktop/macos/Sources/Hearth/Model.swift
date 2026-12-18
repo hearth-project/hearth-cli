@@ -291,8 +291,10 @@ final class AppUpdateStore: ObservableObject {
             let stage = try JSONDecoder().decode(String.self, from: data)
             guard !stage.isEmpty else { return }
             let path = URL(fileURLWithPath: stage).standardizedFileURL
+            let userApps = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").standardizedFileURL.path
+            let allowedParents: Set<String> = [userApps, "/Applications"]
             guard path.lastPathComponent.hasPrefix(".hearth-app-"),
-                  path.deletingLastPathComponent().path == FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path else { return }
+                  allowedParents.contains(path.deletingLastPathComponent().path) else { return }
             // The CLI owns the stage after activation, including any rollback copy.
             var applying = false
             defer { if !applying { try? FileManager.default.removeItem(at: path) } }
