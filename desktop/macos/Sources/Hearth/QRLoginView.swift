@@ -117,6 +117,7 @@ public final class QRLoginController: ObservableObject {
     private var sessionID = UUID()
     private var countdownTimer: Timer?
     private var hasEmittedSuccess = false
+    private var awaitingBrowserCallback = false
     private var activePasswordEmail: String?
     private var pendingPasswordToSend: String?
     private var terminateObserver: NSObjectProtocol?
@@ -168,6 +169,7 @@ public final class QRLoginController: ObservableObject {
         mode = .qr
         submittingPassword = false
         hasEmittedSuccess = false
+        awaitingBrowserCallback = false
         activePasswordEmail = nil
         pendingPasswordToSend = nil
         authorizeURL = nil
@@ -191,6 +193,7 @@ public final class QRLoginController: ObservableObject {
         teardownProcess()
         mode = .password
         submittingPassword = false
+        awaitingBrowserCallback = false
         activePasswordEmail = nil
         pendingPasswordToSend = nil
         phase = .passwordForm(errorMessage: nil, retriesLeft: nil)
@@ -262,13 +265,32 @@ public final class QRLoginController: ObservableObject {
     /// Opens the active authorization URL in the system default browser.
     public func openAuthorizeURLInBrowser() {
         guard let url = authorizeURL else { return }
-        Actions.openURL(url)
+        if Actions.openURL(url) {
+            awaitingBrowserCallback = true
+        }
+    }
+
+    /// Gracefully stops any background polling subprocess when the hosting view
+    /// disappears, unless a password unlock submission or browser OAuth handoff
+    /// is currently in flight. Resets phase to `.idle` so the next `onAppear`
+    /// automatically fetches a fresh QR code.
+    public func suspendIfSafe() {
+        guard !isPreview else { return }
+        if submittingPassword || awaitingBrowserCallback { return }
+        if case .succeeded = phase { return }
+        teardownProcess()
+        authorizeURL = nil
+        remainingSeconds = 0
+        activePasswordEmail = nil
+        pendingPasswordToSend = nil
+        phase = .idle
     }
 
     /// Terminates any background login subprocess and stops countdown timers.
     public func stop() {
         teardownProcess()
         submittingPassword = false
+        awaitingBrowserCallback = false
     }
 
     // MARK: - Preview Factories
@@ -500,6 +522,7 @@ public final class QRLoginController: ObservableObject {
             startCountdown(until: expiresAt, sessionID: id)
 
         case "need_password":
+            awaitingBrowserCallback = false
             if mode == .password {
                 // In password-form mode we already sent the initial password (or send now if buffered).
                 if let pending = pendingPasswordToSend {
@@ -538,6 +561,7 @@ public final class QRLoginController: ObservableObject {
             )
             teardownProcess()
             submittingPassword = false
+            awaitingBrowserCallback = false
             phase = .succeeded(info)
             NotificationCenter.default.post(
                 name: .hearthDidLoginSuccess,
@@ -553,6 +577,7 @@ public final class QRLoginController: ObservableObject {
         case "error":
             teardownProcess()
             submittingPassword = false
+            awaitingBrowserCallback = false
             let code = event.code ?? "error"
             let msg = cleanMessage(event.message) ?? defaultErrorMessage(for: code)
             if mode == .password {
@@ -609,6 +634,7 @@ public final class QRLoginController: ObservableObject {
                 let left = Int(ceil(deadline.timeIntervalSinceNow))
                 if left <= 0 {
                     self.remainingSeconds = 0
+                    self.awaitingBrowserCallback = false
                     self.teardownProcess()
                     self.phase = .expired(message: "二维码已过期")
                 } else {
@@ -782,6 +808,9 @@ public struct QRLoginView: View {
             }
             syncFocusForCurrentPhase()
         }
+        .onDisappear {
+            controller.suspendIfSafe()
+        }
         .onChange(of: controller.phase) { newPhase in
             if case .needPassword = newPhase {
                 vaultPassword = ""
@@ -835,21 +864,11 @@ public struct QRLoginView: View {
             qrStatusLine
                 .frame(height: 36)
 
-            HStack(spacing: 10) {
-                SubtleLinkButton(
-                    title: "在浏览器打开",
-                    disabled: !canOpenInBrowser
-                ) {
-                    controller.openAuthorizeURLInBrowser()
-                }
-
-                Text("·")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.quaternary)
-
-                SubtleLinkButton(title: "主密码登录") {
-                    controller.switchToPasswordLogin()
-                }
+            SubtleLinkButton(
+                title: "在浏览器打开",
+                disabled: !canOpenInBrowser
+            ) {
+                controller.openAuthorizeURLInBrowser()
             }
         }
     }
@@ -1045,13 +1064,12 @@ public struct QRLoginView: View {
 
             Spacer().frame(height: 14)
 
-            Text("验证主密码")
+            Text("恢复旧版加密数据")
                 .font(.system(size: 18, weight: .semibold))
                 .tracking(-0.2)
                 .foregroundStyle(.primary)
 
             if !accountEmail.isEmpty {
-                let badgeShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
                 HStack(spacing: 5) {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -1064,14 +1082,14 @@ public struct QRLoginView: View {
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 4.5)
-                .background(Theme.surfaceMuted, in: badgeShape)
+                .background(Theme.surfaceMuted, in: Capsule())
                 .overlay(
-                    badgeShape.strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+                    Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
                 )
                 .padding(.top, 10)
             }
 
-            Text("首次扫码需验证一次原主密码\n解锁后将自动绑定免密登录")
+            Text("仅老账号迁移一次，之后永久免密")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

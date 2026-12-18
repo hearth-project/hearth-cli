@@ -40,7 +40,15 @@ struct MenuView: View {
             }
         }
         .background(snapshot || reduceTransparency ? AnyView(Theme.menuBackground) : AnyView(Color.clear))
-        .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
+        .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow) { visible in
+            if visible {
+                if store.loginExpired, loginController.phase == .idle {
+                    loginController.startQRLogin()
+                }
+            } else {
+                loginController.suspendIfSafe()
+            }
+        })
         .onChange(of: store.loginExpired) { expired in
             if !expired {
                 loginController.stop()
@@ -424,9 +432,11 @@ struct MenuWindowAnchor: NSViewRepresentable {
     }
 
     let reference: Reference
+    var onVisibilityChange: ((Bool) -> Void)? = nil
 
     final class Tracker: NSView {
         private static let logger = Logger(subsystem: "io.github.hearth-project.menubar", category: "menu")
+        var onVisibilityChange: ((Bool) -> Void)?
         private var top: CGFloat?
         private var tokens: [NSObjectProtocol] = []
         private var pending: DispatchWorkItem?
@@ -443,8 +453,23 @@ struct MenuWindowAnchor: NSViewRepresentable {
                 self?.top = nil
                 self?.trims = 0
                 self?.pin(w)
+                self?.onVisibilityChange?(true)
                 DispatchQueue.main.async { self?.fit() }
                 self?.scheduleFit()
+            })
+            tokens.append(nc.addObserver(forName: NSWindow.didResignKeyNotification, object: w, queue: .main) { [weak self, weak w] _ in
+                DispatchQueue.main.async {
+                    guard let self, let w else { return }
+                    if !w.isVisible {
+                        self.onVisibilityChange?(false)
+                    }
+                }
+            })
+            tokens.append(nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self, weak w] _ in
+                guard let self, let w else { return }
+                if !w.isVisible {
+                    self.onVisibilityChange?(false)
+                }
             })
             tokens.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in
                 self?.pin(w)
@@ -507,10 +532,13 @@ struct MenuWindowAnchor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Tracker {
         let tracker = Tracker()
+        tracker.onVisibilityChange = onVisibilityChange
         reference.tracker = tracker
         return tracker
     }
-    func updateNSView(_ nsView: Tracker, context: Context) {}
+    func updateNSView(_ nsView: Tracker, context: Context) {
+        nsView.onVisibilityChange = onVisibilityChange
+    }
 }
 
 struct PrimaryButton: ViewModifier {

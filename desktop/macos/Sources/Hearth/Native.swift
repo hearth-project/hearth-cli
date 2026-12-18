@@ -3,8 +3,6 @@ import Combine
 import SwiftUI
 
 extension Notification.Name {
-    /// Posted immediately by `QRLoginView` (or password login) when authentication succeeds.
-    static let hearthDidLoginSuccess = Notification.Name("HearthDidLoginSuccess")
     /// Posted when any surface initiates an explicit logout.
     static let hearthDidLogout = Notification.Name("HearthDidLogout")
 }
@@ -73,6 +71,7 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
     let nav = NavModel()
 
     @Published private(set) var windowMode: NativeWindowMode = .console
+    @Published private(set) var isWindowVisible = false
     @Published private(set) var loggingOut = false
 
     private var window: NSWindow?
@@ -446,12 +445,14 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
 
     private func presentLoginWindow(animate: Bool) {
         guard let w = ensureWindow(initialMode: .login) else { return }
+        isWindowVisible = true
         applyWindowMode(.login, to: w, animate: animate, center: true)
         bringWindowToFront(w)
     }
 
     private func presentConsoleWindow(animate: Bool, center: Bool) {
         guard let w = ensureWindow(initialMode: .console) else { return }
+        isWindowVisible = true
         applyWindowMode(.console, to: w, animate: animate, center: center)
         bringWindowToFront(w)
     }
@@ -655,6 +656,7 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow, closed === window else { return }
+        isWindowVisible = false
         if windowMode == .console {
             saveConsoleFrame(closed.frame)
         }
@@ -758,10 +760,14 @@ struct NativeRoot: View {
     var body: some View {
         Group {
             if controller.windowMode == .login {
-                UnauthenticatedLoginContainer(onLoginSuccess: {
-                    controller.handleLoginSuccess(source: .inAppCallback)
-                })
-                .id(NativeWindowMode.login)
+                if controller.isWindowVisible {
+                    UnauthenticatedLoginContainer(onLoginSuccess: {
+                        controller.handleLoginSuccess(source: .inAppCallback)
+                    })
+                    .id(NativeWindowMode.login)
+                } else {
+                    Color(nsColor: .windowBackgroundColor)
+                }
             } else {
                 consoleBody
                     .id(NativeWindowMode.console)
