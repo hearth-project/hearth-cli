@@ -159,6 +159,50 @@ enum Snapshot {
         }
     }
 
+    /// Renders standalone QR login card previews (light and dark) for design review.
+    @MainActor static func renderQRPreviews(outDir: String) {
+        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        active = true
+        let cases: [(String, QRLoginController)] = [
+            ("1-qr-login-clean", QRLoginController.previewQR()),
+            ("2-qr-expired-overlay", QRLoginController.previewExpired()),
+            ("3-inline-vault-unlock", QRLoginController.previewVaultUnlock()),
+            ("4-inline-vault-error", QRLoginController.previewVaultUnlock(errorMessage: "主密码不正确，请重试", retriesLeft: 2)),
+        ]
+        for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
+            let canvasBG = scheme == .dark
+                ? Color(red: 0.09, green: 0.095, blue: 0.11)
+                : Color(red: 0.90, green: 0.905, blue: 0.915)
+            let cardBG = scheme == .dark
+                ? Color(red: 0.15, green: 0.155, blue: 0.165)
+                : Color(red: 0.965, green: 0.965, blue: 0.97)
+            let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+            for (name, ctrl) in cases {
+                let card = QRLoginView(controller: ctrl, autoStart: false, showQuitAction: true)
+                    .background(cardBG, in: cardShape)
+                    .overlay(
+                        cardShape.strokeBorder(
+                            scheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.06),
+                            lineWidth: 1
+                        )
+                    )
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.45 : 0.14), radius: 22, y: 10)
+                    .padding(28)
+                    .background(canvasBG)
+                    .environment(\.colorScheme, scheme)
+                let host = NSHostingView(rootView: card)
+                host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+                host.frame.size = host.fittingSize
+                host.layoutSubtreeIfNeeded()
+                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
+                host.cacheDisplay(in: host.bounds, to: rep)
+                let path = (outDir as NSString).appendingPathComponent("\(name)\(suffix).png")
+                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+                print(path)
+            }
+        }
+    }
+
     /// The app icon (1024 px): the flame on a warm rounded square. The build
     /// script turns it into AppIcon.icns.
     @MainActor static func icon(to path: String) {

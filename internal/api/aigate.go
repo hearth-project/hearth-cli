@@ -10,6 +10,10 @@ type AIGateSessionRequest struct {
 	BootstrapKey []byte `json:"bootstrap_key,omitempty"`
 }
 
+type AIGateVaultRequest struct {
+	VaultKey []byte `json:"vault_key"`
+}
+
 type AIGateStartRequest struct {
 	Challenge           string `json:"challenge"`
 	LoopbackRedirectURI string `json:"loopback_redirect_uri,omitempty"`

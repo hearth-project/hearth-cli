@@ -12,6 +12,11 @@ enum Entry {
             Snapshot.render(fixture: args[i + 1], outDir: args[i + 2])
             exit(0)
         }
+        if let i = args.firstIndex(of: "--qr-preview"), args.count > i + 1 {
+            _ = NSApplication.shared
+            Snapshot.renderQRPreviews(outDir: args[i + 1])
+            exit(0)
+        }
         if let i = args.firstIndex(of: "--icon"), args.count > i + 1 {
             _ = NSApplication.shared
             Snapshot.icon(to: args[i + 1])
@@ -32,8 +37,15 @@ enum Entry {
 }
 
 struct HearthApp: App {
-    @StateObject private var store = MachineStore()
+    @NSApplicationDelegateAdaptor(HearthAppDelegate.self) private var appDelegate
+    @StateObject private var store: MachineStore
     @StateObject private var updates = AppUpdateStore()
+
+    init() {
+        let machineStore = MachineStore()
+        _store = StateObject(wrappedValue: machineStore)
+        NativeController.shared.attach(machines: machineStore)
+    }
 
     var body: some Scene {
         MenuBarExtra {

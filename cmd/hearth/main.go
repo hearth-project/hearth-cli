@@ -4,8 +4,14 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,6 +97,17 @@ func rootCommand() *cobra.Command {
 // terminal without echo.
 func readPassword(prompt string, confirm bool) ([]byte, error) {
 	return readPasswordVar("HEARTH_PASSWORD", prompt, confirm)
+}
+
+func aigateVaultPasswordPrompt(email string) func() ([]byte, error) {
+	explained := false
+	return func() ([]byte, error) {
+		if !explained && os.Getenv("HEARTH_PASSWORD") == "" && term.IsTerminal(int(os.Stdin.Fd())) {
+			fmt.Fprintf(os.Stderr, "\nExisting password account detected for %s.\nEnter your Hearth master password once to unlock the encrypted vault (input is hidden; future Ruliu QR logins will not require it).\n", email)
+			explained = true
+		}
+		return readPassword("Hearth master password for "+email+": ", false)
+	}
 }
 
 var stdinLines = bufio.NewReader(os.Stdin)
@@ -318,7 +335,7 @@ func registerCmd() *cobra.Command {
 
 func loginCmd() *cobra.Command {
 	var server, email, device, caCert string
-	var insecure, switchLogin, aigate bool
+	var insecure, switchLogin, aigate, uiStdio bool
 	c := &cobra.Command{
 		Use:   "login",
 		Short: "Log in and register this machine as a device",
@@ -327,11 +344,9 @@ func loginCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home := client.Home()
 			cfg, cfgErr := client.LoadConfig(home)
-			if server == "" && cfgErr == nil {
-				server = cfg.Server
-			}
-			if server == "" {
-				server = client.DefaultServer(home)
+			server = resolveLoginServer(home, server, cfg, cfgErr)
+			if uiStdio {
+				return runLoginUIStdio(cmd, home, server, email, device, caCert, insecure, switchLogin, aigate)
 			}
 			if server == "" {
 				return errors.New("which server? pass --server <url> (the address your admin gave you, as in the install command)")
@@ -352,10 +367,11 @@ func loginCmd() *cobra.Command {
 				if device == "" {
 					device, _ = os.Hostname()
 				}
-				cfg, err = scan.Login(home, server, device, os.Getenv("HEARTH_INSTALL_TOKEN"), func() ([]byte, error) { return readPassword("Unlock Hearth vault for "+scan.Email+": ", false) })
+				cfg, err = scan.Login(home, server, device, os.Getenv("HEARTH_INSTALL_TOKEN"), aigateVaultPasswordPrompt(scan.Email))
 				if err != nil {
 					return err
 				}
+				rememberServerURL(home, cfg.Server)
 				fmt.Printf("Logged in as %s on device %s (%s).\n", cfg.Email, cfg.DeviceName, cfg.DeviceID)
 				return nil
 			}
@@ -397,18 +413,265 @@ func loginCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			rememberServerURL(home, cfg.Server)
 			fmt.Printf("Logged in as %s on device %s (%s). State in %s\n", cfg.Email, cfg.DeviceName, cfg.DeviceID, client.Home())
 			return nil
 		},
 	}
-	c.Flags().StringVar(&server, "server", "", "server URL (default: the existing login's, else $HEARTH_SERVER)")
+	c.Flags().StringVar(&server, "server", "", "server URL (default: the existing login's, else $HEARTH_SERVER or <home>/server-url)")
 	c.Flags().StringVar(&email, "email", "", "account email (default: the local identity)")
 	c.Flags().StringVar(&device, "device", "", "device name (default: hostname)")
 	c.Flags().StringVar(&caCert, "ca-cert", "", "PEM certificate to trust for a self-signed server")
 	c.Flags().BoolVar(&insecure, "insecure", false, "allow plain HTTP to a non-loopback server")
 	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "sign in with Ruliu/EAC (direct OAuth2 by default; uses aigate-cli when HEARTH_AIGATE_PATH is set)")
 	c.Flags().BoolVar(&switchLogin, "switch", false, "replace an existing login to another account or server")
+	c.Flags().BoolVar(&uiStdio, "ui-stdio", false, "silent desktop UI JSON-line protocol on stdin/stdout (no browser, auto-recovers daemon and SSH)")
 	return c
+}
+
+func resolveLoginServer(home, server string, cfg *client.Config, cfgErr error) string {
+	if s := strings.TrimSpace(server); s != "" {
+		return s
+	}
+	if cfgErr == nil && cfg != nil {
+		if s := strings.TrimSpace(cfg.Server); s != "" {
+			return s
+		}
+	}
+	if s := strings.TrimSpace(client.DefaultServer(home)); s != "" {
+		return s
+	}
+	for _, h := range []string{home, client.DefaultHome()} {
+		if b, err := os.ReadFile(filepath.Join(h, "server-url")); err == nil {
+			if s := strings.TrimSpace(string(b)); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+type uiStdioEvent struct {
+	Type         string `json:"type"`
+	AuthorizeURL string `json:"authorize_url,omitempty"`
+	ExpiresIn    int    `json:"expires_in,omitempty"`
+	Email        string `json:"email,omitempty"`
+	Server       string `json:"server,omitempty"`
+	DeviceID     string `json:"device_id,omitempty"`
+	Code         string `json:"code,omitempty"`
+	Message      string `json:"message,omitempty"`
+	RetriesLeft  *int   `json:"retries_left,omitempty"`
+}
+
+type uiStdioEmitter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (e *uiStdioEmitter) emit(ev uiStdioEvent) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(ev); err != nil {
+		return
+	}
+	_, _ = e.w.Write(buf.Bytes())
+	if flusher, ok := e.w.(interface{ Flush() error }); ok {
+		_ = flusher.Flush()
+	}
+}
+
+func classifyUIStdioError(err error, aigateMode bool) (code, msg string) {
+	if errors.Is(err, client.ErrAIGateExpired) {
+		return "expired", "二维码已过期，请点击刷新"
+	}
+	if errors.Is(err, client.ErrAIGatePasswordExhausted) {
+		if aigateMode {
+			return "auth", "主密码连续错误，请重新扫码"
+		}
+		return "auth", "主密码连续错误，请重试"
+	}
+	if errors.Is(err, io.EOF) {
+		return "auth", "已取消主密码输入"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "auth", "登录已取消"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		if aigateMode {
+			return "expired", "二维码已过期，请点击刷新"
+		}
+		return "network", "连接服务器超时，请检查网络后重试"
+	}
+	if status := client.StatusOf(err); status != 0 {
+		if status == 403 && strings.Contains(strings.ToLower(err.Error()), "expired") {
+			return "expired", "二维码已过期，请点击刷新"
+		}
+		if status >= 500 {
+			return "network", err.Error()
+		}
+		return "auth", err.Error()
+	}
+	var netErr *client.NetError
+	var urlErr *url.Error
+	var nErr net.Error
+	if errors.As(err, &netErr) || errors.As(err, &urlErr) || errors.As(err, &nErr) {
+		return "network", err.Error()
+	}
+	return "auth", err.Error()
+}
+
+func runLoginUIStdio(cmd *cobra.Command, home, server, email, device, caCert string, insecure, switchLogin, aigate bool) error {
+	emitter := &uiStdioEmitter{w: cmd.OutOrStdout()}
+	fail := func(code, msg string) error {
+		emitter.emit(uiStdioEvent{Type: "error", Code: code, Message: msg})
+		return &exitCodeError{code: 1}
+	}
+	if server == "" {
+		return fail("auth", "未找到服务器地址，请先配置 server-url 或传入 --server")
+	}
+	if err := prepareServer(server, caCert, insecure); err != nil {
+		return fail("auth", err.Error())
+	}
+	if device == "" {
+		device, _ = os.Hostname()
+	}
+
+	inReader := bufio.NewReader(cmd.InOrStdin())
+	readPasswordLine := func() ([]byte, error) {
+		line, err := inReader.ReadString('\n')
+		if err != nil && line == "" {
+			return nil, io.EOF
+		}
+		return []byte(strings.TrimRight(line, "\r\n")), nil
+	}
+
+	if aigate {
+		scan, err := client.ScanAIGateWithOptions(cmd.Context(), home, server, email, client.AIGateScanOptions{
+			NoBrowser: true,
+			Quiet:     true,
+			ForceEAC:  true,
+			OnAuthorize: func(authorizeURL string, expiresIn int) {
+				emitter.emit(uiStdioEvent{
+					Type:         "qr",
+					AuthorizeURL: authorizeURL,
+					ExpiresIn:    expiresIn,
+				})
+			},
+		})
+		if err != nil {
+			code, msg := classifyUIStdioError(err, true)
+			return fail(code, msg)
+		}
+		if !switchLogin {
+			if err := client.CheckSwitch(home, server, scan.Email); err != nil {
+				return fail("auth", err.Error())
+			}
+		}
+		cfg, err := scan.LoginWithOptions(home, server, device, os.Getenv("HEARTH_INSTALL_TOKEN"), client.AIGateLoginOptions{
+			Quiet:         true,
+			IgnoreEnvPass: true,
+			MaxAttempts:   3,
+			OnNeedPassword: func(needEmail string) {
+				emitter.emit(uiStdioEvent{Type: "need_password", Email: needEmail})
+			},
+			OnPasswordError: func(_ error, empty bool, retriesLeft int) {
+				msg := "主密码不正确，请重试"
+				if empty {
+					msg = "主密码不能为空，请重试"
+				}
+				left := retriesLeft
+				emitter.emit(uiStdioEvent{
+					Type:        "password_error",
+					Message:     msg,
+					RetriesLeft: &left,
+				})
+			},
+			Password: readPasswordLine,
+		})
+		if err != nil {
+			code, msg := classifyUIStdioError(err, true)
+			return fail(code, msg)
+		}
+		rememberServerURL(home, cfg.Server)
+		recoverAfterLogin(home, cmd.ErrOrStderr())
+		emitter.emit(uiStdioEvent{
+			Type:     "success",
+			Email:    cfg.Email,
+			Server:   cfg.Server,
+			DeviceID: cfg.DeviceID,
+		})
+		return nil
+	}
+
+	// Mode B: master password login (--aigate=false --ui-stdio)
+	if email == "" {
+		detect := client.DetectIdentity
+		if switchLogin {
+			detect = client.DetectLocalIdentity
+		}
+		if id, ok := detect(home); ok && id.Email != "" {
+			email = id.Email
+		}
+	}
+	if strings.TrimSpace(email) == "" {
+		return fail("auth", "请提供账号邮箱（--email）")
+	}
+	if !switchLogin {
+		if err := client.CheckSwitch(home, server, email); err != nil {
+			return fail("auth", err.Error())
+		}
+	}
+	emitter.emit(uiStdioEvent{Type: "need_password", Email: email})
+	const maxAttempts = 3
+	var cfg *client.Config
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		pw, err := readPasswordLine()
+		if err != nil {
+			return fail("auth", "已取消主密码输入")
+		}
+		if len(pw) == 0 {
+			if attempt < maxAttempts {
+				left := maxAttempts - attempt
+				emitter.emit(uiStdioEvent{
+					Type:        "password_error",
+					Message:     "主密码不能为空，请重试",
+					RetriesLeft: &left,
+				})
+				continue
+			}
+			return fail("auth", "主密码连续错误，请重试")
+		}
+		cfg, err = client.Login(home, server, email, pw, device)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, client.ErrBadLogin) || client.StatusOf(err) == 401 {
+			if attempt < maxAttempts {
+				left := maxAttempts - attempt
+				emitter.emit(uiStdioEvent{
+					Type:        "password_error",
+					Message:     "主密码不正确，请重试",
+					RetriesLeft: &left,
+				})
+				continue
+			}
+			return fail("auth", "主密码连续错误，请重试")
+		}
+		code, msg := classifyUIStdioError(err, false)
+		return fail(code, msg)
+	}
+	rememberServerURL(home, cfg.Server)
+	recoverAfterLogin(home, cmd.ErrOrStderr())
+	emitter.emit(uiStdioEvent{
+		Type:     "success",
+		Email:    cfg.Email,
+		Server:   cfg.Server,
+		DeviceID: cfg.DeviceID,
+	})
+	return nil
 }
 
 // whoamiCmd shows what this machine thinks the user is, and which hearth
@@ -448,7 +711,11 @@ func logoutCmd() *cobra.Command {
 		Use:   "logout",
 		Short: "Revoke this device, clear its local login and clean temporary credentials",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			status, err := client.Logout(client.Home())
+			home := client.Home()
+			if cfg, err := client.LoadConfig(home); err == nil && strings.TrimSpace(cfg.Server) != "" {
+				rememberServerURL(home, cfg.Server)
+			}
+			status, err := client.Logout(home)
 			for _, line := range status {
 				fmt.Fprintln(cmd.OutOrStdout(), line)
 			}

@@ -155,14 +155,10 @@ struct MachinesPage: View {
             }
 
             if store.loginExpired {
-                Button("如流扫码登录") {
-                    Toasts.shared.show(Actions.loginInTerminal(aigate: true), error: false)
-                    Task { await store.waitForLogin() }
-                }
-                Button("主密码登录") {
-                    Toasts.shared.show(Actions.loginInTerminal(), error: false)
-                    Task { await store.waitForLogin() }
-                }
+                UnauthenticatedLoginContainer(onLoginSuccess: {
+                    NativeController.shared.handleLoginSuccess(source: .inAppCallback)
+                })
+                .frame(minHeight: 360)
             } else if let error = store.error {
                 HStack {
                     Text(error).foregroundStyle(Theme.bad)
@@ -317,5 +313,24 @@ struct LibraryPage: View {
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(.quaternary).padding(.top, 4)
         }
         .padding(.vertical, 8)
+    }
+}
+
+/// Clean, standalone login host shown in the compact centered window (380×480)
+/// whenever the user is unauthenticated or their session has expired.
+/// All authenticated console chrome (sidebar, toolbar, tabs, "打开控制台", and
+/// terminal-launch buttons) is hidden in this mode.
+struct UnauthenticatedLoginContainer: View {
+    var onLoginSuccess: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            QRLoginView(showQuitAction: false, onLoginSuccess: onLoginSuccess)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }

@@ -277,8 +277,9 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 
 	var uid int64
 	var salt, hash, wrapped, identityWrapped []byte
+	var identityDisabled int
 	newUser := false
-	err = tx.QueryRow("SELECT id,auth_salt,auth_hash,enc_vault_key,enc_vault_key_identity FROM users WHERE email=? AND status='active'"+s.st.d.forUpdate(), email).Scan(&uid, &salt, &hash, &wrapped, &identityWrapped)
+	err = tx.QueryRow("SELECT id,auth_salt,auth_hash,enc_vault_key,enc_vault_key_identity,identity_disabled FROM users WHERE email=? AND status='active'"+s.st.d.forUpdate(), email).Scan(&uid, &salt, &hash, &wrapped, &identityWrapped, &identityDisabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		if len(q.BootstrapKey) != crypto.KeySize {
 			writeErr(w, http.StatusPreconditionRequired, "first AIGate login needs a bootstrap key")
@@ -329,7 +330,7 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 			}
 		} else {
 			if !hmac.Equal(authHash(salt, q.AuthKey), hash) {
-				writeErr(w, 401, "vault unlock required")
+				writeErr(w, 401, "incorrect master password")
 				return
 			}
 			result.EncVaultKey = wrapped
@@ -384,6 +385,9 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 			_, err = tx.Exec("INSERT INTO tokens(token_hash,user_id,device_id,expires_at) VALUES(?,?,?,?)", tokenHash(result.Token), uid, result.DeviceID, result.ExpiresAt)
 		}
 	}
+	if len(identityWrapped) == 0 && identityDisabled == 0 {
+		result.NeedsIdentityVault = true
+	}
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -394,6 +398,79 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 	s.auth.purgeUser(uid)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, result)
+}
+
+// aigateEnrollVault stores an AIGate identity-wrapped copy of an existing
+// account's vault key after the user binds an AIGate identity and unlocks
+// their vault locally. It is idempotent and respects identity_disabled=1.
+func (s *Server) aigateEnrollVault(w http.ResponseWriter, r *http.Request) {
+	if scopeOf(r) != api.ScopeFull {
+		writeErr(w, http.StatusForbidden, "full device scope required")
+		return
+	}
+	var q api.AIGateVaultRequest
+	if !readJSON(w, r, &q) {
+		return
+	}
+	if len(q.VaultKey) != crypto.KeySize {
+		writeErr(w, http.StatusBadRequest, "invalid vault key")
+		return
+	}
+	uid := userOf(r)
+	tx, err := s.st.db.Begin()
+	if err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	defer tx.Rollback()
+
+	var identityWrapped []byte
+	var identityDisabled int
+	err = tx.QueryRow("SELECT enc_vault_key_identity,identity_disabled FROM users WHERE id=? AND status='active'"+s.st.d.forUpdate(), uid).Scan(&identityWrapped, &identityDisabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusForbidden, "account is not active")
+		return
+	}
+	if err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+
+	var subject string
+	err = tx.QueryRow("SELECT subject FROM aigate_accounts WHERE user_id=?", uid).Scan(&subject)
+	if errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusPreconditionFailed, "AIGate identity is not bound to this account")
+		return
+	}
+	if err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+
+	if identityDisabled != 0 || len(identityWrapped) > 0 {
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	identityKey := s.aigateIdentityKey(subject)
+	wrapped, err := crypto.WrapWithKEK(q.VaultKey, identityKey)
+	if err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	identitySalt := crypto.RandomBytes(16)
+	if _, err = tx.Exec("UPDATE users SET enc_vault_key_identity=?, identity_salt=?, identity_hash=? WHERE id=?",
+		wrapped, identitySalt, authHash(identitySalt, identityKey), uid); err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	if err = tx.Commit(); err != nil {
+		s.writeStoreErr(w, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) aigateIdentityKey(subject string) []byte {

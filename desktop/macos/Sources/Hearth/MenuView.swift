@@ -11,6 +11,7 @@ struct MenuView: View {
 
     @State var expanded: String? = nil
     @StateObject private var note = MenuNote()
+    @StateObject private var loginController = QRLoginController()
     @State private var copyError: String?
     @State private var copying = false
     @State private var confirmUpdate = false
@@ -24,6 +25,41 @@ struct MenuView: View {
     @State var listHeight: CGFloat = 0
 
     var body: some View {
+        Group {
+            if store.loginExpired {
+                QRLoginView(
+                    controller: snapshot ? QRLoginController.previewQR() : loginController,
+                    autoStart: !snapshot,
+                    showQuitAction: true,
+                    onLoginSuccess: {
+                        Task { await store.refresh() }
+                    }
+                )
+            } else {
+                authenticatedBody
+            }
+        }
+        .background(snapshot || reduceTransparency ? AnyView(Theme.menuBackground) : AnyView(Color.clear))
+        .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow) { visible in
+            if visible {
+                if store.loginExpired, loginController.phase == .idle {
+                    loginController.startQRLogin()
+                }
+            } else {
+                loginController.suspendIfSafe()
+            }
+        })
+        .onChange(of: store.loginExpired) { expired in
+            if !expired {
+                loginController.stop()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            if store.loginExpired || store.error != nil { Task { await store.refresh() } }
+        }
+    }
+
+    private var authenticatedBody: some View {
         VStack(spacing: 0) {
             header
             updateStatus
@@ -32,18 +68,13 @@ struct MenuView: View {
             if let copyError {
                 HStack {
                     Text(copyError).font(.caption).foregroundStyle(Theme.bad)
-                    Button("重试", action: copyInstallCommand).disabled(copying || store.loginExpired)
+                    Button("重试", action: copyInstallCommand).disabled(copying)
                     Button("关闭") { self.copyError = nil }
                 }.padding(8)
             }
             footer
         }
         .frame(width: 384)
-        .background(snapshot || reduceTransparency ? AnyView(Theme.menuBackground) : AnyView(Color.clear))
-        .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            if store.loginExpired || store.error != nil { Task { await store.refresh() } }
-        }
     }
 
     @ViewBuilder private var updateStatus: some View {
@@ -151,27 +182,7 @@ struct MenuView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if store.loginExpired {
-            VStack(spacing: 10) {
-                Image(systemName: "person.crop.circle.badge.exclamationmark")
-                    .font(.system(size: 26)).foregroundStyle(Theme.warn)
-                Text("登录已过期").font(.system(size: 13, weight: .semibold))
-                Text("重新登录后才能查看机器。选择如流扫码或输入主密码。")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("如流扫码登录") {
-                    showNote(Actions.loginInTerminal(aigate: true))
-                    Task { await store.waitForLogin() }
-                }
-                Button("主密码登录") {
-                    showNote(Actions.loginInTerminal())
-                    Task { await store.waitForLogin() }
-                }
-                .modifier(PrimaryButton())
-                .controlSize(.large)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24).padding(.vertical, 26)
-        } else if let err = store.error, store.list == nil {
+        if let err = store.error, store.list == nil {
             VStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 20)).foregroundStyle(Theme.warn)
                 Text(err).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -421,9 +432,11 @@ struct MenuWindowAnchor: NSViewRepresentable {
     }
 
     let reference: Reference
+    var onVisibilityChange: ((Bool) -> Void)? = nil
 
     final class Tracker: NSView {
         private static let logger = Logger(subsystem: "io.github.hearth-project.menubar", category: "menu")
+        var onVisibilityChange: ((Bool) -> Void)?
         private var top: CGFloat?
         private var tokens: [NSObjectProtocol] = []
         private var pending: DispatchWorkItem?
@@ -440,8 +453,23 @@ struct MenuWindowAnchor: NSViewRepresentable {
                 self?.top = nil
                 self?.trims = 0
                 self?.pin(w)
+                self?.onVisibilityChange?(true)
                 DispatchQueue.main.async { self?.fit() }
                 self?.scheduleFit()
+            })
+            tokens.append(nc.addObserver(forName: NSWindow.didResignKeyNotification, object: w, queue: .main) { [weak self, weak w] _ in
+                DispatchQueue.main.async {
+                    guard let self, let w else { return }
+                    if !w.isVisible {
+                        self.onVisibilityChange?(false)
+                    }
+                }
+            })
+            tokens.append(nc.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self, weak w] _ in
+                guard let self, let w else { return }
+                if !w.isVisible {
+                    self.onVisibilityChange?(false)
+                }
             })
             tokens.append(nc.addObserver(forName: NSWindow.didResizeNotification, object: w, queue: .main) { [weak self] _ in
                 self?.pin(w)
@@ -504,10 +532,13 @@ struct MenuWindowAnchor: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Tracker {
         let tracker = Tracker()
+        tracker.onVisibilityChange = onVisibilityChange
         reference.tracker = tracker
         return tracker
     }
-    func updateNSView(_ nsView: Tracker, context: Context) {}
+    func updateNSView(_ nsView: Tracker, context: Context) {
+        nsView.onVisibilityChange = onVisibilityChange
+    }
 }
 
 struct PrimaryButton: ViewModifier {

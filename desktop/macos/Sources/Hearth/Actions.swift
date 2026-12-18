@@ -11,15 +11,42 @@ enum Actions {
         "agy": "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     ]
 
-    /// Opens Terminal running `hearth login` only when the local login token
-    /// has expired (the master password must never pass through this app).
+    /// Environment variables passed through to `hearth login` invocations.
+    static let loginEnvKeys = [
+        "HEARTH_SERVER",
+        "HEARTH_AIGATE_PATH",
+        "HEARTH_AIGATE_ENV",
+        "HEARTH_AIGATE_DUAL_TICKET",
+    ]
+
+    /// Builds a clean subprocess environment for silent `hearth login --ui-stdio`
+    /// execution without opening Terminal.app or launching a browser.
+    static func silentLoginEnvironment(forBinary bin: String) -> [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        let binDir = (bin as NSString).deletingLastPathComponent
+        let currentPath = env["PATH"] ?? "/usr/bin:/bin"
+        if !currentPath.split(separator: ":").contains(Substring(binDir)) {
+            env["PATH"] = currentPath + ":" + binDir
+        }
+        env["NO_COLOR"] = "1"
+        return env
+    }
+
+    /// Opens an authorization or external URL in the user's default browser.
+    @discardableResult
+    static func openURL(_ url: URL) -> Bool {
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Legacy fallback that opens Terminal running `hearth login`.
+    /// Native macOS login uses `QRLoginController` (`--ui-stdio`) instead.
     static func loginInTerminal(aigate: Bool = false) -> String {
         guard let bin = HearthCLI.binary else { return "没有找到 hearth 命令" }
         let quoted = "'" + bin.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let login = aigate ? "login --aigate" : "login --aigate=false"
         var envFallback = ""
         if aigate {
-            for key in ["HEARTH_SERVER", "HEARTH_AIGATE_PATH", "HEARTH_AIGATE_ENV", "HEARTH_AIGATE_DUAL_TICKET"] {
+            for key in loginEnvKeys {
                 if let val = ProcessInfo.processInfo.environment[key], !val.isEmpty {
                     let qVal = "'" + val.replacingOccurrences(of: "'", with: "'\\''") + "'"
                     envFallback += "if [ -z \"${\(key):-}\" ]; then export \(key)=\(qVal); fi\n"

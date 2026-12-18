@@ -103,10 +103,11 @@ type LoginRequest struct {
 }
 
 type LoginResponse struct {
-	Token       string `json:"token"`
-	DeviceID    string `json:"device_id"`
-	ExpiresAt   int64  `json:"expires_at"`
-	EncVaultKey []byte `json:"enc_vault_key"`
+	Token              string `json:"token"`
+	DeviceID           string `json:"device_id"`
+	ExpiresAt          int64  `json:"expires_at"`
+	EncVaultKey        []byte `json:"enc_vault_key"`
+	NeedsIdentityVault bool   `json:"needs_identity_vault,omitempty"`
 }
 
 // One-time install commands (made by the Hearth app or `hearth machine install-command`). The token in the command

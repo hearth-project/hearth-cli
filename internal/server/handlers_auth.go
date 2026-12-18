@@ -86,6 +86,7 @@ func (s *Server) routes() {
 	if s.aigateEnabled() {
 		m.HandleFunc("POST /v1/auth/aigate/attest", s.aigateAttest)
 		m.HandleFunc("POST /v1/auth/aigate/session", s.limited(s.aigateSession))
+		m.HandleFunc("POST /v1/auth/aigate/vault", s.authed(s.aigateEnrollVault))
 	}
 	if s.aigateApiGoEnabled() {
 		m.HandleFunc("POST /v1/auth/aigate/start", s.limited(s.aigateOAuthStart))
