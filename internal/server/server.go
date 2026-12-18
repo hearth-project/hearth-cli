@@ -15,6 +15,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/mail"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -57,8 +59,15 @@ type Config struct {
 	// TransferFile is the admin's settings for `hearth transfer` (service
 	// address, shared token, path rules), served to logged-in users;
 	// "" = <DataDir>/transfer.json. Keep it mode 0600: it holds a token.
-	AIGateGatewayKey string // private credential of the verified personal-identity ingress
-	TransferFile     string
+	AIGateGatewayKey  string // legacy: static credential of a custom personal-identity ingress
+	AIGateAppKey      string // EAC appKey for ApiGo Skill auth + UUAP /session/validate
+	AIGateSecretKey   string // EAC secretKey for ApiGo HS256 JWT verification + UUAP signing
+	AIGateEnv         string // "" or "PROD" (default) | "BETA" (selects default UUAP endpoint)
+	AIGateUUAPURL     string // optional explicit override for UUAP /session/validate or OAuth2 base URL
+	AIGateRedirectURL string // optional EAC OAuth2 redirect_uri: "" (auto server callback), "loopback" (client localhost relay), or explicit URL
+	AIGateVaultKey    string // optional >=32-byte root key for enc_vault_key_identity (decoupled from EAC secretKey)
+	AIGateEmailDomain string // optional fallback domain for UUAP accounts without email (<username>@<domain>)
+	TransferFile      string
 }
 
 // Server is an http.Handler backed by a metadata database (SQLite or
@@ -80,11 +89,17 @@ type Server struct {
 	search        *searchCache
 	quota         *quotaCache
 	// settings: runtime settings from the admin panel (settings.go).
-	settings settingsCache
-	activity *activity
-	sshReach sshReach // whether the server reaches machines' sshd
-	adminKey []byte   // signs admin panel sessions
-	started  time.Time
+	settings        settingsCache
+	activity        *activity
+	sshReach        sshReach          // whether the server reaches machines' sshd
+	adminKey        []byte            // signs admin panel sessions
+	aigateVaultKey  []byte            // root key for deriving enc_vault_key_identity KEKs
+	aigateUUAPURL   string            // resolved UUAP /session/validate endpoint
+	aigateOAuthBase string            // resolved EAC OAuth2.0 / OIDC base URL
+	aigateLoopback  bool              // true when client localhost loopback callback relay is enabled
+	aigateOAuth     *aigateOAuthStore // in-memory pending EAC OAuth2 login states
+	uuapClient      *http.Client      // HTTP client for UUAP / EAC OAuth2 calls
+	started         time.Time
 	// quotaFlag caches whether any account has its own quota.
 	quotaFlag struct {
 		sync.Mutex
@@ -95,8 +110,63 @@ type Server struct {
 
 // New opens (or creates) the data directory and returns a ready server.
 func New(cfg Config) (*Server, error) {
+	cfg.AIGateAppKey = strings.TrimSpace(cfg.AIGateAppKey)
+	cfg.AIGateSecretKey = strings.TrimSpace(cfg.AIGateSecretKey)
+	cfg.AIGateEnv = strings.ToUpper(strings.TrimSpace(cfg.AIGateEnv))
+	cfg.AIGateUUAPURL = strings.TrimSpace(cfg.AIGateUUAPURL)
+	cfg.AIGateRedirectURL = strings.TrimSpace(cfg.AIGateRedirectURL)
+	cfg.AIGateEmailDomain = strings.TrimPrefix(normEmail(cfg.AIGateEmailDomain), "@")
+	if (cfg.AIGateAppKey == "") != (cfg.AIGateSecretKey == "") {
+		return nil, errors.New("AIGate ApiGo mode requires both AIGateAppKey and AIGateSecretKey")
+	}
+	if cfg.AIGateGatewayKey != "" && cfg.AIGateAppKey != "" {
+		return nil, errors.New("cannot configure both AIGateGatewayKey and AIGateAppKey/AIGateSecretKey")
+	}
 	if cfg.AIGateGatewayKey != "" && len(cfg.AIGateGatewayKey) < 32 {
 		return nil, errors.New("AIGate gateway key requires at least 32 characters")
+	}
+	if cfg.AIGateVaultKey != "" && len(cfg.AIGateVaultKey) < 32 {
+		return nil, errors.New("AIGate vault key requires at least 32 characters")
+	}
+	switch cfg.AIGateEnv {
+	case "", "PROD", "BETA":
+	default:
+		return nil, fmt.Errorf("unknown AIGate env %q (want PROD or BETA)", cfg.AIGateEnv)
+	}
+	if cfg.AIGateEmailDomain != "" {
+		if strings.ContainsAny(cfg.AIGateEmailDomain, " \t\r\n@") {
+			return nil, fmt.Errorf("invalid AIGate email domain %q", cfg.AIGateEmailDomain)
+		}
+		if addr, err := mail.ParseAddress("user@" + cfg.AIGateEmailDomain); err != nil || addr.Address != "user@"+cfg.AIGateEmailDomain {
+			return nil, fmt.Errorf("invalid AIGate email domain %q", cfg.AIGateEmailDomain)
+		}
+	}
+	aigateUUAPURL := cfg.AIGateUUAPURL
+	aigateOAuthBase := ""
+	if aigateUUAPURL == "" {
+		if cfg.AIGateEnv == "BETA" {
+			aigateUUAPURL = defaultUUAPBetaURL
+			aigateOAuthBase = defaultEACBetaBase
+		} else {
+			aigateUUAPURL = defaultUUAPProdURL
+			aigateOAuthBase = defaultEACProdBase
+		}
+	} else {
+		aigateOAuthBase = strings.TrimRight(strings.TrimSuffix(aigateUUAPURL, "/session/validate"), "/")
+	}
+	aigateLoopback := false
+	if cfg.AIGateRedirectURL != "" {
+		lower := strings.ToLower(strings.TrimRight(cfg.AIGateRedirectURL, "/"))
+		switch lower {
+		case "loopback", "http://localhost", "http://127.0.0.1":
+			aigateLoopback = true
+			cfg.AIGateRedirectURL = ""
+		default:
+			u, err := url.Parse(cfg.AIGateRedirectURL)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return nil, fmt.Errorf("invalid AIGate redirect URL %q", cfg.AIGateRedirectURL)
+			}
+		}
 	}
 	if cfg.TransferFile == "" {
 		cfg.TransferFile = filepath.Join(cfg.DataDir, "transfer.json")
@@ -163,11 +233,28 @@ func New(cfg Config) (*Server, error) {
 		ephemeralStop: make(chan struct{}),
 		ephemeralDone: make(chan struct{}),
 		dist:          dist, auth: newAuthCache(), search: newSearchCache(), quota: newQuotaCache(),
-		activity: newActivity(), relay: newRelayHub(), started: time.Now(),
+		activity: newActivity(), relay: newRelayHub(),
+		aigateUUAPURL:   aigateUUAPURL,
+		aigateOAuthBase: aigateOAuthBase,
+		aigateLoopback:  aigateLoopback,
+		aigateOAuth:     newAIGateOAuthStore(),
+		uuapClient:      &http.Client{Timeout: 10 * time.Second},
+		started:         time.Now(),
 	}
 	if s.adminKey, err = st.setting("admin_session_key", func() []byte { return crypto.RandomBytes(32) }); err != nil {
 		st.close()
 		return nil, err
+	}
+	switch {
+	case cfg.AIGateVaultKey != "":
+		s.aigateVaultKey = []byte(cfg.AIGateVaultKey)
+	case cfg.AIGateGatewayKey != "":
+		s.aigateVaultKey = []byte(cfg.AIGateGatewayKey)
+	case cfg.AIGateAppKey != "":
+		if s.aigateVaultKey, err = st.setting("aigate_vault_key", func() []byte { return crypto.RandomBytes(crypto.KeySize) }); err != nil {
+			st.close()
+			return nil, err
+		}
 	}
 	s.routes()
 	go s.activityLoop()

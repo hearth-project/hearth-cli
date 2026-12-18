@@ -2,7 +2,7 @@
 
 ## 1. 目标
 
-Hearth 接入场内 `aigate-cli`，让用户通过如流扫码完成个人身份认证。首次可信扫码自动创建 Hearth 账号和本地 vault，用户不需要先走普通注册页面或邀请码流程。
+Hearth 支持直连厂内 EAC「登录认证服务」（OAuth2.0 / OIDC，无需 ApiGo 网关和 `aigate-cli`），让用户通过浏览器如流扫码或单点登录完成个人身份认证；同时也兼容 ApiGo `Skill身份鉴权` + `aigate-cli` 模式。首次可信登录自动创建 Hearth 账号和本地 vault，用户不需要先走普通注册页面或邀请码流程。
 
 后续登录支持以下场景
 
@@ -15,75 +15,122 @@ Hearth 接入场内 `aigate-cli`，让用户通过如流扫码完成个人身份
 
 ## 2. 组件和边界
 
+### 2.1 默认模式：EAC OAuth2.0 / OIDC 直连（推荐，零客户端依赖）
+
+```mermaid
+sequenceDiagram
+    participant C as Hearth CLI 或 macOS App
+    participant B as 浏览器（如流扫码/SSO）
+    participant E as EAC OAuth2.0 (uuap/itebeta)
+    participant H as Hearth 服务端
+
+    C->>H: POST /v1/auth/aigate/start (challenge)
+    H-->>C: state + authorize_url（或 need_loopback:true）
+    C->>B: 打印并打开 authorize_url
+    B->>E: GET /oauth2.0/authorize（如流扫码完成认证）
+    E-->>B: 302 redirect_uri?code=...&state=...
+    alt 服务端直接回调（默认 / 固定回调域名）
+        B->>H: GET /v1/auth/aigate/callback?code=...&state=...
+        H->>E: POST /oauth2.0/token + GET /oauth2.0/userinfo
+        E-->>H: username + email
+        H-->>B: 中文成功 HTML 页面（写入一次性 grant）
+        C->>H: POST /v1/auth/aigate/poll (state, challenge)
+        H-->>C: status:ready + email
+    else loopback 本地回环中继（HEARTH_AIGATE_REDIRECT_URL=loopback）
+        B->>C: GET http://localhost:<port>/callback?code=...&state=...
+        C->>H: POST /v1/auth/aigate/callback (state, code)
+        H->>E: POST /oauth2.0/token + GET /oauth2.0/userinfo
+        E-->>H: username + email
+        H-->>C: {"email": "..."}（写入一次性 grant）
+    end
+    C->>H: POST /v1/auth/aigate/session (verifier, bootstrap_key)
+    H-->>C: Hearth token 和加密 vault key
+```
+
+### 2.2 兼容模式：ApiGo + `aigate-cli`（仅当客户端设置 `HEARTH_AIGATE_PATH` 时启用）
+
 ```mermaid
 sequenceDiagram
     participant C as Hearth CLI 或 macOS App
     participant A as aigate-cli
-    participant G as 场内个人身份网关
+    participant G as ApiGo (Skill身份鉴权)
+    participant U as UUAP (/session/validate)
     participant H as Hearth 服务端
 
-    C->>A: login -f --qrcode
+    C->>A: login -f --qrcode [-a] [-e BETA|PROD]
     A-->>C: 如流扫码并完成身份确认
-    C->>A: user -p email
-    C->>A: request POST /open-plat/... challenge
-    A->>G: 携带平台个人身份的请求
-    G->>H: POST /v1/auth/aigate/attest
-    H-->>G: 一次性授权 grant
-    G-->>A: 成功
-    C->>H: POST /v1/auth/aigate/session
+    C->>A: request -m POST -p <ApiGo路由> [-e BETA|PROD] challenge
+    A->>G: 携带用户身份的请求
+    G->>H: POST /v1/auth/aigate/attest (Authorization: HS256 JWT)
+    H->>U: POST /session/validate (pToken, sToken, appKey, sign)
+    U-->>H: {code:200, result:{username, name, email}}
+    H-->>G: 写入一次性 grant，返回 {"email": "..."}
+    G-->>A: 成功并返回响应体
+    C->>H: POST /v1/auth/aigate/session (verifier, bootstrap_key)
     H-->>C: Hearth token 和加密 vault key
 ```
 
-`aigate-cli` 负责如流登录和调用已发布的开放平台路径。它不直接访问 Hearth 数据库，也不向 Hearth 提供可伪造的身份头。
-
-场内网关负责校验扫码者身份，并覆盖转发到 Hearth 的受信请求头。Hearth 只信任配置的网关密钥和网关生成的个人身份字段。
-
-Hearth 客户端负责生成随机 challenge、bootstrap key 和设备登录请求。bootstrap key 只用于本次会话返回 vault key 的加密包装。
+Hearth 客户端生成随机 `verifier` 和一次性 `bootstrap_key`，全程只将 `challenge = SHA256(verifier)` 经过认证链路，EAC `secretKey` 绝不离开 Hearth 服务端。
 
 ## 3. 配置
 
-服务端配置网关和 Hearth 之间的共享密钥
+### 3.1 自助开通（仅需 EAC，无需 ApiGo）
+
+1. 在 EAC 注册应用（测试环境 `https://eacbeta.baidu-int.com` 免审批即开；线上 `https://eac.baidu-int.com/app/manage`），获取 `appKey` 和 `secretKey`，并开启「登录认证服务 → SSO 内网统一登录认证服务」。
+2. 在 EAC 应用回调域名白名单中填写 Hearth 服务端域名/IP（对应直接回调 `<server>/v1/auth/aigate/callback`），或若仅允许 `localhost` 则在服务端配置 `HEARTH_AIGATE_REDIRECT_URL=loopback` 自动启用本地回环中继。
+3. *(可选)* 若仍需兼容 `aigate-cli` + ApiGo 通道，可在 ApiGo 自助发布 `Skill身份鉴权` 路由指向 `/v1/auth/aigate/attest`。
+
+### 3.2 服务端环境变量与 `<data>/aigate.env`
+
+可将以下配置写入服务端数据目录的 `<data>/aigate.env`（权限 `0600`，支持 `#` 注释、可选 `export ` 前缀和单双引号包裹），服务端启动时自动加载且进程环境变量优先级高于文件。这样密钥不会出现在 `ps -ef` 中，任意终端执行 `hearth server restart --data <目录>` 也不会丢失扫码登录配置。
 
 ```sh
-export HEARTH_AIGATE_GATEWAY_KEY='<至少 32 个字符的随机值>'
+export HEARTH_AIGATE_APP_KEY='<EAC appKey>'
+export HEARTH_AIGATE_SECRET_KEY='<EAC secretKey>'
+# 可选：PROD（默认，https://uuap.baidu.com）或 BETA（https://itebeta.baidu.com）
+export HEARTH_AIGATE_ENV='PROD'
+# 可选：显式覆盖 EAC/UUAP 基础地址（如 https://uauth.baidu.com 或带 /session/validate 的地址）
+# export HEARTH_AIGATE_UUAP_URL='https://itebeta.baidu.com'
+# 可选：回调模式。留空=自动推导 <publicURL或请求Host>/v1/auth/aigate/callback；
+#       loopback（或 http://localhost / http://127.0.0.1）=客户端本地回环中继；
+#       完整 URL=固定回调地址（若主端口使用客户端已 pin 的自签证书，也可指向 --bootstrap-addr 的 http://<域名>:<端口>/v1/auth/aigate/callback）
+# export HEARTH_AIGATE_REDIRECT_URL='loopback'
+# 可选：独立的身份 vault 根密钥（>=32 字节）；未配置时自动在数据库 server_kv 中生成持久化 32 字节密钥，与 EAC secretKey 解耦
+# export HEARTH_AIGATE_VAULT_KEY='<至少 32 个字符的随机值>'
+# 可选：无 email 的特殊/外包账号回退域名（合成 <username>@<domain>）；留空则拒绝无邮箱账号并返回 403
+# export HEARTH_AIGATE_EMAIL_DOMAIN='uuap.local'
 ```
 
-客户端配置平台发布的个人身份 POST 路径
+身份 vault 包装根密钥与 EAC `secretKey` 彻底解耦：未设置 `HEARTH_AIGATE_VAULT_KEY` 时，服务端在 `server_kv` 表中持久化 `aigate_vault_key`（多实例共享数据库天然一致），因此轮换 EAC `secretKey` 不会影响存量用户的 `enc_vault_key_identity` 解包。
+
+兼容旧静态网关单测/私有代理模式时，也可单独配置 `HEARTH_AIGATE_GATEWAY_KEY`（>= 32 字节），但不可与 `HEARTH_AIGATE_APP_KEY`/`HEARTH_AIGATE_SECRET_KEY` 同时配置。
+
+### 3.3 客户端环境变量
+
+默认 **EAC 直连模式不需要任何环境变量，也不需要安装 `aigate-cli`**：
 
 ```sh
-export HEARTH_AIGATE_PATH='/open-plat/<实际路径>'
+hearth login --aigate --server https://<Hearth服务器>
+hearth setup --aigate --server https://<Hearth服务器>
+# 可选：禁用自动打开浏览器（仅打印链接）
+# export HEARTH_NO_BROWSER=1
 ```
 
-服务端实例必须使用相同的 `HEARTH_AIGATE_GATEWAY_KEY`。这个密钥同时用于验证网关请求和生成场内身份 vault 包装的稳定派生密钥，因此轮换密钥前需要安排账号迁移方案。
+仅在使用可选的 ApiGo + `aigate-cli` 兼容模式时才需要设置 `HEARTH_AIGATE_PATH`（以及可选 `HEARTH_AIGATE_ENV=BETA|PROD`、`HEARTH_AIGATE_DUAL_TICKET=1`）。
 
-macOS App 不保存密码，也不实现扫码控件。App 打开终端执行 `hearth login --aigate`，终端继承 `aigate-cli` 和 `HEARTH_AIGATE_PATH` 的配置。
+macOS App 不保存密码，也不实现扫码控件。App 点击「如流扫码登录」在终端执行 `hearth login --aigate`，未配置 `HEARTH_AIGATE_PATH` 时直接拉起默认浏览器完成 EAC 如流扫码。
 
-## 4. 网关协议
+## 4. 认证协议
 
-### 4.1 身份授权
+### 4.1 EAC OAuth2.0 / OIDC 直连端点（默认）
 
-网关向 Hearth 发起
+1. **`POST /v1/auth/aigate/start`**：提交 `{"challenge":"<64-hex>","loopback_redirect_uri":"<可选>"}`。若服务端为 `loopback` 模式且未传 `loopback_redirect_uri`，返回 `{"need_loopback":true}`；否则生成 32 位 hex `state`（5 分钟 TTL，内存上限保护）并返回 `{"state":"...","authorize_url":"<base>/oauth2.0/authorize?...","expires_in":300}`。
+2. **`GET /v1/auth/aigate/callback`**（浏览器直接回调，返回中文 HTML）与 **`POST /v1/auth/aigate/callback`**（客户端 loopback 中继，返回 `{"email":"..."}`）：原子消费 `state`，服务端以 `client_id` + `client_secret` POST `<base>/oauth2.0/token` 换取 `access_token`/`username`，再以 Bearer `access_token` GET `<base>/oauth2.0/userinfo` 获取 `sub`/`email`，写入 5 分钟一次性 `aigate_grants`。
+3. **`POST /v1/auth/aigate/poll`**：提交 `{"state":"...","challenge":"..."}`（双向绑定校验防窥探），返回 `{"status":"pending"}` 或 `{"status":"ready","email":"..."}`（失败返回 403 并立即清理挂起状态）。
 
-```http
-POST /v1/auth/aigate/attest
-Authorization: Bearer <HEARTH_AIGATE_GATEWAY_KEY>
-X-Hearth-Identity-Type: PERSONAL
-X-Hearth-Subject: <稳定且唯一的个人标识>
-X-Hearth-Email: <已验证的场内邮箱>
-Content-Type: application/json
-```
+### 4.2 ApiGo Skill 身份鉴权 + UUAP `/session/validate`（兼容模式）
 
-```json
-{"challenge":"<64 位十六进制 SHA-256 摘要>"}
-```
-
-Hearth 校验网关密钥、身份类型、邮箱、subject 和 challenge 格式，写入五分钟有效的一次性 grant。成功响应只返回邮箱
-
-```json
-{"email":"user@example.org"}
-```
-
-网关必须丢弃调用者自带的同名身份头，并使用平台认证结果覆盖这些字段。
+ApiGo 验权后向 Hearth `POST /v1/auth/aigate/attest` 携带以 EAC `secretKey` 签发的 HS256 JWT（`Authorization` 头兼容裸 JWT 与 `Bearer <jwt>`），服务端验签后调用 UUAP `/session/validate` 置换 `username`/`email` 并写入 `aigate_grants`，返回 `{"email":"..."}`。
 
 ### 4.2 Hearth 会话
 
@@ -185,28 +232,20 @@ macOS App 在登录过期页面提供两个入口
 
 ## 9. 测试和验收
 
-端到端测试位于 [cmd/hearth/aigate_test.go](../../cmd/hearth/aigate_test.go)。测试使用本地模拟 `/open-plat/test/login` 网关，Hearth 服务端、SQLite、HTTP、加密、CLI 子进程和 vault 均使用真实实现。
+端到端测试位于 [cmd/hearth/aigate_test.go](../../cmd/hearth/aigate_test.go)，包含：
 
-覆盖场景
-
-- 关闭普通注册后首次扫码自动创建账号
-- 新空目录直接扫码解锁身份 vault
-- 同设备扫码续期
-- 一次性安装凭证创建新设备并完成 vault round trip
-- grant 重放失败
-- grant 过期失败
-- subject 变化失败
-- 安装凭证重用失败
-- 非受信网关失败
+- `TestAIGateEACDirectOAuth2`：EAC OAuth2.0 / OIDC 直连模式（服务端直接回调 + `loopback` 本地回环中继、state 校验与防重放、`access_denied` 错误快速返回、无邮箱回退/拒绝、双设备 E2EE vault 解锁）
+- `TestAIGateApiGoUUAP`：ApiGo HS256 JWT + 模拟 UUAP `/session/validate` 字典序 `sign` 校验兼容测试
+- `TestAIGateQRLogin`：旧静态密钥网关兼容测试
 
 本地测试命令
 
 ```sh
-go test ./cmd/hearth -run '^TestAIGateQRLogin$' -count=1 -v
+go test ./cmd/hearth -run 'TestAIGate' -count=1 -v
 swift build --package-path desktop/macos
 ```
 
-当前联调使用模拟网关，因为平台还没有提供 Hearth 专用的真实 `/open-plat/...` 发布路径。接入真实网关时，只需要替换 `HEARTH_AIGATE_PATH` 和网关转发配置。
+测试环境联调只需在 `https://eacbeta.baidu-int.com` 免审批创建应用，服务端配置 `HEARTH_AIGATE_ENV=BETA`、`HEARTH_AIGATE_APP_KEY`、`HEARTH_AIGATE_SECRET_KEY`（按 EAC 白名单选择默认直连回调或 `HEARTH_AIGATE_REDIRECT_URL=loopback`），客户端直接运行 `hearth login --aigate --server ...` 即可完成真实如流扫码闭环。
 
 ## 10. 当前产品决策
 

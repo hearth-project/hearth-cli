@@ -163,20 +163,20 @@ cp /tmp/hearth-app/hearth-menubar-darwin.zip $D/dist/
 
 完整的协议、数据模型、生命周期和验收项见[如流扫码鉴权设计](aigate-auth-design.md)。
 
-场内客户端安装支持 `login -f --qrcode` 的 `aigate-cli`。管理员在开放平台发布一条用于 Hearth 的个人身份 POST 路由，并把实际路径配置到客户端环境变量 `HEARTH_AIGATE_PATH`。例如，部署时将下列占位符换成平台实际分配的路径。
+场内只需在 EAC 自助注册应用（测试环境 `https://eacbeta.baidu-int.com` 免审批即开；线上 `https://eac.baidu-int.com/app/manage`）并开启「登录认证服务 → SSO 内网统一登录认证服务」，即可直连使用 OAuth2.0 / OIDC 完成如流扫码或单点登录，**无需接入 ApiGo 网关，客户端也无需安装 `aigate-cli`**：
 
 ```sh
-export HEARTH_AIGATE_PATH='/open-plat/<实际发布的路径>'
-hearth login --aigate
+# 客户端无需配置任何环境变量，直接扫码/SSO 登录
+hearth login --aigate --server https://<Hearth服务器>
 # 新机器初始化
 hearth setup --aigate --server https://<Hearth服务器>
 ```
 
-配置路径后，普通登录和交互式账号接入默认使用扫码。macOS App 的「如流扫码登录」在终端打开同一流程，因此也要让终端能找到 CLI 和该环境变量。使用主密码入口或 `--aigate=false` 可选择原登录方式。
+终端会打印授权链接并在本机图形环境下自动打开默认浏览器（远程 SSH 终端可直接点击链接在本地浏览器完成扫码；设置 `HEARTH_NO_BROWSER=1` 可禁止自动打开浏览器）。macOS App 的「如流扫码登录」在终端打开同一流程。使用主密码入口或 `--aigate=false` 可选择原主密码登录。
 
-**网关和服务端的接入约定**
+**服务端配置与接入约定**
 
-1. 为网关的受信任后端和 Hearth 服务进程配置同一个高熵随机密钥（至少 32 个字符）。在 Hearth 服务端使用 `HEARTH_AIGATE_GATEWAY_KEY`，各实例使用相同值。仅配置密钥的服务端开启这组 API。
-2. 网关验证调用者为已认证的个人后，通过 HTTPS 将客户端的 JSON 请求体 `{"challenge":"<64位十六进制摘要>"}` 转发至 `POST /v1/auth/aigate/attest`。网关须覆盖下游的 `Authorization: Bearer <后端密钥>`、`X-Hearth-Identity-Type: PERSONAL`、`X-Hearth-Subject: <稳定且唯一的个人标识>` 和 `X-Hearth-Email: <已验证的账号邮箱>`。这些是 Hearth 定义的后端字段，由网关或受信任的适配服务从平台验证结果生成。调用者自带的同名标头一律丢弃。成功返回 HTTP 200。
-3. 客户端通过 Hearth 连接向 `POST /v1/auth/aigate/session` 提交原始随机值。服务端要求本次扫码身份与 Hearth 账号一致，成功兑换后立即消费授权，有效期五分钟。首次扫码会用本机生成的一次性 bootstrap key 创建账号和本地 vault。已有 Hearth 账号首次绑定场内身份时，需要主密码、已授权的一次性安装凭证或本机有效的完整设备会话。已有绑定的完整设备可以扫码续期。
-4. 新设备通过主密码或已登录设备提供的一次性安装凭证解锁原有 vault。安装凭证可配合 `hearth setup --aigate --token …` 使用。可信的场内个人身份首次扫码时会自动创建 Hearth 账号，因此可以关闭普通注册入口。普通密码注册仍可按服务器注册策略使用。
+1. 在 Hearth 服务端配置 EAC 应用凭证：`HEARTH_AIGATE_APP_KEY` 和 `HEARTH_AIGATE_SECRET_KEY`，按需设置 `HEARTH_AIGATE_ENV=PROD|BETA`（默认 `PROD` 对应 `https://uuap.baidu.com`，`BETA` 对应 `https://itebeta.baidu.com`，亦可用 `HEARTH_AIGATE_UUAP_URL` 显式覆盖）。推荐将这些 `HEARTH_AIGATE_*` 键值写入服务端数据目录的 `<data>/aigate.env`（权限 `0600`，支持 `#` 注释、可选 `export ` 前缀与单双引号包裹），服务端启动时会自动加载且仅在进程环境变量未设置时生效（进程环境变量优先级高于文件）；这样既不会让密钥出现在 `ps -ef` 命令行中，也能保证在任意终端执行 `hearth server restart --data <目录>` 时不丢失扫码登录配置。
+2. 回调地址由 `HEARTH_AIGATE_REDIRECT_URL` 控制：留空（默认）时自动推导 `<--public-url 或请求 Host>/v1/auth/aigate/callback`（适用于 EAC 应用配置了服务端域名或 IP）；若主端口使用客户端已 pin 的自签名证书并开启了 `--bootstrap-addr` 明文 HTTP 端口，该 HTTP 端口也会同步挂载 `GET /v1/auth/aigate/callback`（仅接收一次性 `code`/`state` 并返回静态结果页，不下发任何会话或密钥，`/start`、`/poll`、`/session` 仍走主 HTTPS 端口），可将 `HEARTH_AIGATE_REDIRECT_URL` 指向 `http://<域名>:<bootstrap端口>/v1/auth/aigate/callback` 以避免浏览器自签证书拦截且无需重签主证书；若 EAC 回调仅允许 `localhost`，设为 `HEARTH_AIGATE_REDIRECT_URL=loopback` 即可自动启用客户端本地回环回调中继（`client_secret` 仍仅保存在服务端）；也可指定其他完整固定回调 URL。
+3. 身份 vault 包装根密钥与 EAC `secretKey` 独立：可选配置 `HEARTH_AIGATE_VAULT_KEY`（至少 32 字节），未配置时服务端自动在 `server_kv` 表中持久化 `aigate_vault_key`，轮换 EAC `secretKey` 不会影响存量用户解包 vault。无企业邮箱的特殊/外包账号默认返回 `403`，如需回退为 `<username>@<domain>` 可配置 `HEARTH_AIGATE_EMAIL_DOMAIN`。
+4. 认证完成后服务端写入 5 分钟有效的一次性 grant，客户端向 `POST /v1/auth/aigate/session` 提交原始随机 `verifier` 兑换会话与加密 vault key。可信个人身份首次扫码时自动创建 Hearth 账号，因此可以关闭普通注册入口（`--registration closed`）；普通密码注册与一次性安装凭证仍按原流程工作。如需兼容既有 ApiGo + `aigate-cli` 通道，在客户端额外设置 `HEARTH_AIGATE_PATH` 即可。

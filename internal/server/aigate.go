@@ -1,37 +1,231 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/mail"
+	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/crypto"
 )
 
-// The ingress authenticates the caller and overwrites these headers. Its
-// backend credential must never be distributed to an end user or Skill.
-func (s *Server) aigateAttest(w http.ResponseWriter, r *http.Request) {
-	if !hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.AIGateGatewayKey)) || r.Header.Get("X-Hearth-Identity-Type") != "PERSONAL" {
-		writeErr(w, 403, "trusted personal gateway required")
-		return
+const (
+	defaultUUAPProdURL       = "https://uuap.baidu.com/session/validate"
+	defaultUUAPBetaURL       = "https://itebeta.baidu.com/session/validate"
+	aigateJWTClockSkew int64 = 30
+)
+
+func (s *Server) aigateApiGoEnabled() bool {
+	return s.cfg.AIGateAppKey != "" && s.cfg.AIGateSecretKey != ""
+}
+
+func (s *Server) aigateEnabled() bool {
+	return s.aigateApiGoEnabled() || s.cfg.AIGateGatewayKey != ""
+}
+
+type aigateJWTClaims struct {
+	PToken     string `json:"pToken"`
+	SToken     string `json:"sToken"`
+	Iss        string `json:"iss"`
+	FromAppKey string `json:"fromAppKey"`
+	Exp        int64  `json:"exp"`
+	Iat        int64  `json:"iat"`
+}
+
+type uuapUser struct {
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+}
+
+func validAIGateEmail(email string) bool {
+	if email == "" || len(email) > 254 {
+		return false
 	}
-	email := normEmail(r.Header.Get("X-Hearth-Email"))
-	subject := strings.TrimSpace(r.Header.Get("X-Hearth-Subject"))
 	addr, err := mail.ParseAddress(email)
-	if err != nil || addr.Address != email || len(email) > 254 || subject == "" || len(subject) > 256 {
-		writeErr(w, 400, "invalid gateway identity")
+	return err == nil && addr.Address == email
+}
+
+func verifyApiGoJWT(authHeader, secretKey string, now int64) (*aigateJWTClaims, error) {
+	raw := strings.TrimSpace(authHeader)
+	if len(raw) >= 7 && strings.EqualFold(raw[:7], "Bearer ") {
+		raw = strings.TrimSpace(raw[7:])
+	}
+	if raw == "" {
+		return nil, errors.New("missing authorization token")
+	}
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+		return nil, errors.New("malformed JWT")
+	}
+	hdrBytes, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return nil, errors.New("invalid JWT header encoding")
+	}
+	var hdr struct {
+		Alg string `json:"alg"`
+	}
+	if err := json.Unmarshal(hdrBytes, &hdr); err != nil || hdr.Alg != "HS256" {
+		return nil, errors.New("unsupported JWT algorithm")
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, errors.New("invalid JWT signature encoding")
+	}
+	mac := hmac.New(sha256.New, []byte(secretKey))
+	mac.Write([]byte(parts[0]))
+	mac.Write([]byte("."))
+	mac.Write([]byte(parts[1]))
+	if !hmac.Equal(sig, mac.Sum(nil)) {
+		return nil, errors.New("invalid JWT signature")
+	}
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, errors.New("invalid JWT payload encoding")
+	}
+	var claims aigateJWTClaims
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		return nil, errors.New("invalid JWT claims")
+	}
+	if claims.Iss != "uuap" {
+		return nil, errors.New("unexpected JWT issuer")
+	}
+	if strings.TrimSpace(claims.PToken) == "" || strings.TrimSpace(claims.SToken) == "" {
+		return nil, errors.New("missing UUAP tokens in JWT")
+	}
+	if claims.Exp <= 0 || now > claims.Exp+aigateJWTClockSkew {
+		return nil, errors.New("JWT expired")
+	}
+	if claims.Iat > 0 && claims.Iat > now+aigateJWTClockSkew {
+		return nil, errors.New("JWT issued in the future")
+	}
+	return &claims, nil
+}
+
+func uuapValidateSign(params map[string]string, secretKey string) string {
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		if k == "sign" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(params[k])
+	}
+	b.WriteString(secretKey)
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Server) validateUUAPSession(ctx context.Context, pToken, sToken string) (*uuapUser, error) {
+	params := map[string]string{
+		"apiToken":  "true",
+		"appKey":    s.cfg.AIGateAppKey,
+		"pToken":    pToken,
+		"sRandom":   hex.EncodeToString(crypto.RandomBytes(16)),
+		"sToken":    sToken,
+		"timestamp": strconv.FormatInt(s.now(), 10),
+	}
+	sign := uuapValidateSign(params, s.cfg.AIGateSecretKey)
+	form := url.Values{}
+	for k, v := range params {
+		form.Set(k, v)
+	}
+	form.Set("sign", sign)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.aigateUUAPURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := s.uuapClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("UUAP validate HTTP %d", resp.StatusCode)
+	}
+	var out struct {
+		Code   int       `json:"code"`
+		Result *uuapUser `json:"result"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&out); err != nil {
+		return nil, err
+	}
+	if out.Code != 200 || out.Result == nil || strings.TrimSpace(out.Result.Username) == "" {
+		return nil, fmt.Errorf("UUAP validate code=%d", out.Code)
+	}
+	return out.Result, nil
+}
+
+func (s *Server) verifyAIGateIdentity(r *http.Request) (subject, email string, status int, msg string) {
+	if s.aigateApiGoEnabled() {
+		claims, err := verifyApiGoJWT(r.Header.Get("Authorization"), s.cfg.AIGateSecretKey, s.now())
+		if err != nil {
+			return "", "", http.StatusForbidden, "trusted personal gateway required"
+		}
+		u, err := s.validateUUAPSession(r.Context(), claims.PToken, claims.SToken)
+		if err != nil {
+			return "", "", http.StatusForbidden, "UUAP session validation failed"
+		}
+		subject = strings.ToLower(strings.TrimSpace(u.Username))
+		if subject == "" || len(subject) > 256 {
+			return "", "", http.StatusForbidden, "invalid UUAP account identity"
+		}
+		email = normEmail(u.Email)
+		if !validAIGateEmail(email) {
+			if s.cfg.AIGateEmailDomain == "" {
+				return "", "", http.StatusForbidden, "UUAP account has no verified email"
+			}
+			email = normEmail(subject + "@" + s.cfg.AIGateEmailDomain)
+			if !validAIGateEmail(email) {
+				return "", "", http.StatusForbidden, "invalid UUAP account identity"
+			}
+		}
+		return subject, email, 0, ""
+	}
+	if !hmac.Equal([]byte(r.Header.Get("Authorization")), []byte("Bearer "+s.cfg.AIGateGatewayKey)) || r.Header.Get("X-Hearth-Identity-Type") != "PERSONAL" {
+		return "", "", http.StatusForbidden, "trusted personal gateway required"
+	}
+	email = normEmail(r.Header.Get("X-Hearth-Email"))
+	subject = strings.TrimSpace(r.Header.Get("X-Hearth-Subject"))
+	if !validAIGateEmail(email) || subject == "" || len(subject) > 256 {
+		return "", "", http.StatusBadRequest, "invalid gateway identity"
+	}
+	return subject, email, 0, ""
+}
+
+// The ingress authenticates the caller via ApiGo Skill auth (HS256 JWT +
+// UUAP /session/validate) or legacy shared-key headers.
+func (s *Server) aigateAttest(w http.ResponseWriter, r *http.Request) {
+	subject, email, status, msg := s.verifyAIGateIdentity(r)
+	if status != 0 {
+		writeErr(w, status, msg)
 		return
 	}
 	var q struct {
 		Challenge string `json:"challenge"`
 	}
-	if !readJSON(w, r, &q) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := json.NewDecoder(r.Body).Decode(&q); err != nil {
+		writeErr(w, 400, "invalid JSON body")
 		return
 	}
 	b, err := hex.DecodeString(q.Challenge)
@@ -203,7 +397,7 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) aigateIdentityKey(subject string) []byte {
-	return crypto.HKDF([]byte(s.cfg.AIGateGatewayKey), "hearth-aigate-identity/"+subject)
+	return crypto.HKDF(s.aigateVaultKey, "hearth-aigate-identity/"+subject)
 }
 
 func (s *Server) rewrapAIGateVault(identityWrapped []byte, subject string, bootstrapKey []byte) ([]byte, error) {

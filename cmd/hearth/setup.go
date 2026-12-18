@@ -58,7 +58,7 @@ func setupCmd() *cobra.Command {
 				if prepErr := prepareServer(server, caCert, insecure); prepErr != nil {
 					return prepErr
 				}
-				scanned, scanErr := client.ScanAIGate(cmd.Context(), email)
+				scanned, scanErr := client.ScanAIGateForServer(cmd.Context(), home, server, email)
 				if scanErr != nil {
 					return scanErr
 				}
@@ -454,7 +454,7 @@ func setupCmd() *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "scan with Ruliu using the configured AIGate personal gateway")
+	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "sign in with Ruliu/EAC (direct OAuth2 by default; uses aigate-cli when HEARTH_AIGATE_PATH is set)")
 	c.Flags().StringVar(&server, "server", "", "server URL (default: this login's, $HEARTH_SERVER, or the server hearth was installed from)")
 	c.Flags().StringVar(&email, "email", "", "account email (default: this machine's local identity, as hearth login)")
 	c.Flags().StringVar(&device, "device", "", "device name (default: hostname)")

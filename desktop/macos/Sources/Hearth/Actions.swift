@@ -17,7 +17,16 @@ enum Actions {
         guard let bin = HearthCLI.binary else { return "没有找到 hearth 命令" }
         let quoted = "'" + bin.replacingOccurrences(of: "'", with: "'\\''") + "'"
         let login = aigate ? "login --aigate" : "login --aigate=false"
-        let script = "#!/bin/zsh\nrm -- \"$0\"\nclear\n\(quoted) \(login)\necho\nread -k 1 '?按任意键关闭…'\nexit\n"
+        var envFallback = ""
+        if aigate {
+            for key in ["HEARTH_SERVER", "HEARTH_AIGATE_PATH", "HEARTH_AIGATE_ENV", "HEARTH_AIGATE_DUAL_TICKET"] {
+                if let val = ProcessInfo.processInfo.environment[key], !val.isEmpty {
+                    let qVal = "'" + val.replacingOccurrences(of: "'", with: "'\\''") + "'"
+                    envFallback += "if [ -z \"${\(key):-}\" ]; then export \(key)=\(qVal); fi\n"
+                }
+            }
+        }
+        let script = "#!/bin/zsh\nrm -- \"$0\"\nclear\n\(envFallback)\(quoted) \(login)\necho\nread -k 1 '?按任意键关闭…'\nexit\n"
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("hearth-login-\(UUID().uuidString).command")
         do {
             try script.write(to: url, atomically: true, encoding: .utf8)

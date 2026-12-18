@@ -323,7 +323,7 @@ func loginCmd() *cobra.Command {
 		Use:   "login",
 		Short: "Log in and register this machine as a device",
 		Long: "Logs in with the account this machine already knows: an existing login, $HEARTH_IDENTITY, or\n" +
-			"global git user.email for --email. Configure HEARTH_AIGATE_PATH for Ruliu QR login; pass --switch to replace another account.",
+			"global git user.email for --email. Pass --aigate for Ruliu/EAC login (direct OAuth2 by default, or aigate-cli when HEARTH_AIGATE_PATH is set); pass --switch to replace another account.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home := client.Home()
 			cfg, cfgErr := client.LoadConfig(home)
@@ -340,7 +340,7 @@ func loginCmd() *cobra.Command {
 				return err
 			}
 			if aigate {
-				scan, err := client.ScanAIGate(cmd.Context(), email)
+				scan, err := client.ScanAIGateForServer(cmd.Context(), home, server, email)
 				if err != nil {
 					return err
 				}
@@ -406,7 +406,7 @@ func loginCmd() *cobra.Command {
 	c.Flags().StringVar(&device, "device", "", "device name (default: hostname)")
 	c.Flags().StringVar(&caCert, "ca-cert", "", "PEM certificate to trust for a self-signed server")
 	c.Flags().BoolVar(&insecure, "insecure", false, "allow plain HTTP to a non-loopback server")
-	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "scan with Ruliu using the configured AIGate personal gateway")
+	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "sign in with Ruliu/EAC (direct OAuth2 by default; uses aigate-cli when HEARTH_AIGATE_PATH is set)")
 	c.Flags().BoolVar(&switchLogin, "switch", false, "replace an existing login to another account or server")
 	return c
 }

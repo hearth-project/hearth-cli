@@ -83,9 +83,15 @@ func (s *Server) routes() {
 	m.HandleFunc("DELETE /v1/intents/{id}", s.authed(s.handleDoneIntent))
 	m.HandleFunc("POST /v1/devices/self/offline", s.authedWorkerOK(s.handleDeviceOffline))
 
-	if s.cfg.AIGateGatewayKey != "" {
+	if s.aigateEnabled() {
 		m.HandleFunc("POST /v1/auth/aigate/attest", s.aigateAttest)
 		m.HandleFunc("POST /v1/auth/aigate/session", s.limited(s.aigateSession))
+	}
+	if s.aigateApiGoEnabled() {
+		m.HandleFunc("POST /v1/auth/aigate/start", s.limited(s.aigateOAuthStart))
+		m.HandleFunc("GET /v1/auth/aigate/callback", s.limited(s.aigateOAuthCallbackGet))
+		m.HandleFunc("POST /v1/auth/aigate/callback", s.limited(s.aigateOAuthCallbackPost))
+		m.HandleFunc("POST /v1/auth/aigate/poll", s.enrollLimited(s.aigateOAuthPoll))
 	}
 	s.teamRoutes(m)
 	s.teamRepoRoutes(m)
