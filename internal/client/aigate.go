@@ -26,6 +26,31 @@ import (
 // produces an authorize URL (used by tests to drive the browser callback).
 var AIGateAuthURLHandler func(authorizeURL string)
 
+var (
+	// ErrAIGateExpired indicates the EAC QR/OAuth login expired before completion.
+	ErrAIGateExpired = errors.New("EAC login timed out")
+	// ErrAIGatePasswordExhausted indicates master password unlock exceeded its retry budget.
+	ErrAIGatePasswordExhausted = errors.New("master password attempts exhausted")
+)
+
+// AIGateScanOptions customizes EAC / AIGate scanning (e.g. for --ui-stdio).
+type AIGateScanOptions struct {
+	NoBrowser   bool
+	Quiet       bool // suppress human-readable stderr prompts
+	ForceEAC    bool // always use direct EAC OAuth2 flow even if HEARTH_AIGATE_PATH is set
+	OnAuthorize func(authorizeURL string, expiresIn int)
+}
+
+// AIGateLoginOptions customizes vault unlock and login behavior (e.g. for --ui-stdio).
+type AIGateLoginOptions struct {
+	Quiet           bool
+	IgnoreEnvPass   bool
+	MaxAttempts     int // default 3
+	OnNeedPassword  func(email string)
+	OnPasswordError func(err error, empty bool, retriesLeft int)
+	Password        func() ([]byte, error)
+}
+
 // AIGateScan is local to one login attempt. Only the digest of verifier
 // travels through the gateway. The server checks the attested email again.
 type AIGateScan struct {
@@ -107,12 +132,19 @@ func openBrowserURL(rawURL string) {
 	_ = cmd.Start()
 }
 
-func notifyAIGateAuthorizeURL(authorizeURL string) {
-	fmt.Fprintf(os.Stderr, "Open this URL in your browser to sign in with Ruliu / EAC:\n  %s\nWaiting for authentication...\n", authorizeURL)
+func notifyAIGateAuthorizeURL(authorizeURL string, expiresIn int, opts AIGateScanOptions) {
+	if !opts.Quiet {
+		fmt.Fprintf(os.Stderr, "Open this URL in your browser to sign in with Ruliu / EAC:\n  %s\nWaiting for authentication...\n", authorizeURL)
+	}
+	if opts.OnAuthorize != nil {
+		opts.OnAuthorize(authorizeURL, expiresIn)
+	}
 	if AIGateAuthURLHandler != nil {
 		AIGateAuthURLHandler(authorizeURL)
 	}
-	openBrowserURL(authorizeURL)
+	if !opts.NoBrowser {
+		openBrowserURL(authorizeURL)
+	}
 }
 
 func ScanAIGate(ctx context.Context, expected string) (*AIGateScan, error) {
@@ -120,10 +152,14 @@ func ScanAIGate(ctx context.Context, expected string) (*AIGateScan, error) {
 }
 
 func ScanAIGateForServer(ctx context.Context, home, server, expected string) (*AIGateScan, error) {
-	if strings.TrimSpace(os.Getenv("HEARTH_AIGATE_PATH")) != "" {
+	return ScanAIGateWithOptions(ctx, home, server, expected, AIGateScanOptions{})
+}
+
+func ScanAIGateWithOptions(ctx context.Context, home, server, expected string, opts AIGateScanOptions) (*AIGateScan, error) {
+	if !opts.ForceEAC && strings.TrimSpace(os.Getenv("HEARTH_AIGATE_PATH")) != "" {
 		return scanAIGateCLI(ctx, expected)
 	}
-	return scanAIGateEAC(ctx, home, server, expected)
+	return scanAIGateEAC(ctx, home, server, expected, opts)
 }
 
 type loopbackCallbackResult struct {
@@ -141,9 +177,10 @@ func writeLoopbackHTML(w http.ResponseWriter, status int, title, body string) {
 		html.EscapeString(title), html.EscapeString(title), html.EscapeString(body))
 }
 
-func scanAIGateEAC(ctx context.Context, home, server, expected string) (*AIGateScan, error) {
+func scanAIGateEAC(ctx context.Context, home, server, expected string, opts AIGateScanOptions) (*AIGateScan, error) {
+	server = strings.TrimSpace(server)
 	if server == "" {
-		server = DefaultServer(home)
+		server = strings.TrimSpace(DefaultServer(home))
 	}
 	if server == "" {
 		return nil, errors.New("which server? pass --server <url>")
@@ -170,17 +207,18 @@ func scanAIGateEAC(ctx context.Context, home, server, expected string) (*AIGateS
 	}
 
 	if startResp.NeedLoopback {
-		return scanAIGateEACLoopback(ctx, a, verifier, challenge, expected)
+		return scanAIGateEACLoopback(ctx, a, verifier, challenge, expected, opts)
 	}
 	if startResp.State == "" || startResp.AuthorizeURL == "" {
 		return nil, errors.New("invalid EAC start response from server")
 	}
 
-	ttl := time.Duration(startResp.ExpiresIn) * time.Second
-	if ttl <= 0 {
-		ttl = 5 * time.Minute
+	expiresIn := startResp.ExpiresIn
+	if expiresIn <= 0 {
+		expiresIn = 300
 	}
-	notifyAIGateAuthorizeURL(startResp.AuthorizeURL)
+	ttl := time.Duration(expiresIn) * time.Second
+	notifyAIGateAuthorizeURL(startResp.AuthorizeURL, expiresIn, opts)
 
 	deadline := time.NewTimer(ttl)
 	defer deadline.Stop()
@@ -190,7 +228,7 @@ func scanAIGateEAC(ctx context.Context, home, server, expected string) (*AIGateS
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-deadline.C:
-			return nil, errors.New("EAC login timed out")
+			return nil, ErrAIGateExpired
 		case <-time.After(interval):
 		}
 		if interval < time.Second {
@@ -199,6 +237,9 @@ func scanAIGateEAC(ctx context.Context, home, server, expected string) (*AIGateS
 		var pollResp api.AIGatePollResponse
 		_, err := a.do("POST", "/v1/auth/aigate/poll", api.AIGatePollRequest{State: startResp.State, Challenge: challenge}, nil, nil, &pollResp)
 		if err != nil {
+			if StatusOf(err) == 403 && strings.Contains(strings.ToLower(err.Error()), "expired") {
+				return nil, fmt.Errorf("%w: %w", ErrAIGateExpired, err)
+			}
 			return nil, err
 		}
 		if pollResp.Status == "ready" {
@@ -214,7 +255,7 @@ func scanAIGateEAC(ctx context.Context, home, server, expected string) (*AIGateS
 	}
 }
 
-func scanAIGateEACLoopback(ctx context.Context, a *API, verifier, challenge, expected string) (*AIGateScan, error) {
+func scanAIGateEACLoopback(ctx context.Context, a *API, verifier, challenge, expected string, opts AIGateScanOptions) (*AIGateScan, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen loopback callback: %w", err)
@@ -266,11 +307,12 @@ func scanAIGateEACLoopback(ctx context.Context, a *API, verifier, challenge, exp
 		return nil, errors.New("invalid EAC loopback start response from server")
 	}
 
-	ttl := time.Duration(startResp.ExpiresIn) * time.Second
-	if ttl <= 0 {
-		ttl = 5 * time.Minute
+	expiresIn := startResp.ExpiresIn
+	if expiresIn <= 0 {
+		expiresIn = 300
 	}
-	notifyAIGateAuthorizeURL(startResp.AuthorizeURL)
+	ttl := time.Duration(expiresIn) * time.Second
+	notifyAIGateAuthorizeURL(startResp.AuthorizeURL, expiresIn, opts)
 
 	timer := time.NewTimer(ttl)
 	defer timer.Stop()
@@ -279,7 +321,7 @@ func scanAIGateEACLoopback(ctx context.Context, a *API, verifier, challenge, exp
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-timer.C:
-		return nil, errors.New("EAC login timed out")
+		return nil, ErrAIGateExpired
 	case cb = <-cbCh:
 	}
 
@@ -382,6 +424,17 @@ func scanAIGateCLI(ctx context.Context, expected string) (*AIGateScan, error) {
 }
 
 func (s *AIGateScan) Login(home, server, device, install string, password func() ([]byte, error)) (*Config, error) {
+	return s.LoginWithOptions(home, server, device, install, AIGateLoginOptions{Password: password})
+}
+
+func (s *AIGateScan) LoginWithOptions(home, server, device, install string, opts AIGateLoginOptions) (*Config, error) {
+	server = strings.TrimSpace(server)
+	if server == "" {
+		server = strings.TrimSpace(DefaultServer(home))
+	}
+	if server == "" {
+		return nil, errors.New("which server? pass --server <url>")
+	}
 	if err := adoptCA(home); err != nil {
 		return nil, err
 	}
@@ -469,14 +522,22 @@ func (s *AIGateScan) Login(home, server, device, install string, password func()
 		if err != nil {
 			return nil, err
 		}
-		const maxAttempts = 3
-		attempts := maxAttempts
-		if os.Getenv("HEARTH_PASSWORD") != "" {
+		attempts := opts.MaxAttempts
+		if attempts <= 0 {
+			attempts = 3
+		}
+		if !opts.IgnoreEnvPass && os.Getenv("HEARTH_PASSWORD") != "" {
 			attempts = 1
+		}
+		if opts.OnNeedPassword != nil {
+			opts.OnNeedPassword(s.Email)
 		}
 		var lastErr error
 		for attempt := 1; attempt <= attempts; attempt++ {
-			pw, err := password()
+			if opts.Password == nil {
+				return nil, errors.New("master password prompt unavailable")
+			}
+			pw, err := opts.Password()
 			if err != nil {
 				if lastErr != nil {
 					return nil, lastErr
@@ -486,8 +547,15 @@ func (s *AIGateScan) Login(home, server, device, install string, password func()
 			if len(pw) == 0 {
 				lastErr = errors.New("master password cannot be empty")
 				if attempt < attempts {
-					fmt.Fprintf(os.Stderr, "Master password cannot be empty. Please try again (%s).\n", remainingAttemptsText(attempts-attempt))
+					if opts.OnPasswordError != nil {
+						opts.OnPasswordError(lastErr, true, attempts-attempt)
+					} else if !opts.Quiet {
+						fmt.Fprintf(os.Stderr, "Master password cannot be empty. Please try again (%s).\n", remainingAttemptsText(attempts-attempt))
+					}
 					continue
+				}
+				if opts.OnPasswordError != nil {
+					return nil, fmt.Errorf("%w: %v", ErrAIGatePasswordExhausted, lastErr)
 				}
 				return nil, lastErr
 			}
@@ -505,8 +573,15 @@ func (s *AIGateScan) Login(home, server, device, install string, password func()
 			if StatusOf(err) == 401 {
 				lastErr = err
 				if attempt < attempts {
-					fmt.Fprintf(os.Stderr, "Incorrect Hearth master password. Please try again (%s).\n", remainingAttemptsText(attempts-attempt))
+					if opts.OnPasswordError != nil {
+						opts.OnPasswordError(err, false, attempts-attempt)
+					} else if !opts.Quiet {
+						fmt.Fprintf(os.Stderr, "Incorrect Hearth master password. Please try again (%s).\n", remainingAttemptsText(attempts-attempt))
+					}
 					continue
+				}
+				if opts.OnPasswordError != nil {
+					return nil, fmt.Errorf("%w: %w", ErrAIGatePasswordExhausted, err)
 				}
 				return nil, err
 			}

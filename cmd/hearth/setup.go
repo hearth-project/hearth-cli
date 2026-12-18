@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -37,7 +38,7 @@ func setupCmd() *cobra.Command {
 			defer func() { out.close(setupErr) }()
 			out.line("version", version)
 			if server == "" {
-				if server = client.DefaultServer(home); server == "" {
+				if server = strings.TrimSpace(client.DefaultServer(home)); server == "" {
 					return errors.New("which server? pass --server <url> (the address your admin gave you, as in the install command)")
 				}
 			}
@@ -310,6 +311,7 @@ func setupCmd() *cobra.Command {
 				return err
 			}
 
+			rememberServerURL(home, cfg.Server)
 			client.RememberSetupWorkspace(home, cfg)
 
 			e, err := engine()
@@ -847,4 +849,61 @@ func thisAlias(e *client.Engine) string {
 		}
 	}
 	return client.MachineAlias(e.Cfg.DeviceName, factsMap())
+}
+
+// rememberServerURL persists the server URL in <home>/server-url so a later
+// zero-argument `hearth login` after `hearth logout` can still locate the server.
+func rememberServerURL(home, server string) {
+	s := strings.TrimSpace(server)
+	if home == "" || s == "" {
+		return
+	}
+	_ = os.MkdirAll(home, 0o700)
+	_ = os.WriteFile(filepath.Join(home, "server-url"), []byte(s+"\n"), 0o600)
+}
+
+// startDaemonForHome starts the background sync daemon for home without writing
+// to stdout (overridden in unit tests).
+var startDaemonForHome = func(home string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	_, err = client.StartDaemon(home, exe)
+	if errors.Is(err, client.ErrDaemonRunning) {
+		return nil
+	}
+	return err
+}
+
+// recoverAfterLogin best-effort restores machine connectivity right after a
+// fresh login: publishes this device's SSH key, starts the background daemon,
+// ensures local sshd (when enabled), and refreshes ~/.ssh/config. All warnings
+// go to warn (stderr) and never block login success or pollute stdout.
+func recoverAfterLogin(home string, warn io.Writer) {
+	if warn == nil {
+		warn = io.Discard
+	}
+	e, err := client.NewEngine(home)
+	if err != nil {
+		fmt.Fprintf(warn, "warning: post-login engine init: %v\n", err)
+		return
+	}
+	if _, err := e.PublishDeviceKey(); err != nil {
+		fmt.Fprintf(warn, "warning: post-login ssh key publish: %v\n", err)
+	}
+	if err := startDaemonForHome(home); err != nil {
+		fmt.Fprintf(warn, "warning: post-login daemon start: %v\n", err)
+	}
+	if client.SSHOn(home) {
+		if _, err := client.EnsureIdentityRC(e.Home, e.Cfg.Email); err != nil {
+			fmt.Fprintf(warn, "warning: post-login identity block: %v\n", err)
+		}
+		if _, err := e.EnsureSSHD(); err != nil {
+			fmt.Fprintf(warn, "warning: post-login sshd: %v\n", err)
+		}
+	}
+	if _, _, err := writeSSHConfig(e, false); err != nil {
+		fmt.Fprintf(warn, "warning: post-login ssh config: %v\n", err)
+	}
 }
