@@ -11,6 +11,7 @@ struct MenuView: View {
 
     @State var expanded: String? = nil
     @StateObject private var note = MenuNote()
+    @StateObject private var loginController = QRLoginController()
     @State private var copyError: String?
     @State private var copying = false
     @State private var confirmUpdate = false
@@ -24,6 +25,33 @@ struct MenuView: View {
     @State var listHeight: CGFloat = 0
 
     var body: some View {
+        Group {
+            if store.loginExpired {
+                QRLoginView(
+                    controller: snapshot ? QRLoginController.previewQR() : loginController,
+                    autoStart: !snapshot,
+                    showQuitAction: true,
+                    onLoginSuccess: {
+                        Task { await store.refresh() }
+                    }
+                )
+            } else {
+                authenticatedBody
+            }
+        }
+        .background(snapshot || reduceTransparency ? AnyView(Theme.menuBackground) : AnyView(Color.clear))
+        .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
+        .onChange(of: store.loginExpired) { expired in
+            if !expired {
+                loginController.stop()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            if store.loginExpired || store.error != nil { Task { await store.refresh() } }
+        }
+    }
+
+    private var authenticatedBody: some View {
         VStack(spacing: 0) {
             header
             updateStatus
@@ -32,18 +60,13 @@ struct MenuView: View {
             if let copyError {
                 HStack {
                     Text(copyError).font(.caption).foregroundStyle(Theme.bad)
-                    Button("重试", action: copyInstallCommand).disabled(copying || store.loginExpired)
+                    Button("重试", action: copyInstallCommand).disabled(copying)
                     Button("关闭") { self.copyError = nil }
                 }.padding(8)
             }
             footer
         }
         .frame(width: 384)
-        .background(snapshot || reduceTransparency ? AnyView(Theme.menuBackground) : AnyView(Color.clear))
-        .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow))
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            if store.loginExpired || store.error != nil { Task { await store.refresh() } }
-        }
     }
 
     @ViewBuilder private var updateStatus: some View {
@@ -151,27 +174,7 @@ struct MenuView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if store.loginExpired {
-            VStack(spacing: 10) {
-                Image(systemName: "person.crop.circle.badge.exclamationmark")
-                    .font(.system(size: 26)).foregroundStyle(Theme.warn)
-                Text("登录已过期").font(.system(size: 13, weight: .semibold))
-                Text("重新登录后才能查看机器。选择如流扫码或输入主密码。")
-                    .font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("如流扫码登录") {
-                    showNote(Actions.loginInTerminal(aigate: true))
-                    Task { await store.waitForLogin() }
-                }
-                Button("主密码登录") {
-                    showNote(Actions.loginInTerminal())
-                    Task { await store.waitForLogin() }
-                }
-                .modifier(PrimaryButton())
-                .controlSize(.large)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 24).padding(.vertical, 26)
-        } else if let err = store.error, store.list == nil {
+        if let err = store.error, store.list == nil {
             VStack(spacing: 8) {
                 Image(systemName: "exclamationmark.triangle").font(.system(size: 20)).foregroundStyle(Theme.warn)
                 Text(err).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
