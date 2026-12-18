@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -23,6 +24,7 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/client"
 	"github.com/hearth-project/hearth-cli/internal/crypto"
 	"github.com/hearth-project/hearth-cli/internal/server"
+	_ "modernc.org/sqlite"
 )
 
 // Run the same command the macOS login button launches. Only the external
@@ -1173,5 +1175,436 @@ func TestAIGateBootstrapCallbackEndToEnd(t *testing.T) {
 	cfg, err := client.LoadConfig(dev)
 	if err != nil || cfg.Email != userEmail {
 		t.Fatalf("expected logged in as %s, got cfg=%+v err=%v", userEmail, cfg, err)
+	}
+}
+
+func TestAIGateLegacyPasswordVaultEnroll(t *testing.T) {
+	const (
+		appKey    = "legacy-eac-app"
+		secretKey = "legacy-eac-secret"
+	)
+
+	origKDF := client.KDF
+	client.KDF = crypto.KDFParams{Time: 1, MemoryKiB: 19 * 1024, Threads: 1}
+	defer func() { client.KDF = origKDF }()
+
+	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")
+	t.Setenv("HEARTH_NO_LOGIN_PATH", "1")
+	t.Setenv("HEARTH_NO_BROWSER", "1")
+	t.Setenv("HEARTH_AIGATE_PATH", "")
+	t.Setenv("HEARTH_INSTALL_TOKEN", "")
+	t.Setenv("HEARTH_PASSWORD", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+
+	type eacIdentity struct {
+		username string
+		email    string
+	}
+	var (
+		mu       sync.Mutex
+		curIdent eacIdentity
+		codeSeq  int
+		codes    = map[string]eacIdentity{}
+		tokens   = map[string]eacIdentity{}
+	)
+	setIdentity := func(username, email string) {
+		mu.Lock()
+		curIdent = eacIdentity{username: username, email: email}
+		mu.Unlock()
+	}
+
+	eac := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth2.0/authorize":
+			q := r.URL.Query()
+			mu.Lock()
+			codeSeq++
+			code := "CT-legacy-" + string(rune('0'+codeSeq))
+			if codeSeq >= 10 {
+				code = "CT-legacy-" + hex.EncodeToString(crypto.RandomBytes(4))
+			}
+			codes[code] = curIdent
+			mu.Unlock()
+			redir, err := url.Parse(q.Get("redirect_uri"))
+			if err != nil {
+				http.Error(w, "bad redirect_uri", http.StatusBadRequest)
+				return
+			}
+			rq := redir.Query()
+			rq.Set("code", code)
+			rq.Set("state", q.Get("state"))
+			redir.RawQuery = rq.Encode()
+			http.Redirect(w, r, redir.String(), http.StatusFound)
+		case "/oauth2.0/token":
+			_ = r.ParseForm()
+			code := r.Form.Get("code")
+			mu.Lock()
+			ident, ok := codes[code]
+			delete(codes, code)
+			tok := "AT-" + hex.EncodeToString(crypto.RandomBytes(8))
+			if ok {
+				tokens[tok] = ident
+			}
+			mu.Unlock()
+			if !ok {
+				http.Error(w, "invalid code", http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"username":     ident.username,
+				"access_token": tok,
+			})
+		case "/oauth2.0/userinfo":
+			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+			mu.Lock()
+			ident, ok := tokens[tok]
+			mu.Unlock()
+			if !ok {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"sub":   ident.username,
+				"email": ident.email,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer eac.Close()
+
+	dataDir := t.TempDir()
+	srv, err := server.New(server.Config{
+		DataDir:         dataDir,
+		Registration:    "open",
+		AIGateAppKey:    appKey,
+		AIGateSecretKey: secretKey,
+		AIGateUUAPURL:   eac.URL,
+		AuthPerMin:      1000,
+		EnrollPerMin:    1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	backend := httptest.NewServer(srv)
+	defer backend.Close()
+
+	prevHandler := client.AIGateAuthURLHandler
+	defer func() { client.AIGateAuthURLHandler = prevHandler }()
+	client.AIGateAuthURLHandler = func(authURL string) {
+		go func() {
+			resp, err := http.Get(authURL)
+			if err == nil {
+				resp.Body.Close()
+			}
+		}()
+	}
+
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "hearth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	readIdentityCols := func(email string) (wrapped, salt, hash []byte) {
+		t.Helper()
+		if err := db.QueryRow(`SELECT enc_vault_key_identity, identity_salt, identity_hash FROM users WHERE email=?`, email).Scan(&wrapped, &salt, &hash); err != nil {
+			t.Fatalf("query identity cols for %s: %v", email, err)
+		}
+		return wrapped, salt, hash
+	}
+
+	noPassword := func() ([]byte, error) {
+		t.Fatal("unexpected master password prompt")
+		return nil, nil
+	}
+
+	// 1. Legacy password account: 3 wrong attempts fail with 401 "incorrect master password";
+	//    next scan retries empty -> wrong -> right within a single grant, auto-enrolls
+	//    enc_vault_key_identity, then logout re-login and new-device login need no password.
+	const legacy1Email = "legacy1@baidu.com"
+	const legacy1Pass = "MasterPass123!"
+	seed1 := t.TempDir()
+	if _, err := client.Register(seed1, backend.URL, legacy1Email, []byte(legacy1Pass), ""); err != nil {
+		t.Fatalf("register legacy1: %v", err)
+	}
+	cfgSeed1, err := client.Login(seed1, backend.URL, legacy1Email, []byte(legacy1Pass), "seed-1")
+	if err != nil {
+		t.Fatalf("password login legacy1: %v", err)
+	}
+	// Calling /v1/auth/aigate/vault before AIGate binding must fail with 412.
+	{
+		body, _ := json.Marshal(map[string]any{"vault_key": crypto.RandomBytes(crypto.KeySize)})
+		req, _ := http.NewRequest(http.MethodPost, backend.URL+"/v1/auth/aigate/vault", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+cfgSeed1.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusPreconditionFailed {
+			t.Fatalf("unbound /v1/auth/aigate/vault status = %d want 412", resp.StatusCode)
+		}
+	}
+	eSeed1, err := client.NewEngine(seed1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eSeed1.SetSecret(client.Secret{Name: "legacy-secret", Value: []byte("still-readable")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Logout(seed1); err != nil {
+		t.Fatalf("logout seed1: %v", err)
+	}
+	if w, _, _ := readIdentityCols(legacy1Email); len(w) != 0 {
+		t.Fatalf("expected empty enc_vault_key_identity before QR login, got %d bytes", len(w))
+	}
+
+	setIdentity("legacy1", legacy1Email)
+
+	// Verify 3 wrong passwords fail with 401 "incorrect master password".
+	scanWrong, err := client.ScanAIGateForServer(t.Context(), seed1, backend.URL, legacy1Email)
+	if err != nil {
+		t.Fatalf("scanWrong: %v", err)
+	}
+	wrongCalls := 0
+	_, err = scanWrong.Login(seed1, backend.URL, "mac-wrong", "", func() ([]byte, error) {
+		wrongCalls++
+		return []byte("WrongPass!"), nil
+	})
+	if client.StatusOf(err) != http.StatusUnauthorized || !strings.Contains(err.Error(), "incorrect master password") {
+		t.Fatalf("3 wrong passwords: got err=%v, want 401 incorrect master password", err)
+	}
+	if wrongCalls != 3 {
+		t.Fatalf("wrong password attempts = %d want 3", wrongCalls)
+	}
+	if w, _, _ := readIdentityCols(legacy1Email); len(w) != 0 {
+		t.Fatalf("failed login should not populate enc_vault_key_identity")
+	}
+
+	// Single scan: attempt 1 empty (intercepted locally), attempt 2 wrong (401, grant retained),
+	// attempt 3 correct -> succeeds and auto-enrolls enc_vault_key_identity.
+	dev1 := t.TempDir()
+	scan1, err := client.ScanAIGateForServer(t.Context(), dev1, backend.URL, legacy1Email)
+	if err != nil {
+		t.Fatalf("scan1: %v", err)
+	}
+	inputs := [][]byte{{}, []byte("StillWrong!"), []byte(legacy1Pass)}
+	idx := 0
+	cfgDev1, err := scan1.Login(dev1, backend.URL, "mac-legacy-1", "", func() ([]byte, error) {
+		if idx >= len(inputs) {
+			t.Fatalf("too many password prompts: %d", idx+1)
+		}
+		p := inputs[idx]
+		idx++
+		return p, nil
+	})
+	if err != nil {
+		t.Fatalf("legacy1 first QR unlock with retries failed: %v", err)
+	}
+	if idx != 3 {
+		t.Fatalf("expected 3 password prompt calls (empty, wrong, right), got %d", idx)
+	}
+	wrapped1, salt1, hash1 := readIdentityCols(legacy1Email)
+	if len(wrapped1) == 0 || len(salt1) == 0 || len(hash1) == 0 {
+		t.Fatalf("expected identity vault columns populated, got len(wrapped)=%d len(salt)=%d len(hash)=%d", len(wrapped1), len(salt1), len(hash1))
+	}
+
+	// Direct /v1/auth/aigate/vault rejects bad key size with 400 and is idempotent (does not overwrite).
+	{
+		badBody, _ := json.Marshal(map[string]any{"vault_key": crypto.RandomBytes(16)})
+		req, _ := http.NewRequest(http.MethodPost, backend.URL+"/v1/auth/aigate/vault", bytes.NewReader(badBody))
+		req.Header.Set("Authorization", "Bearer "+cfgDev1.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("bad vault_key size status = %d want 400", resp.StatusCode)
+		}
+
+		dupBody, _ := json.Marshal(map[string]any{"vault_key": crypto.RandomBytes(crypto.KeySize)})
+		req2, _ := http.NewRequest(http.MethodPost, backend.URL+"/v1/auth/aigate/vault", bytes.NewReader(dupBody))
+		req2.Header.Set("Authorization", "Bearer "+cfgDev1.Token)
+		req2.Header.Set("Content-Type", "application/json")
+		resp2, err := http.DefaultClient.Do(req2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp2.Body.Close()
+		if resp2.StatusCode != http.StatusNoContent {
+			t.Fatalf("idempotent /v1/auth/aigate/vault status = %d want 204", resp2.StatusCode)
+		}
+		wrappedAfter, _, _ := readIdentityCols(legacy1Email)
+		if !bytes.Equal(wrappedAfter, wrapped1) {
+			t.Fatal("idempotent /v1/auth/aigate/vault overwrote existing enc_vault_key_identity")
+		}
+	}
+
+	// Verify dev1 can read legacy vault secret, then logout and re-login with zero password.
+	eDev1, err := client.NewEngine(dev1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec, err := eDev1.Secret("legacy-secret"); err != nil || string(sec.Value) != "still-readable" {
+		t.Fatalf("dev1 secret read: got %q err=%v", sec.Value, err)
+	}
+	if _, err := client.Logout(dev1); err != nil {
+		t.Fatalf("logout dev1: %v", err)
+	}
+	scanRelogin, err := client.ScanAIGateForServer(t.Context(), dev1, backend.URL, legacy1Email)
+	if err != nil {
+		t.Fatalf("scanRelogin: %v", err)
+	}
+	if _, err := scanRelogin.Login(dev1, backend.URL, "mac-legacy-1-relogin", "", noPassword); err != nil {
+		t.Fatalf("re-login after logout should not require master password: %v", err)
+	}
+	eDev1Again, err := client.NewEngine(dev1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec, err := eDev1Again.Secret("legacy-secret"); err != nil || string(sec.Value) != "still-readable" {
+		t.Fatalf("dev1 re-login secret read: got %q err=%v", sec.Value, err)
+	}
+
+	// Brand new device signs in with zero password and decrypts the same legacy vault.
+	dev2 := t.TempDir()
+	scanFresh, err := client.ScanAIGateForServer(t.Context(), dev2, backend.URL, legacy1Email)
+	if err != nil {
+		t.Fatalf("scanFresh: %v", err)
+	}
+	if _, err := scanFresh.Login(dev2, backend.URL, "mac-legacy-2", "", noPassword); err != nil {
+		t.Fatalf("new device QR login should not require master password: %v", err)
+	}
+	eDev2, err := client.NewEngine(dev2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec, err := eDev2.Secret("legacy-secret"); err != nil || string(sec.Value) != "still-readable" {
+		t.Fatalf("new device secret read: got %q err=%v", sec.Value, err)
+	}
+
+	// 2. Already-logged-in legacy password account runs `hearth login --aigate` once:
+	//    auto-enrolls enc_vault_key_identity via Bearer renewal path, so a new device unlocks passwordlessly.
+	const legacy2Email = "legacy2@baidu.com"
+	const legacy2Pass = "LegacyPass2!"
+	loggedInDev := t.TempDir()
+	if _, err := client.Register(loggedInDev, backend.URL, legacy2Email, []byte(legacy2Pass), ""); err != nil {
+		t.Fatalf("register legacy2: %v", err)
+	}
+	cfgBefore, err := client.Login(loggedInDev, backend.URL, legacy2Email, []byte(legacy2Pass), "mac-existing")
+	if err != nil {
+		t.Fatalf("password login legacy2: %v", err)
+	}
+	eLoggedIn, err := client.NewEngine(loggedInDev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eLoggedIn.SetSecret(client.Secret{Name: "renew-secret", Value: []byte("renew-enroll-ok")}); err != nil {
+		t.Fatal(err)
+	}
+	if w, _, _ := readIdentityCols(legacy2Email); len(w) != 0 {
+		t.Fatalf("expected empty enc_vault_key_identity for legacy2 before login --aigate")
+	}
+
+	setIdentity("legacy2", legacy2Email)
+	t.Setenv("HEARTH_HOME", loggedInDev)
+	cmd := loginCmd()
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	cmd.SetArgs([]string{"--aigate", "--server", backend.URL, "--device", "mac-existing"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("already-logged-in hearth login --aigate failed: %v", err)
+	}
+	cfgAfter, err := client.LoadConfig(loggedInDev)
+	if err != nil || cfgAfter.DeviceID != cfgBefore.DeviceID {
+		t.Fatalf("expected renewal to keep device %s, got cfg=%+v err=%v", cfgBefore.DeviceID, cfgAfter, err)
+	}
+	if w, s, h := readIdentityCols(legacy2Email); len(w) == 0 || len(s) == 0 || len(h) == 0 {
+		t.Fatalf("already-logged-in login --aigate did not enroll identity vault")
+	}
+	freshDev2 := t.TempDir()
+	scanLegacy2Fresh, err := client.ScanAIGateForServer(t.Context(), freshDev2, backend.URL, legacy2Email)
+	if err != nil {
+		t.Fatalf("scanLegacy2Fresh: %v", err)
+	}
+	if _, err := scanLegacy2Fresh.Login(freshDev2, backend.URL, "mac-legacy2-fresh", "", noPassword); err != nil {
+		t.Fatalf("legacy2 fresh device login should not require master password: %v", err)
+	}
+	eFresh2, err := client.NewEngine(freshDev2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec, err := eFresh2.Secret("renew-secret"); err != nil || string(sec.Value) != "renew-enroll-ok" {
+		t.Fatalf("legacy2 fresh device secret read: got %q err=%v", sec.Value, err)
+	}
+
+	// 3. identity_disabled=1 must NOT auto-enroll (neither via login flow nor via direct /v1/auth/aigate/vault).
+	const optOutEmail = "optout@baidu.com"
+	const optOutPass = "OptOutPass1!"
+	optOutDev := t.TempDir()
+	if _, err := client.Register(optOutDev, backend.URL, optOutEmail, []byte(optOutPass), ""); err != nil {
+		t.Fatalf("register optout: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE users SET identity_disabled=1 WHERE email=?`, optOutEmail); err != nil {
+		t.Fatalf("set identity_disabled=1: %v", err)
+	}
+
+	setIdentity("optout", optOutEmail)
+	scanOptOut1, err := client.ScanAIGateForServer(t.Context(), optOutDev, backend.URL, optOutEmail)
+	if err != nil {
+		t.Fatalf("scanOptOut1: %v", err)
+	}
+	cfgOptOut, err := scanOptOut1.Login(optOutDev, backend.URL, "mac-optout-1", "", func() ([]byte, error) {
+		return []byte(optOutPass), nil
+	})
+	if err != nil {
+		t.Fatalf("optout QR unlock with master password failed: %v", err)
+	}
+	if w, _, _ := readIdentityCols(optOutEmail); len(w) != 0 {
+		t.Fatalf("identity_disabled=1 should not auto-enroll enc_vault_key_identity, got %d bytes", len(w))
+	}
+
+	// Direct POST /v1/auth/aigate/vault must also refuse to populate when identity_disabled=1.
+	{
+		body, _ := json.Marshal(map[string]any{"vault_key": crypto.RandomBytes(crypto.KeySize)})
+		req, _ := http.NewRequest(http.MethodPost, backend.URL+"/v1/auth/aigate/vault", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+cfgOptOut.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNoContent {
+			t.Fatalf("identity_disabled=1 /v1/auth/aigate/vault status = %d want 204", resp.StatusCode)
+		}
+		if w, _, _ := readIdentityCols(optOutEmail); len(w) != 0 {
+			t.Fatalf("direct /v1/auth/aigate/vault populated enc_vault_key_identity despite identity_disabled=1")
+		}
+	}
+
+	// Fresh device for identity_disabled=1 account must still prompt for master password.
+	optOutFresh := t.TempDir()
+	scanOptOutFresh, err := client.ScanAIGateForServer(t.Context(), optOutFresh, backend.URL, optOutEmail)
+	if err != nil {
+		t.Fatalf("scanOptOutFresh: %v", err)
+	}
+	prompted := false
+	if _, err := scanOptOutFresh.Login(optOutFresh, backend.URL, "mac-optout-2", "", func() ([]byte, error) {
+		prompted = true
+		return []byte(optOutPass), nil
+	}); err != nil {
+		t.Fatalf("optout fresh device login failed: %v", err)
+	}
+	if !prompted {
+		t.Fatal("expected identity_disabled=1 fresh device login to prompt for master password")
 	}
 }

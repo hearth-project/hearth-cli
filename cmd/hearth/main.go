@@ -93,6 +93,17 @@ func readPassword(prompt string, confirm bool) ([]byte, error) {
 	return readPasswordVar("HEARTH_PASSWORD", prompt, confirm)
 }
 
+func aigateVaultPasswordPrompt(email string) func() ([]byte, error) {
+	explained := false
+	return func() ([]byte, error) {
+		if !explained && os.Getenv("HEARTH_PASSWORD") == "" && term.IsTerminal(int(os.Stdin.Fd())) {
+			fmt.Fprintf(os.Stderr, "\nExisting password account detected for %s.\nEnter your Hearth master password once to unlock the encrypted vault (input is hidden; future Ruliu QR logins will not require it).\n", email)
+			explained = true
+		}
+		return readPassword("Hearth master password for "+email+": ", false)
+	}
+}
+
 var stdinLines = bufio.NewReader(os.Stdin)
 
 // readPasswordVar reads a secret from env var, or a line of stdin when it is
@@ -352,7 +363,7 @@ func loginCmd() *cobra.Command {
 				if device == "" {
 					device, _ = os.Hostname()
 				}
-				cfg, err = scan.Login(home, server, device, os.Getenv("HEARTH_INSTALL_TOKEN"), func() ([]byte, error) { return readPassword("Unlock Hearth vault for "+scan.Email+": ", false) })
+				cfg, err = scan.Login(home, server, device, os.Getenv("HEARTH_INSTALL_TOKEN"), aigateVaultPasswordPrompt(scan.Email))
 				if err != nil {
 					return err
 				}

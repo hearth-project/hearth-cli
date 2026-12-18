@@ -419,20 +419,32 @@ func (s *AIGateScan) Login(home, server, device, install string, password func()
 			if err != nil {
 				return nil, err
 			}
-			defer unlock()
 			current, err := LoadConfig(home)
 			if err != nil {
+				unlock()
 				return nil, err
 			}
 			if current.Server != cfg.Server || current.DeviceID != cfg.DeviceID || current.Token != cfg.Token {
+				unlock()
 				return nil, errors.New("local login changed during scan")
 			}
 			current.ExpiresAt = max(current.ExpiresAt, resp.ExpiresAt)
 			if current.Token == resp.Token {
-				return current, SaveConfig(home, current)
+				err = SaveConfig(home, current)
+			} else {
+				current.Token = resp.Token
+				err = saveLoginLocked(home, current, vault.Key())
 			}
-			current.Token = resp.Token
-			return current, saveLoginLocked(home, current, vault.Key())
+			unlock()
+			if err != nil {
+				return current, err
+			}
+			if resp.NeedsIdentityVault {
+				if enrollErr := enrollAIGateVault(a, current.Token, vault.Key()); enrollErr != nil {
+					fmt.Fprintf(os.Stderr, "warning: could not enable passwordless Ruliu vault unlock: %v\n", enrollErr)
+				}
+			}
+			return current, nil
 		}
 		if StatusOf(err) != 412 {
 			return nil, err
@@ -457,19 +469,51 @@ func (s *AIGateScan) Login(home, server, device, install string, password func()
 		if err != nil {
 			return nil, err
 		}
-		pw, err := password()
-		if err != nil {
+		const maxAttempts = 3
+		attempts := maxAttempts
+		if os.Getenv("HEARTH_PASSWORD") != "" {
+			attempts = 1
+		}
+		var lastErr error
+		for attempt := 1; attempt <= attempts; attempt++ {
+			pw, err := password()
+			if err != nil {
+				if lastErr != nil {
+					return nil, lastErr
+				}
+				return nil, err
+			}
+			if len(pw) == 0 {
+				lastErr = errors.New("master password cannot be empty")
+				if attempt < attempts {
+					fmt.Fprintf(os.Stderr, "Master password cannot be empty. Please try again (%s).\n", remainingAttemptsText(attempts-attempt))
+					continue
+				}
+				return nil, lastErr
+			}
+			keys, err := crypto.DeriveUserKeys(pw, pre.Salt, pre.KDF)
+			if err != nil {
+				return nil, err
+			}
+			req.AuthKey = keys.AuthKey
+			unwrap = func(b []byte) ([]byte, error) { return crypto.UnwrapWithKEK(b, keys.KEK) }
+			_, err = a.do("POST", path, req, nil, nil, &resp)
+			if err == nil {
+				lastErr = nil
+				break
+			}
+			if StatusOf(err) == 401 {
+				lastErr = err
+				if attempt < attempts {
+					fmt.Fprintf(os.Stderr, "Incorrect Hearth master password. Please try again (%s).\n", remainingAttemptsText(attempts-attempt))
+					continue
+				}
+				return nil, err
+			}
 			return nil, err
 		}
-		keys, err := crypto.DeriveUserKeys(pw, pre.Salt, pre.KDF)
-		if err != nil {
-			return nil, err
-		}
-		req.AuthKey = keys.AuthKey
-		unwrap = func(b []byte) ([]byte, error) { return crypto.UnwrapWithKEK(b, keys.KEK) }
-		_, err = a.do("POST", path, req, nil, nil, &resp)
-		if err != nil {
-			return nil, err
+		if lastErr != nil {
+			return nil, lastErr
 		}
 	}
 	key, err := unwrap(resp.EncVaultKey)
@@ -477,5 +521,31 @@ func (s *AIGateScan) Login(home, server, device, install string, password func()
 		return nil, fmt.Errorf("AIGate vault response for device %s has %d bytes: %w", resp.DeviceID, len(resp.EncVaultKey), err)
 	}
 	cfg = &Config{Server: a.Base, Email: s.Email, DeviceName: device, DeviceID: resp.DeviceID, Token: resp.Token, ExpiresAt: resp.ExpiresAt}
-	return cfg, saveLogin(home, cfg, key)
+	if err := saveLogin(home, cfg, key); err != nil {
+		return cfg, err
+	}
+	if resp.NeedsIdentityVault {
+		if enrollErr := enrollAIGateVault(a, resp.Token, key); enrollErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not enable passwordless Ruliu vault unlock: %v\n", enrollErr)
+		}
+	}
+	return cfg, nil
+}
+
+func enrollAIGateVault(a *API, token string, vaultKey []byte) error {
+	if len(vaultKey) != crypto.KeySize || token == "" {
+		return nil
+	}
+	_, err := a.do("POST", "/v1/auth/aigate/vault", api.AIGateVaultRequest{VaultKey: vaultKey}, nil, map[string]string{"Authorization": "Bearer " + token}, nil)
+	if StatusOf(err) == 404 {
+		return nil // older server without identity-vault enrollment endpoint
+	}
+	return err
+}
+
+func remainingAttemptsText(n int) string {
+	if n == 1 {
+		return "1 attempt left"
+	}
+	return fmt.Sprintf("%d attempts left", n)
 }

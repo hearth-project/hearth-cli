@@ -203,7 +203,7 @@ func setupCmd() *cobra.Command {
 			switch {
 			case scan != nil && err == nil && sameServer(cfg.Server, server) && strings.EqualFold(cfg.Email, email):
 				name := orDefault(device, cfg.DeviceName)
-				cfg, err = scan.Login(home, server, name, installToken, func() ([]byte, error) { return readPassword("Unlock Hearth vault for "+email+": ", false) })
+				cfg, err = scan.Login(home, server, name, installToken, aigateVaultPasswordPrompt(email))
 				if err != nil {
 					return err
 				}
@@ -237,7 +237,7 @@ func setupCmd() *cobra.Command {
 				}
 				via := ""
 				if scan != nil {
-					cfg, err = scan.Login(home, server, device, installToken, func() ([]byte, error) { return readPassword("Unlock Hearth vault for "+email+": ", false) })
+					cfg, err = scan.Login(home, server, device, installToken, aigateVaultPasswordPrompt(email))
 					if err != nil {
 						return err
 					}
