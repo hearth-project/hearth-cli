@@ -1679,8 +1679,9 @@ Flags:
       --device string           device name (default: hostname)
       --email string            account email (default: the local identity)
       --insecure[=true|false]   allow plain HTTP to a non-loopback server
-      --server string           server URL (default: the existing login's, else $HEARTH_SERVER)
+      --server string           server URL (default: the existing login's, else $HEARTH_SERVER or <home>/server-url)
       --switch[=true|false]     replace an existing login to another account or server
+      --ui-stdio[=true|false]   silent desktop UI JSON-line protocol on stdin/stdout (no browser, auto-recovers daemon and SSH)
 ```
 
 ## hearth logout
