@@ -26,9 +26,153 @@ import (
 // the server next to the client binaries (<dist>/hearth-menubar-darwin.zip).
 const menubarZip = "hearth-menubar-darwin.zip"
 
-func appDir() string {
+// Overridable in tests so unit tests never touch /Applications or LaunchServices.
+var (
+	systemApplicationsDir = "/Applications"
+	lsregisterPath        = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+)
+
+func userAppDir() string {
 	h, _ := os.UserHomeDir()
 	return filepath.Join(h, "Applications", "Hearth.app")
+}
+
+func systemAppDir() string {
+	if systemApplicationsDir == "" {
+		return ""
+	}
+	return filepath.Join(systemApplicationsDir, "Hearth.app")
+}
+
+// appDir returns the canonical Hearth.app target path:
+//   - ~/Applications/Hearth.app when present (Hearth's default user-writable
+//     location; any duplicate in /Applications is removed on install/update),
+//   - /Applications/Hearth.app when only the system copy exists (update in place
+//     instead of creating a second copy in ~/Applications),
+//   - ~/Applications/Hearth.app when neither exists yet.
+func appDir() string {
+	user := userAppDir()
+	if appPathExists(user) {
+		return user
+	}
+	if sys := systemAppDir(); sys != "" && appPathExists(sys) {
+		return sys
+	}
+	return user
+}
+
+func installedAppDirs() []string {
+	var dirs []string
+	seen := map[string]bool{}
+	for _, p := range []string{userAppDir(), systemAppDir()} {
+		if p == "" {
+			continue
+		}
+		clean := filepath.Clean(p)
+		if seen[clean] || !appPathExists(clean) {
+			continue
+		}
+		seen[clean] = true
+		dirs = append(dirs, clean)
+	}
+	return dirs
+}
+
+func duplicateAppDirs(target string) []string {
+	target = filepath.Clean(target)
+	var dups []string
+	for _, p := range installedAppDirs() {
+		if p != target {
+			dups = append(dups, p)
+		}
+	}
+	return dups
+}
+
+func validAppParent(dir string) bool {
+	clean := filepath.Clean(dir)
+	for _, p := range []string{userAppDir(), systemAppDir()} {
+		if p != "" && clean == filepath.Clean(filepath.Dir(p)) {
+			return true
+		}
+	}
+	return false
+}
+
+// markMetadataNeverIndex places Spotlight's opt-out marker in dir before any
+// temporary .app bundle is extracted or staged there, preventing mds from
+// indexing temporary staging bundles as duplicate Applications.
+func markMetadataNeverIndex(dir string) error {
+	return os.WriteFile(filepath.Join(dir, ".metadata_never_index"), nil, 0644)
+}
+
+// unregisterAppBundle removes bundle from macOS LaunchServices while it still
+// exists on disk, so deleted or relocated copies do not leave stale entries.
+func unregisterAppBundle(bundle string) {
+	if runtime.GOOS != "darwin" || lsregisterPath == "" || bundle == "" {
+		return
+	}
+	if _, err := os.Stat(lsregisterPath); err != nil {
+		return
+	}
+	if !appPathExists(bundle) {
+		return
+	}
+	_ = exec.Command(lsregisterPath, "-u", bundle).Run()
+}
+
+func removeAppStage(stage string) {
+	if stage == "" {
+		return
+	}
+	for _, name := range []string{"Hearth.app", "previous.app"} {
+		unregisterAppBundle(filepath.Join(stage, name))
+	}
+	_ = os.RemoveAll(stage)
+}
+
+func removeDuplicateApps(keep string) {
+	for _, dup := range duplicateAppDirs(keep) {
+		unregisterAppBundle(dup)
+		if err := os.RemoveAll(dup); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not remove duplicate %s: %v\n", dup, err)
+		}
+	}
+}
+
+func cleanStaleAppStages(parent, keepStage string) {
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	keepStage = filepath.Clean(keepStage)
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".hearth-app-") {
+			continue
+		}
+		p := filepath.Clean(filepath.Join(parent, entry.Name()))
+		if p == keepStage {
+			continue
+		}
+		removeAppStage(p)
+	}
+}
+
+func uninstallMenuBarApps() ([]string, error) {
+	stopMenuBarApp()
+	targets := installedAppDirs()
+	if len(targets) == 0 {
+		return []string{appDir()}, nil
+	}
+	var removed []string
+	for _, p := range targets {
+		unregisterAppBundle(p)
+		if err := os.RemoveAll(p); err != nil {
+			return removed, err
+		}
+		removed = append(removed, p)
+	}
+	return removed, nil
 }
 
 func appCmd() *cobra.Command {
@@ -182,18 +326,18 @@ func appCmd() *cobra.Command {
 		return nil
 	}}
 	open := &cobra.Command{Use: "open", Short: "Start the menu bar app", RunE: func(*cobra.Command, []string) error {
-		if _, err := os.Stat(appDir()); err != nil {
+		dst := appDir()
+		if _, err := os.Stat(dst); err != nil {
 			return errors.New("not installed: hearth app install")
 		}
-		return exec.Command("open", appDir()).Run()
+		return exec.Command("open", dst).Run()
 	}}
 	uninstall := &cobra.Command{Use: "uninstall", Short: "Quit and remove the menu bar app", RunE: func(*cobra.Command, []string) error {
-		stopMenuBarApp()
-		if err := os.RemoveAll(appDir()); err != nil {
-			return err
+		removed, err := uninstallMenuBarApps()
+		for _, p := range removed {
+			fmt.Println("removed", p)
 		}
-		fmt.Println("removed", appDir())
-		return nil
+		return err
 	}}
 	c.AddCommand(install, open, uninstall)
 	return c
@@ -306,15 +450,17 @@ func appPathExists(path string) bool {
 }
 
 // installMenuBar downloads the menu bar app from the logged-in server into
-// ~/Applications (replacing an older copy), removes the download quarantine
-// and starts it. A running copy is stopped first and started again when the
-// swap fails. It returns where the app is.
+// the resolved Applications directory (replacing an older copy in place and
+// cleaning up any duplicate copy), removes the download quarantine and starts
+// it. A running copy is stopped first and started again when the swap fails.
+// It returns where the app is.
 func installMenuBar(e *client.Engine) (string, error) {
 	stage, err := prepareMenuBar(e, "")
 	if err != nil {
 		return "", err
 	}
-	return appDir(), swapMenuBar(e.Home, stage, false)
+	dst := filepath.Join(filepath.Dir(stage), "Hearth.app")
+	return dst, swapMenuBar(e.Home, stage, false)
 }
 
 func prepareMenuBar(e *client.Engine, expected string) (string, error) {
@@ -353,7 +499,10 @@ func prepareMenuBar(e *client.Engine, expected string) (string, error) {
 	if got, err := fileSHA256(tmp.Name()); err != nil || got != want {
 		return "", fmt.Errorf("checksum mismatch for the downloaded app")
 	}
-	parent := filepath.Dir(appDir())
+	return stageMenuBarArchive(filepath.Dir(appDir()), tmp.Name(), want)
+}
+
+func stageMenuBarArchive(parent, archivePath, want string) (string, error) {
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return "", err
 	}
@@ -361,35 +510,41 @@ func prepareMenuBar(e *client.Engine, expected string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if out, err := exec.Command("ditto", "-x", "-k", tmp.Name(), stage).CombinedOutput(); err != nil {
-		os.RemoveAll(stage)
+	if err := markMetadataNeverIndex(stage); err != nil {
+		removeAppStage(stage)
+		return "", err
+	}
+	if out, err := exec.Command("ditto", "-x", "-k", archivePath, stage).CombinedOutput(); err != nil {
+		removeAppStage(stage)
 		return "", fmt.Errorf("unzip: %v %s", err, out)
 	}
 	if _, err := os.Stat(filepath.Join(stage, "Hearth.app", "Contents", "MacOS", "Hearth")); err != nil {
-		os.RemoveAll(stage)
+		removeAppStage(stage)
 		return "", err
 	}
 	if err := os.WriteFile(filepath.Join(stage, "sha256"), []byte(want), 0600); err != nil {
-		os.RemoveAll(stage)
+		removeAppStage(stage)
 		return "", err
 	}
 	return stage, nil
 }
 
 func applyPreparedMenuBar(home, stage string) error {
-	if filepath.Dir(stage) != filepath.Dir(appDir()) || !strings.HasPrefix(filepath.Base(stage), ".hearth-app-") {
+	stage = filepath.Clean(stage)
+	if !validAppParent(filepath.Dir(stage)) || !strings.HasPrefix(filepath.Base(stage), ".hearth-app-") {
 		return errors.New("invalid staged app directory")
 	}
 	return swapMenuBar(home, stage, true)
 }
 
 func swapMenuBar(home, stage string, automatic bool) error {
-	dst := appDir()
+	stage = filepath.Clean(stage)
+	dst := filepath.Join(filepath.Dir(stage), "Hearth.app")
 	src := filepath.Join(stage, "Hearth.app")
 	backup := filepath.Join(stage, "previous.app")
 	defer func() {
 		if !appPathExists(backup) {
-			os.RemoveAll(stage)
+			removeAppStage(stage)
 		}
 	}()
 	digest, err := os.ReadFile(filepath.Join(stage, "sha256"))
@@ -399,6 +554,7 @@ func swapMenuBar(home, stage string, automatic bool) error {
 	if _, err := os.Stat(src); err != nil {
 		return err
 	}
+	_ = markMetadataNeverIndex(stage)
 	lock, err := os.OpenFile(filepath.Join(filepath.Dir(dst), ".hearth-app.lock"), os.O_CREATE|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -407,7 +563,7 @@ func swapMenuBar(home, stage string, automatic bool) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return err
 	}
-	if automatic && (!client.AutoUpdateEnabled(home) || !client.VersionNewer(installedMenuBarVersion(), menuBarVersionAt(src))) {
+	if automatic && (!client.AutoUpdateEnabled(home) || !client.VersionNewer(menuBarVersionAt(dst), menuBarVersionAt(src))) {
 		return nil
 	}
 	stopped := stopMenuBarApp()
@@ -422,6 +578,7 @@ func swapMenuBar(home, stage string, automatic bool) error {
 			return fmt.Errorf("stage old app: %w", err)
 		}
 	}
+	unregisterAppBundle(src)
 	if err := os.Rename(src, dst); err != nil {
 		if appPathExists(backup) {
 			if e := os.Rename(backup, dst); e != nil {
@@ -461,8 +618,11 @@ func swapMenuBar(home, stage string, automatic bool) error {
 		if automatic {
 			_ = os.WriteFile(filepath.Join(home, "failed-app-update"), digest, 0600)
 		}
+	} else {
+		removeDuplicateApps(dst)
+		cleanStaleAppStages(filepath.Dir(dst), stage)
 	}
-	os.RemoveAll(stage)
+	removeAppStage(stage)
 	return err
 }
 
