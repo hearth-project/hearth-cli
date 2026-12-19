@@ -324,3 +324,113 @@ func TestInstallerPicksPlatformBuild(t *testing.T) {
 		t.Fatalf("tampered: %v\n%s", err, out)
 	}
 }
+
+// A clean macOS zsh machine (no Homebrew, no pre-existing rc files) must get
+// hearth on PATH in new terminals: the installer creates ~/.zshrc and
+// ~/.zprofile (macOS Terminal starts zsh as a login shell), adds the PATH
+// line exactly once, and never creates ~/.bash_profile (that would shadow
+// ~/.profile in bash login shells). HEARTH_NO_PATH=1 skips all of it.
+func TestInstallerZshPath(t *testing.T) {
+	if _, err := exec.LookPath("curl"); err != nil {
+		t.Skip("curl not installed")
+	}
+	dir := t.TempDir()
+	dist := filepath.Join(dir, "dist")
+	os.MkdirAll(dist, 0o755)
+	fake := func(name string) string {
+		p := filepath.Join(dist, name)
+		os.WriteFile(p, []byte("#!/bin/sh\necho \"ran "+name+" $*\"\n"), 0o755)
+		return p
+	}
+	own := fake("hearth-" + runtime.GOOS + "-" + runtime.GOARCH)
+	fake("hearth-darwin-arm64") // the uname shim below asks for this build
+	var h http.Handler
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { h.ServeHTTP(w, r) }))
+	defer ts.Close()
+	srv, err := New(Config{DataDir: filepath.Join(dir, "data"), Logger: log.New(io.Discard, "", 0),
+		Dist: &Distribution{PublicURL: ts.URL, BinaryPath: own, Dir: dist}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	h = srv
+
+	// Rendering: the startup-file loop covers zsh login (zprofile) and
+	// interactive (zshrc) shells, only extends (never creates) .bash_profile,
+	// and the PATH line is an idempotent guard so .zprofile then .zshrc do not
+	// prepend the bin dir twice.
+	script := srv.dist.installer(onlineFetch)
+	for _, want := range []string{
+		`"$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bashrc"`,
+		`*/.bash_profile) [ -f "$rc" ] || continue ;;`,
+		`case \":\$PATH:\" in *\":$BIN_DIR:\"*)`,
+	} {
+		if !strings.Contains(script, want) {
+			t.Fatalf("rendered installer missing %q", want)
+		}
+	}
+
+	shim := filepath.Join(t.TempDir(), "bin")
+	os.MkdirAll(shim, 0o755)
+	os.WriteFile(filepath.Join(shim, "uname"), []byte("#!/bin/sh\ncase \"$1\" in -s) echo Darwin;; -m) echo arm64;; esac\n"), 0o755)
+	os.WriteFile(filepath.Join(shim, "sw_vers"), []byte("#!/bin/sh\necho 14.0\n"), 0o755)
+	linkDir := t.TempDir() // never a real /usr/local/bin or /opt/homebrew/bin
+	run := func(home string, extraEnv ...string) (string, error) {
+		cmd := exec.Command("sh", "-c", srv.InstallCommand()+" --install-only")
+		cmd.Env = append([]string{
+			"PATH=" + shim + ":" + os.Getenv("PATH"),
+			"HOME=" + home,
+			"HEARTH_LINK_DIRS=" + linkDir,
+		}, extraEnv...)
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	home := t.TempDir()
+	if out, err := run(home); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	bin := home + "/.local/bin"
+	want := `case ":$PATH:" in *":` + bin + `:"*) ;; *) export PATH="` + bin + `:$PATH" ;; esac  # added by the hearth installer`
+	for _, rc := range []string{".zprofile", ".zshrc", ".profile", ".bashrc"} {
+		b, err := os.ReadFile(filepath.Join(home, rc))
+		if err != nil {
+			t.Fatalf("%s not created: %v", rc, err)
+		}
+		if !strings.Contains(string(b), want) {
+			t.Fatalf("%s missing PATH line:\n%s", rc, b)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, ".bash_profile")); !os.IsNotExist(err) {
+		t.Fatalf(".bash_profile should not be created: %v", err)
+	}
+	// Sourcing ~/.zprofile (login) then ~/.zshrc (interactive), as macOS
+	// Terminal's zsh does, prepends the bin dir only once.
+	out, err := exec.Command("sh", "-c",
+		"export PATH=/usr/bin:/bin; . "+home+"/.zprofile; . "+home+"/.zshrc; echo \"$PATH\"").Output()
+	if err != nil {
+		t.Fatalf("source zsh rc files: %v", err)
+	}
+	if strings.Count(string(out), bin) != 1 {
+		t.Fatalf("bin dir on PATH more than once after .zprofile+.zshrc: %q", out)
+	}
+	// Idempotent: a second install adds no duplicate line.
+	if out, err := run(home); err != nil {
+		t.Fatalf("second install: %v\n%s", err, out)
+	}
+	rc, _ := os.ReadFile(filepath.Join(home, ".zshrc"))
+	if strings.Count(string(rc), "added by the hearth installer") != 1 {
+		t.Fatalf("PATH line added twice: %q", rc)
+	}
+	// HEARTH_NO_PATH=1 skips the startup files entirely (the binary is still
+	// installed, so only .local/.hearth appear, never an rc file).
+	noPath := t.TempDir()
+	if out, err := run(noPath, "HEARTH_NO_PATH=1"); err != nil {
+		t.Fatalf("install HEARTH_NO_PATH: %v\n%s", err, out)
+	}
+	for _, rc := range []string{".zprofile", ".zshrc", ".profile", ".bashrc", ".bash_profile"} {
+		if _, err := os.Stat(filepath.Join(noPath, rc)); !os.IsNotExist(err) {
+			t.Fatalf("HEARTH_NO_PATH created %s: %v", rc, err)
+		}
+	}
+}
