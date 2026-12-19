@@ -184,7 +184,8 @@ enum Snapshot {
             ("1-qr-login-clean", QRLoginController.previewQR()),
             ("2-qr-expired-overlay", QRLoginController.previewExpired()),
             ("3-inline-vault-unlock", QRLoginController.previewVaultUnlock()),
-            ("4-inline-vault-error", QRLoginController.previewVaultUnlock(errorMessage: "主密码不正确，请重试", retriesLeft: 2)),
+            ("4-inline-vault-reset-confirm", QRLoginController.previewVaultResetConfirm()),
+            ("5-inline-vault-error", QRLoginController.previewVaultUnlock(errorMessage: "主密码不正确，请重试", retriesLeft: 2)),
         ]
         for (suffix, scheme) in [("", ColorScheme.light), ("-dark", ColorScheme.dark)] {
             let canvasBG = scheme == .dark

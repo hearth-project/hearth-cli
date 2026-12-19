@@ -204,7 +204,7 @@ func setupCmd() *cobra.Command {
 			switch {
 			case scan != nil && err == nil && sameServer(cfg.Server, server) && strings.EqualFold(cfg.Email, email):
 				name := orDefault(device, cfg.DeviceName)
-				cfg, err = scan.Login(home, server, name, installToken, aigateVaultPasswordPrompt(email))
+				cfg, err = scan.Login(home, server, name, installToken, aigateVaultPasswordPromptWithIO(email, cmd.InOrStdin(), cmd.ErrOrStderr()))
 				if err != nil {
 					return err
 				}
@@ -238,7 +238,7 @@ func setupCmd() *cobra.Command {
 				}
 				via := ""
 				if scan != nil {
-					cfg, err = scan.Login(home, server, device, installToken, aigateVaultPasswordPrompt(email))
+					cfg, err = scan.Login(home, server, device, installToken, aigateVaultPasswordPromptWithIO(email, cmd.InOrStdin(), cmd.ErrOrStderr()))
 					if err != nil {
 						return err
 					}

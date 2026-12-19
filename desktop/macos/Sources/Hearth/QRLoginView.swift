@@ -36,6 +36,7 @@ public enum QRLoginPhase: Equatable {
     case loading
     case qrReady(authorizeURL: URL, expiresAt: Date)
     case needPassword(email: String, errorMessage: String?, retriesLeft: Int?)
+    case confirmVaultReset(email: String, errorMessage: String?)
     case passwordForm(errorMessage: String?, retriesLeft: Int?)
     case expired(message: String)
     case error(code: String, message: String)
@@ -105,6 +106,7 @@ public final class QRLoginController: ObservableObject {
     @Published public private(set) var authorizeURL: URL?
     @Published public private(set) var remainingSeconds: Int = 0
     @Published public private(set) var submittingPassword: Bool = false
+    @Published public private(set) var isResettingVault: Bool = false
 
     /// Optional controller-level callback invoked on login success (in addition to
     /// `Notification.Name.hearthDidLoginSuccess` and `QRLoginView.onLoginSuccess`).
@@ -136,12 +138,20 @@ public final class QRLoginController: ObservableObject {
         }
     }
 
-    private init(previewPhase: QRLoginPhase, mode: QRLoginMode, qrURL: String?, remainingSeconds: Int, submitting: Bool = false) {
+    private init(
+        previewPhase: QRLoginPhase,
+        mode: QRLoginMode,
+        qrURL: String?,
+        remainingSeconds: Int,
+        submitting: Bool = false,
+        resetting: Bool = false
+    ) {
         self.isPreview = true
         self.mode = mode
         self.phase = previewPhase
         self.remainingSeconds = remainingSeconds
         self.submittingPassword = submitting
+        self.isResettingVault = resetting
         if let qrURL {
             self.authorizeURL = URL(string: qrURL)
             self.qrImage = QRCodeGenerator.makeImage(from: qrURL)
@@ -168,6 +178,7 @@ public final class QRLoginController: ObservableObject {
         teardownProcess()
         mode = .qr
         submittingPassword = false
+        isResettingVault = false
         hasEmittedSuccess = false
         awaitingBrowserCallback = false
         activePasswordEmail = nil
@@ -193,6 +204,7 @@ public final class QRLoginController: ObservableObject {
         teardownProcess()
         mode = .password
         submittingPassword = false
+        isResettingVault = false
         awaitingBrowserCallback = false
         activePasswordEmail = nil
         pendingPasswordToSend = nil
@@ -217,6 +229,40 @@ public final class QRLoginController: ObservableObject {
         phase = .needPassword(email: email, errorMessage: nil, retriesLeft: retries)
         if !writeLineToStdin(password) {
             submittingPassword = false
+            phase = .error(code: "process", message: "验证通道已关闭，请刷新二维码重试")
+        }
+    }
+
+    /// Transitions in-place from legacy vault unlock to the vault reset confirmation
+    /// without terminating the running `--ui-stdio` subprocess.
+    public func showVaultResetConfirmation() {
+        guard case .needPassword(let email, _, _) = phase else { return }
+        guard !submittingPassword, !isResettingVault else { return }
+        phase = .confirmVaultReset(email: email, errorMessage: nil)
+    }
+
+    /// Returns from vault reset confirmation back to legacy password entry,
+    /// clearing any stale error while keeping the active `--ui-stdio` subprocess alive.
+    public func cancelVaultResetConfirmation() {
+        guard case .confirmVaultReset(let email, _) = phase else { return }
+        guard !isResettingVault else { return }
+        phase = .needPassword(email: email, errorMessage: nil, retriesLeft: nil)
+    }
+
+    /// Confirms resetting the legacy encrypted vault by writing `{"action":"reset_vault"}\n`
+    /// to the active `--ui-stdio` subprocess stdin.
+    public func confirmVaultReset() {
+        guard !isPreview else { return }
+        guard !isResettingVault, !submittingPassword else { return }
+        guard case .confirmVaultReset(let email, _) = phase else { return }
+        guard let proc = process, proc.isRunning else {
+            phase = .error(code: "expired", message: "会话已断开，请刷新二维码重新扫码")
+            return
+        }
+        isResettingVault = true
+        phase = .confirmVaultReset(email: email, errorMessage: nil)
+        if !writeLineToStdin(#"{"action":"reset_vault"}"#) {
+            isResettingVault = false
             phase = .error(code: "process", message: "验证通道已关闭，请刷新二维码重试")
         }
     }
@@ -276,7 +322,7 @@ public final class QRLoginController: ObservableObject {
     /// automatically fetches a fresh QR code.
     public func suspendIfSafe() {
         guard !isPreview else { return }
-        if submittingPassword || awaitingBrowserCallback { return }
+        if submittingPassword || isResettingVault || awaitingBrowserCallback { return }
         if case .succeeded = phase { return }
         teardownProcess()
         authorizeURL = nil
@@ -290,6 +336,7 @@ public final class QRLoginController: ObservableObject {
     public func stop() {
         teardownProcess()
         submittingPassword = false
+        isResettingVault = false
         awaitingBrowserCallback = false
     }
 
@@ -333,6 +380,20 @@ public final class QRLoginController: ObservableObject {
         )
     }
 
+    public static func previewVaultResetConfirm(
+        email: String = "chengyanfu@baidu.com",
+        errorMessage: String? = nil,
+        resetting: Bool = false
+    ) -> QRLoginController {
+        QRLoginController(
+            previewPhase: .confirmVaultReset(email: email, errorMessage: errorMessage),
+            mode: .qr,
+            qrURL: nil,
+            remainingSeconds: 0,
+            resetting: resetting
+        )
+    }
+
     public static func previewPasswordForm(errorMessage: String? = nil) -> QRLoginController {
         QRLoginController(
             previewPhase: .passwordForm(errorMessage: errorMessage, retriesLeft: nil),
@@ -347,6 +408,7 @@ public final class QRLoginController: ObservableObject {
     private func launchCLI(arguments: [String], initialStdinLine: String?) {
         guard let bin = HearthCLI.binary else {
             submittingPassword = false
+            isResettingVault = false
             if mode == .password {
                 phase = .passwordForm(errorMessage: "未找到 hearth 命令，请先安装 CLI", retriesLeft: nil)
             } else {
@@ -433,6 +495,7 @@ public final class QRLoginController: ObservableObject {
         } catch {
             teardownProcess()
             submittingPassword = false
+            isResettingVault = false
             let msg = "无法启动登录进程：\(error.localizedDescription)"
             if mode == .password {
                 phase = .passwordForm(errorMessage: msg, retriesLeft: nil)
@@ -486,7 +549,8 @@ public final class QRLoginController: ObservableObject {
     // MARK: - JSON-stdio Protocol Handling
 
     private struct UIStdioEvent: Decodable {
-        let type: String
+        let type: String?
+        let event: String?
         let authorize_url: String?
         let expires_in: Int?
         let email: String?
@@ -495,6 +559,8 @@ public final class QRLoginController: ObservableObject {
         let server: String?
         let device_id: String?
         let code: String?
+
+        var kind: String { type ?? event ?? "" }
     }
 
     private func handleStdoutLine(_ rawLine: String, sessionID id: UUID) {
@@ -506,7 +572,7 @@ public final class QRLoginController: ObservableObject {
             return
         }
 
-        switch event.type {
+        switch event.kind {
         case "qr":
             guard let rawURL = event.authorize_url?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !rawURL.isEmpty,
@@ -534,14 +600,21 @@ public final class QRLoginController: ObservableObject {
             countdownTimer?.invalidate()
             countdownTimer = nil
             submittingPassword = false
+            isResettingVault = false
             phase = .needPassword(email: event.email ?? "", errorMessage: nil, retriesLeft: nil)
 
         case "password_error":
             submittingPassword = false
-            let msg = cleanMessage(event.message) ?? "主密码不正确"
-            if mode == .password {
+            isResettingVault = false
+            if case .confirmVaultReset(let existing, _) = phase {
+                let email = existing.isEmpty ? (event.email ?? "") : existing
+                let msg = cleanMessage(event.message) ?? "重置失败，请重试"
+                phase = .confirmVaultReset(email: email, errorMessage: msg)
+            } else if mode == .password {
+                let msg = cleanMessage(event.message) ?? "主密码不正确"
                 phase = .passwordForm(errorMessage: msg, retriesLeft: event.retries_left)
             } else {
+                let msg = cleanMessage(event.message) ?? "主密码不正确"
                 let email: String
                 if case .needPassword(let existing, _, _) = phase, !existing.isEmpty {
                     email = existing
@@ -561,6 +634,7 @@ public final class QRLoginController: ObservableObject {
             )
             teardownProcess()
             submittingPassword = false
+            isResettingVault = false
             awaitingBrowserCallback = false
             phase = .succeeded(info)
             NotificationCenter.default.post(
@@ -577,6 +651,7 @@ public final class QRLoginController: ObservableObject {
         case "error":
             teardownProcess()
             submittingPassword = false
+            isResettingVault = false
             awaitingBrowserCallback = false
             let code = event.code ?? "error"
             let msg = cleanMessage(event.message) ?? defaultErrorMessage(for: code)
@@ -607,15 +682,23 @@ public final class QRLoginController: ObservableObject {
             return
         case .passwordForm(let existingErr, _):
             submittingPassword = false
+            isResettingVault = false
             if status != 0 && existingErr == nil {
                 phase = .passwordForm(errorMessage: cleanStderr(stderr) ?? "登录失败，请重试", retriesLeft: nil)
             }
         case .needPassword:
             submittingPassword = false
+            isResettingVault = false
             let msg = cleanStderr(stderr) ?? "主密码验证已中断，请刷新二维码重试"
+            phase = .error(code: "auth", message: msg)
+        case .confirmVaultReset:
+            submittingPassword = false
+            isResettingVault = false
+            let msg = cleanStderr(stderr) ?? "重置加密库已中断，请刷新二维码重试"
             phase = .error(code: "auth", message: msg)
         case .idle, .loading, .qrReady:
             submittingPassword = false
+            isResettingVault = false
             let msg = cleanStderr(stderr) ?? "获取二维码失败，请重试"
             phase = .error(code: "process", message: msg)
         }
@@ -775,6 +858,9 @@ public struct QRLoginView: View {
                 case .needPassword(let accountEmail, let errorMessage, let retriesLeft):
                     vaultUnlockSection(email: accountEmail, errorMessage: errorMessage, retriesLeft: retriesLeft)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                case .confirmVaultReset(let accountEmail, let errorMessage):
+                    vaultResetConfirmSection(email: accountEmail, errorMessage: errorMessage)
+                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
                 case .passwordForm(let errorMessage, let retriesLeft):
                     passwordFormSection(errorMessage: errorMessage, retriesLeft: retriesLeft)
                         .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -818,6 +904,8 @@ public struct QRLoginView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
                     focusedField = .vaultPassword
                 }
+            } else if case .confirmVaultReset = newPhase {
+                focusedField = nil
             } else if case .passwordForm = newPhase {
                 revealPassword = false
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
@@ -831,6 +919,7 @@ public struct QRLoginView: View {
         switch controller.phase {
         case .idle, .loading, .qrReady, .expired, .error: return "qr"
         case .needPassword: return "vault"
+        case .confirmVaultReset: return "vault-reset"
         case .passwordForm: return "password"
         case .succeeded: return "succeeded"
         }
@@ -1070,23 +1159,8 @@ public struct QRLoginView: View {
                 .foregroundStyle(.primary)
 
             if !accountEmail.isEmpty {
-                HStack(spacing: 5) {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(Theme.ok)
-                    Text(accountEmail)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .padding(.horizontal, 11)
-                .padding(.vertical, 4.5)
-                .background(Theme.surfaceMuted, in: Capsule())
-                .overlay(
-                    Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
-                )
-                .padding(.top, 10)
+                verifiedEmailPill(accountEmail)
+                    .padding(.top, 10)
             }
 
             Text("仅老账号迁移一次，之后永久免密")
@@ -1124,9 +1198,21 @@ public struct QRLoginView: View {
 
             Spacer().frame(height: 18)
 
-            SubtleLinkButton(title: "← 重新扫码", disabled: controller.submittingPassword) {
-                vaultPassword = ""
-                controller.startQRLogin()
+            HStack(spacing: 8) {
+                SubtleLinkButton(title: "← 重新扫码", disabled: controller.submittingPassword) {
+                    vaultPassword = ""
+                    controller.startQRLogin()
+                }
+
+                Text("·")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+
+                SubtleLinkButton(title: "忘记原密码？", disabled: controller.submittingPassword) {
+                    vaultPassword = ""
+                    controller.showVaultResetConfirmation()
+                }
             }
         }
     }
@@ -1134,6 +1220,108 @@ public struct QRLoginView: View {
     private func submitVault() {
         guard !vaultPassword.isEmpty, !controller.submittingPassword else { return }
         controller.submitVaultPassword(vaultPassword)
+    }
+
+    // MARK: - 2b. Inline Legacy Vault Reset Confirmation
+
+    private func vaultResetConfirmSection(email accountEmail: String, errorMessage: String?) -> some View {
+        VStack(spacing: 0) {
+            AppTile(size: 44)
+
+            Spacer().frame(height: 14)
+
+            Text("忘记原主密码？")
+                .font(.system(size: 18, weight: .semibold))
+                .tracking(-0.2)
+                .foregroundStyle(.primary)
+
+            if !accountEmail.isEmpty {
+                verifiedEmailPill(accountEmail)
+                    .padding(.top, 10)
+            }
+
+            Spacer().frame(height: 16)
+
+            VStack(alignment: .leading, spacing: 7) {
+                resetBulletRow("保留当前账号与团队关系，直接开启永久免密登录")
+                resetBulletRow("云端旧密码加密的凭据将清空；本机已有的 Skills 会自动重新同步")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Theme.warn.opacity(colorScheme == .dark ? 0.11 : 0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Theme.warn.opacity(colorScheme == .dark ? 0.24 : 0.22), lineWidth: 1)
+            )
+
+            (Text("若有恢复码，也可在终端运行\n")
+                + Text("hearth recover").font(.system(size: 11, weight: .medium, design: .monospaced))
+                + Text(" 找回旧数据"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+
+            if let errorMessage, !errorMessage.isEmpty {
+                inlineErrorView(errorMessage)
+                    .padding(.top, 8)
+            }
+
+            Spacer().frame(height: 16)
+
+            AccentActionButton(
+                title: controller.isResettingVault ? "正在重置并登录…" : "确认重置并免密登录",
+                loading: controller.isResettingVault,
+                disabled: controller.isResettingVault,
+                tint: Theme.bad
+            ) {
+                controller.confirmVaultReset()
+            }
+
+            Spacer().frame(height: 14)
+
+            SubtleLinkButton(title: "← 返回输入原密码", disabled: controller.isResettingVault) {
+                controller.cancelVaultResetConfirmation()
+            }
+        }
+    }
+
+    private func verifiedEmailPill(_ accountEmail: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Theme.ok)
+            Text(accountEmail)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 4.5)
+        .background(Theme.surfaceMuted, in: Capsule())
+        .overlay(
+            Capsule().strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+        )
+    }
+
+    private func resetBulletRow(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 5) {
+            Text("•")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Theme.warn)
+            Text(text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.primary.opacity(colorScheme == .dark ? 0.90 : 0.85))
+                .lineSpacing(2.5)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     // MARK: - 3. Fallback Master Password Form
@@ -1393,6 +1581,7 @@ private struct AccentActionButton: View {
     let title: String
     let loading: Bool
     let disabled: Bool
+    var tint: Color = Theme.accent
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.colorScheme) private var colorScheme
@@ -1420,10 +1609,10 @@ private struct AccentActionButton: View {
                     .fill(
                         disabled && !loading
                             ? (colorScheme == .dark ? Color.white.opacity(0.10) : Color.black.opacity(0.075))
-                            : Theme.accent.opacity(hovering ? 0.92 : 1.0)
+                            : tint.opacity(hovering ? 0.92 : 1.0)
                     )
             )
-            .shadow(color: disabled ? .clear : Theme.accent.opacity(0.22), radius: 6, y: 2)
+            .shadow(color: disabled ? .clear : tint.opacity(0.22), radius: 6, y: 2)
         }
         .buttonStyle(.plain)
         .disabled(disabled)

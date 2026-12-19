@@ -252,7 +252,8 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(q.Verifier) != 64 || len(q.DeviceName) > 128 || strings.TrimSpace(q.DeviceName) == "" ||
-		(q.BootstrapKey != nil && len(q.BootstrapKey) != crypto.KeySize) {
+		(q.BootstrapKey != nil && len(q.BootstrapKey) != crypto.KeySize) ||
+		(q.ResetVault && (len(q.BootstrapKey) != crypto.KeySize || q.InstallID != "")) {
 		writeErr(w, 400, "invalid login request")
 		return
 	}
@@ -276,10 +277,10 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var uid int64
-	var salt, hash, wrapped, identityWrapped []byte
+	var salt, hash, wrapped, identityWrapped, identitySalt, identityHash []byte
 	var identityDisabled int
 	newUser := false
-	err = tx.QueryRow("SELECT id,auth_salt,auth_hash,enc_vault_key,enc_vault_key_identity,identity_disabled FROM users WHERE email=? AND status='active'"+s.st.d.forUpdate(), email).Scan(&uid, &salt, &hash, &wrapped, &identityWrapped, &identityDisabled)
+	err = tx.QueryRow("SELECT id,auth_salt,auth_hash,enc_vault_key,enc_vault_key_identity,identity_salt,identity_hash,identity_disabled FROM users WHERE email=? AND status='active'"+s.st.d.forUpdate(), email).Scan(&uid, &salt, &hash, &wrapped, &identityWrapped, &identitySalt, &identityHash, &identityDisabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		if len(q.BootstrapKey) != crypto.KeySize {
 			writeErr(w, http.StatusPreconditionRequired, "first AIGate login needs a bootstrap key")
@@ -300,10 +301,20 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 		s.writeStoreErr(w, err)
 		return
 	}
+	if q.ResetVault && identityDisabled != 0 {
+		writeErr(w, http.StatusForbidden, "identity vault reset is disabled for this account")
+		return
+	}
 	var result api.LoginResponse
 	result.ExpiresAt = now + int64(s.cfg.TokenTTL.Seconds())
+	var resetOldDevices []string
+	var didResetVault bool
 	bearer, hasBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if hasBearer {
+		if q.ResetVault {
+			writeErr(w, 400, "invalid login request")
+			return
+		}
 		// Possession of the original device credential plus a fresh personal scan
 		// can renew an expired token while its full device still exists.
 		var previousExpiry int64
@@ -325,8 +336,31 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 	} else if q.InstallID == "" && !newUser {
 		if len(q.BootstrapKey) == crypto.KeySize {
 			if len(identityWrapped) == 0 {
-				writeErr(w, http.StatusPreconditionRequired, "vault unlock required")
-				return
+				if !q.ResetVault {
+					writeErr(w, http.StatusPreconditionRequired, "vault unlock required")
+					return
+				}
+				// Verify AIGate subject binding before erasing any user data.
+				if _, err = tx.Exec("INSERT INTO aigate_accounts(user_id,subject) VALUES(?,?) ON CONFLICT DO NOTHING", uid, subject); err != nil {
+					s.writeStoreErr(w, err)
+					return
+				}
+				var bound string
+				err = tx.QueryRow("SELECT subject FROM aigate_accounts WHERE user_id=?", uid).Scan(&bound)
+				if errors.Is(err, sql.ErrNoRows) || err == nil && bound != subject {
+					writeErr(w, 403, "different AIGate account binding")
+					return
+				}
+				if err != nil {
+					s.writeStoreErr(w, err)
+					return
+				}
+				identityWrapped, identitySalt, identityHash, resetOldDevices, err = s.resetAIGateVaultTx(tx, uid, subject, now)
+				if err != nil {
+					s.writeStoreErr(w, err)
+					return
+				}
+				didResetVault = true
 			}
 		} else {
 			if !hmac.Equal(authHash(salt, q.AuthKey), hash) {
@@ -371,7 +405,28 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(q.BootstrapKey) == crypto.KeySize && len(result.EncVaultKey) == 0 && !hasBearer {
-		result.EncVaultKey, err = s.rewrapAIGateVault(identityWrapped, subject, q.BootstrapKey)
+		var vaultKey []byte
+		var needsRewrap bool
+		vaultKey, needsRewrap, err = s.unwrapAIGateVault(identityWrapped, identitySalt, identityHash, subject, email)
+		if err != nil {
+			s.writeStoreErr(w, err)
+			return
+		}
+		if needsRewrap {
+			identityKey := s.aigateIdentityKey(subject)
+			rewrapped, wrapErr := crypto.WrapWithKEK(vaultKey, identityKey)
+			if wrapErr != nil {
+				s.writeStoreErr(w, wrapErr)
+				return
+			}
+			newIdentitySalt := crypto.RandomBytes(16)
+			if _, err = tx.Exec("UPDATE users SET enc_vault_key_identity=?, identity_salt=?, identity_hash=? WHERE id=?",
+				rewrapped, newIdentitySalt, authHash(newIdentitySalt, identityKey), uid); err != nil {
+				s.writeStoreErr(w, err)
+				return
+			}
+		}
+		result.EncVaultKey, err = crypto.WrapWithKEK(vaultKey, q.BootstrapKey)
 		if err != nil {
 			s.writeStoreErr(w, err)
 			return
@@ -396,13 +451,110 @@ func (s *Server) aigateSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auth.purgeUser(uid)
+	if didResetVault {
+		s.quota.forget(uid)
+		for _, oldDID := range resetOldDevices {
+			s.disconnectRelay(oldDID)
+		}
+		_ = s.st.flushDeletes()
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 200, result)
 }
 
+// resetAIGateVaultTx replaces an unrecoverable legacy password vault with a
+// fresh identity-wrapped vault key, erases undecryptable E2EE cloud data, and
+// revokes old tokens/devices while preserving the account, AIGate binding,
+// teams, and admin roles.
+func (s *Server) resetAIGateVaultTx(tx *txx, uid int64, subject string, now int64) (identityWrapped, identitySalt, identityHash []byte, oldDevices []string, err error) {
+	kdf, _ := json.Marshal(crypto.DefaultKDF)
+	kdfSalt := crypto.RandomBytes(16)
+	authSalt := crypto.RandomBytes(16)
+	authKey := crypto.RandomBytes(crypto.KeySize)
+	vaultKey := crypto.NewVaultKey()
+	identityKey := s.aigateIdentityKey(subject)
+	identityWrapped, err = crypto.WrapWithKEK(vaultKey, identityKey)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	identitySalt = crypto.RandomBytes(16)
+	identityHash = authHash(identitySalt, identityKey)
+
+	if _, err = tx.Exec(`UPDATE users
+		SET kdf_params=?, kdf_salt=?, auth_salt=?, auth_hash=?,
+		    enc_vault_key=?, enc_vault_key_recovery=?, recovery_salt=?, recovery_hash=?,
+		    enc_vault_key_identity=?, identity_salt=?, identity_hash=?
+		WHERE id=?`,
+		string(kdf), kdfSalt, authSalt, authHash(authSalt, authKey),
+		[]byte{}, []byte{}, []byte{}, []byte{},
+		identityWrapped, identitySalt, identityHash,
+		uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+
+	if _, err = tx.Exec(`INSERT INTO pending_deletes(object) SELECT object FROM libraries WHERE user_id=? ON CONFLICT DO NOTHING`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`DELETE FROM libraries WHERE user_id=?`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`DELETE FROM secrets WHERE user_id=?`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if err = queueChunkDeletes(tx, "user_id=?", uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`DELETE FROM sessions WHERE user_id=?`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`DELETE FROM session_tombstones WHERE user_id=?`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`DELETE FROM password_reset_codes WHERE user_id=?`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`DELETE FROM recovery_delegations WHERE user_id=?`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`DELETE FROM install_tokens WHERE user_id=?`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`UPDATE enroll_keys SET revoked_at=? WHERE user_id=? AND revoked_at=0 AND enc_vault_key IS NOT NULL`, now, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+
+	rows, err := tx.Query(`SELECT id FROM devices WHERE user_id=? AND status='active'`, uid)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	for rows.Next() {
+		var did string
+		if scanErr := rows.Scan(&did); scanErr != nil {
+			rows.Close()
+			return nil, nil, nil, nil, scanErr
+		}
+		oldDevices = append(oldDevices, did)
+	}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return nil, nil, nil, nil, err
+	}
+
+	if _, err = tx.Exec(`DELETE FROM tokens WHERE user_id=?`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if _, err = tx.Exec(`UPDATE devices SET status='revoked' WHERE user_id=? AND status='active'`, uid); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	return identityWrapped, identitySalt, identityHash, oldDevices, nil
+}
+
 // aigateEnrollVault stores an AIGate identity-wrapped copy of an existing
-// account's vault key after the user binds an AIGate identity and unlocks
-// their vault locally. It is idempotent and respects identity_disabled=1.
+// account's vault key from any authenticated full-scope device (during QR login
+// or background daemon sync). When the account has already bound an AIGate
+// subject, the key is wrapped under that subject; otherwise it is wrapped under
+// the account's verified email and upgraded to the subject key on first QR login.
+// It is idempotent and respects identity_disabled=1.
 func (s *Server) aigateEnrollVault(w http.ResponseWriter, r *http.Request) {
 	if scopeOf(r) != api.ScopeFull {
 		writeErr(w, http.StatusForbidden, "full device scope required")
@@ -424,22 +576,12 @@ func (s *Server) aigateEnrollVault(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
+	var email string
 	var identityWrapped []byte
 	var identityDisabled int
-	err = tx.QueryRow("SELECT enc_vault_key_identity,identity_disabled FROM users WHERE id=? AND status='active'"+s.st.d.forUpdate(), uid).Scan(&identityWrapped, &identityDisabled)
+	err = tx.QueryRow("SELECT email,enc_vault_key_identity,identity_disabled FROM users WHERE id=? AND status='active'"+s.st.d.forUpdate(), uid).Scan(&email, &identityWrapped, &identityDisabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		writeErr(w, http.StatusForbidden, "account is not active")
-		return
-	}
-	if err != nil {
-		s.writeStoreErr(w, err)
-		return
-	}
-
-	var subject string
-	err = tx.QueryRow("SELECT subject FROM aigate_accounts WHERE user_id=?", uid).Scan(&subject)
-	if errors.Is(err, sql.ErrNoRows) {
-		writeErr(w, http.StatusPreconditionFailed, "AIGate identity is not bound to this account")
 		return
 	}
 	if err != nil {
@@ -453,7 +595,19 @@ func (s *Server) aigateEnrollVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	identityKey := s.aigateIdentityKey(subject)
+	var identityKey []byte
+	var subject string
+	err = tx.QueryRow("SELECT subject FROM aigate_accounts WHERE user_id=?", uid).Scan(&subject)
+	switch {
+	case err == nil && subject != "":
+		identityKey = s.aigateIdentityKey(subject)
+	case errors.Is(err, sql.ErrNoRows):
+		identityKey = s.aigateEmailKey(email)
+	default:
+		s.writeStoreErr(w, err)
+		return
+	}
+
 	wrapped, err := crypto.WrapWithKEK(q.VaultKey, identityKey)
 	if err != nil {
 		s.writeStoreErr(w, err)
@@ -477,12 +631,28 @@ func (s *Server) aigateIdentityKey(subject string) []byte {
 	return crypto.HKDF(s.aigateVaultKey, "hearth-aigate-identity/"+subject)
 }
 
-func (s *Server) rewrapAIGateVault(identityWrapped []byte, subject string, bootstrapKey []byte) ([]byte, error) {
-	vaultKey, err := crypto.UnwrapWithKEK(identityWrapped, s.aigateIdentityKey(subject))
-	if err != nil {
-		return nil, err
+func (s *Server) aigateEmailKey(email string) []byte {
+	return crypto.HKDF(s.aigateVaultKey, "hearth-aigate-email/"+normEmail(email))
+}
+
+func (s *Server) unwrapAIGateVault(identityWrapped, identitySalt, identityHash []byte, subject, email string) ([]byte, bool, error) {
+	subjectKey := s.aigateIdentityKey(subject)
+	emailKey := s.aigateEmailKey(email)
+	if len(identitySalt) > 0 && len(identityHash) > 0 {
+		if hmac.Equal(authHash(identitySalt, subjectKey), identityHash) {
+			vk, err := crypto.UnwrapWithKEK(identityWrapped, subjectKey)
+			return vk, false, err
+		}
+		if hmac.Equal(authHash(identitySalt, emailKey), identityHash) {
+			vk, err := crypto.UnwrapWithKEK(identityWrapped, emailKey)
+			return vk, true, err
+		}
 	}
-	return crypto.WrapWithKEK(vaultKey, bootstrapKey)
+	if vk, err := crypto.UnwrapWithKEK(identityWrapped, subjectKey); err == nil {
+		return vk, false, nil
+	}
+	vk, err := crypto.UnwrapWithKEK(identityWrapped, emailKey)
+	return vk, true, err
 }
 
 func (s *Server) createAIGateUser(tx *txx, email, subject string, now int64) (int64, []byte, []byte, []byte, error) {
