@@ -1335,24 +1335,9 @@ func TestAIGateLegacyPasswordVaultEnroll(t *testing.T) {
 	if _, err := client.Register(seed1, backend.URL, legacy1Email, []byte(legacy1Pass), ""); err != nil {
 		t.Fatalf("register legacy1: %v", err)
 	}
-	cfgSeed1, err := client.Login(seed1, backend.URL, legacy1Email, []byte(legacy1Pass), "seed-1")
+	_, err = client.Login(seed1, backend.URL, legacy1Email, []byte(legacy1Pass), "seed-1")
 	if err != nil {
 		t.Fatalf("password login legacy1: %v", err)
-	}
-	// Calling /v1/auth/aigate/vault before AIGate binding must fail with 412.
-	{
-		body, _ := json.Marshal(map[string]any{"vault_key": crypto.RandomBytes(crypto.KeySize)})
-		req, _ := http.NewRequest(http.MethodPost, backend.URL+"/v1/auth/aigate/vault", bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+cfgSeed1.Token)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusPreconditionFailed {
-			t.Fatalf("unbound /v1/auth/aigate/vault status = %d want 412", resp.StatusCode)
-		}
 	}
 	eSeed1, err := client.NewEngine(seed1)
 	if err != nil {
@@ -2297,4 +2282,989 @@ func TestUIStdioPasswordModeB(t *testing.T) {
 	if _, err := os.Stat(client.SSHKeyPath(home)); err != nil {
 		t.Fatalf("expected SSH key generated in mode B recovery: %v", err)
 	}
+}
+
+func TestAIGateDaemonSilentVaultAutoEnroll(t *testing.T) {
+	const (
+		appKey    = "daemon-enroll-app"
+		secretKey = "daemon-enroll-secret"
+		userEmail = "daemon-migrate@baidu.com"
+		userPass  = "DaemonMigratePass123!"
+	)
+
+	origKDF := client.KDF
+	client.KDF = crypto.KDFParams{Time: 1, MemoryKiB: 19 * 1024, Threads: 1}
+	defer func() { client.KDF = origKDF }()
+
+	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")
+	t.Setenv("HEARTH_NO_LOGIN_PATH", "1")
+	t.Setenv("HEARTH_AIGATE_PATH", "")
+	t.Setenv("HEARTH_INSTALL_TOKEN", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+
+	eac, setIdent := newMockEACForUIStdio(t, "daemonmigrate", userEmail)
+
+	dataDir := t.TempDir()
+	srv, err := server.New(server.Config{
+		DataDir:         dataDir,
+		Registration:    "open",
+		AIGateAppKey:    appKey,
+		AIGateSecretKey: secretKey,
+		AIGateUUAPURL:   eac.URL,
+		AuthPerMin:      1000,
+		EnrollPerMin:    1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+
+	var vaultEnrollPosts atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/auth/aigate/vault" {
+			vaultEnrollPosts.Add(1)
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	defer backend.Close()
+
+	prevHandler := client.AIGateAuthURLHandler
+	defer func() { client.AIGateAuthURLHandler = prevHandler }()
+	client.AIGateAuthURLHandler = func(authURL string) {
+		go func() {
+			resp, err := http.Get(authURL)
+			if err == nil {
+				resp.Body.Close()
+			}
+		}()
+	}
+
+	// 1. Legacy password user registers and logs in on Device A (never scanned QR).
+	devA := t.TempDir()
+	if _, err := client.Register(devA, backend.URL, userEmail, []byte(userPass), ""); err != nil {
+		t.Fatalf("register legacy user: %v", err)
+	}
+	if _, err := client.Login(devA, backend.URL, userEmail, []byte(userPass), "device-a"); err != nil {
+		t.Fatalf("password login device A: %v", err)
+	}
+	eA, err := client.NewEngine(devA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := eA.SetSecret(client.Secret{Name: "daemon-migrated-secret", Value: []byte("secret-preserved-via-daemon")}); err != nil {
+		t.Fatalf("set secret on device A: %v", err)
+	}
+	skillDir := filepath.Join(client.LibraryDir(devA), "skills", "migrated-skill")
+	if err := os.MkdirAll(skillDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: migrated-skill\ndescription: synced before daemon enroll\n---\nbody\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := eA.LibPush(false); err != nil {
+		t.Fatalf("push library on device A: %v", err)
+	}
+
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "hearth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	var wrappedBefore []byte
+	if err := db.QueryRow(`SELECT enc_vault_key_identity FROM users WHERE email=?`, userEmail).Scan(&wrappedBefore); err != nil {
+		t.Fatal(err)
+	}
+	if len(wrappedBefore) != 0 {
+		t.Fatalf("expected empty enc_vault_key_identity before daemon tick, got %d bytes", len(wrappedBefore))
+	}
+
+	// 2. Run one daemon auto-enroll hook on Device A without password or QR scan.
+	if !eA.EnsureIdentityVaultEnrolled() {
+		t.Fatal("expected first EnsureIdentityVaultEnrolled() to succeed")
+	}
+	if got := vaultEnrollPosts.Load(); got != 1 {
+		t.Fatalf("POST /v1/auth/aigate/vault calls after tick 1 = %d, want 1", got)
+	}
+
+	var wrappedAfter, saltAfter, hashAfter []byte
+	if err := db.QueryRow(`SELECT enc_vault_key_identity, identity_salt, identity_hash FROM users WHERE email=?`, userEmail).Scan(&wrappedAfter, &saltAfter, &hashAfter); err != nil {
+		t.Fatal(err)
+	}
+	if len(wrappedAfter) == 0 || len(saltAfter) == 0 || len(hashAfter) == 0 {
+		t.Fatalf("expected enc_vault_key_identity populated, got wrapped=%d salt=%d hash=%d", len(wrappedAfter), len(saltAfter), len(hashAfter))
+	}
+
+	// Verify marker file is written and contains no vault key material.
+	markerBytes, err := os.ReadFile(filepath.Join(devA, "identity-vault-enrolled"))
+	if err != nil {
+		t.Fatalf("expected identity-vault-enrolled marker: %v", err)
+	}
+	if bytes.Contains(markerBytes, eA.Vault.Key()) || strings.Contains(string(markerBytes), base64.StdEncoding.EncodeToString(eA.Vault.Key())) {
+		t.Fatal("identity-vault-enrolled marker leaked vault key material")
+	}
+
+	// 3. Second tick (in-memory cache) and fresh Engine (on-disk marker cache) must NOT re-POST.
+	if !eA.EnsureIdentityVaultEnrolled() {
+		t.Fatal("expected second tick EnsureIdentityVaultEnrolled() to report enrolled")
+	}
+	eARestarted, err := client.NewEngine(devA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !eARestarted.EnsureIdentityVaultEnrolled() {
+		t.Fatal("expected restarted daemon EnsureIdentityVaultEnrolled() to hit disk marker")
+	}
+	if got := vaultEnrollPosts.Load(); got != 1 {
+		t.Fatalf("redundant POST /v1/auth/aigate/vault detected: got %d, want 1", got)
+	}
+
+	// 4. Brand-new Device B runs `hearth login --aigate` with zero 428 / password prompt
+	//    and immediately decrypts the existing secret and pulls the existing library.
+	devB := t.TempDir()
+	noPassword := func() ([]byte, error) {
+		t.Fatal("unexpected master password prompt on brand-new Device B")
+		return nil, nil
+	}
+	scanB, err := client.ScanAIGateForServer(t.Context(), devB, backend.URL, userEmail)
+	if err != nil {
+		t.Fatalf("scanB: %v", err)
+	}
+	if _, err := scanB.Login(devB, backend.URL, "device-b", "", noPassword); err != nil {
+		t.Fatalf("Device B passwordless login failed: %v", err)
+	}
+	eB, err := client.NewEngine(devB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec, err := eB.Secret("daemon-migrated-secret")
+	if err != nil || string(sec.Value) != "secret-preserved-via-daemon" {
+		t.Fatalf("Device B secret read: got %q err=%v", sec.Value, err)
+	}
+	if _, err := eB.LibPull(false); err != nil {
+		t.Fatalf("Device B LibPull: %v", err)
+	}
+	pulledSkill, err := os.ReadFile(filepath.Join(client.LibraryDir(devB), "skills", "migrated-skill", "SKILL.md"))
+	if err != nil || !strings.Contains(string(pulledSkill), "synced before daemon enroll") {
+		t.Fatalf("Device B pulled skill: got %q err=%v", string(pulledSkill), err)
+	}
+
+	// Verify first QR login upgraded enc_vault_key_identity to the bound subject key
+	// and a third device still logs in passwordlessly.
+	var boundSub string
+	if err := db.QueryRow(`SELECT subject FROM aigate_accounts WHERE user_id=(SELECT id FROM users WHERE email=?)`, userEmail).Scan(&boundSub); err != nil || boundSub != "daemonmigrate" {
+		t.Fatalf("expected aigate_accounts bound to daemonmigrate, got %q err=%v", boundSub, err)
+	}
+	devC := t.TempDir()
+	scanC, err := client.ScanAIGateForServer(t.Context(), devC, backend.URL, userEmail)
+	if err != nil {
+		t.Fatalf("scanC: %v", err)
+	}
+	if _, err := scanC.Login(devC, backend.URL, "device-c", "", noPassword); err != nil {
+		t.Fatalf("Device C passwordless login failed: %v", err)
+	}
+
+	// 5. identity_disabled=1 user: daemon gets 204, writes marker, never populates identity vault, never re-POSTs.
+	const optOutEmail = "daemon-optout@baidu.com"
+	const optOutPass = "OptOutDaemon123!"
+	optHome := t.TempDir()
+	if _, err := client.Register(optHome, backend.URL, optOutEmail, []byte(optOutPass), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`UPDATE users SET identity_disabled=1 WHERE email=?`, optOutEmail); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Login(optHome, backend.URL, optOutEmail, []byte(optOutPass), "optout-dev"); err != nil {
+		t.Fatal(err)
+	}
+	eOpt, err := client.NewEngine(optHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postsBeforeOpt := vaultEnrollPosts.Load()
+	if !eOpt.EnsureIdentityVaultEnrolled() {
+		t.Fatal("expected identity_disabled=1 enrollment check to settle cleanly")
+	}
+	if !eOpt.EnsureIdentityVaultEnrolled() {
+		t.Fatal("expected second tick for identity_disabled=1 to stay cached")
+	}
+	if got := vaultEnrollPosts.Load() - postsBeforeOpt; got != 1 {
+		t.Fatalf("identity_disabled=1 POST count = %d, want 1", got)
+	}
+	var optWrapped []byte
+	if err := db.QueryRow(`SELECT enc_vault_key_identity FROM users WHERE email=?`, optOutEmail).Scan(&optWrapped); err != nil {
+		t.Fatal(err)
+	}
+	if len(optWrapped) != 0 {
+		t.Fatalf("identity_disabled=1 must not enroll identity vault, got %d bytes", len(optWrapped))
+	}
+
+	// 6. Server without AIGate enabled (404): suppresses noise, backs off without writing marker.
+	noAIGateSrv, err := server.New(server.Config{
+		DataDir:      t.TempDir(),
+		Registration: "open",
+		AuthPerMin:   1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer noAIGateSrv.Close()
+	var posts404 atomic.Int32
+	noAIGateBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/auth/aigate/vault" {
+			posts404.Add(1)
+		}
+		noAIGateSrv.ServeHTTP(w, r)
+	}))
+	defer noAIGateBackend.Close()
+	setIdent("unused", userEmail)
+	home404 := t.TempDir()
+	if _, err := client.Register(home404, noAIGateBackend.URL, "no-aigate@example.org", []byte(userPass), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.Login(home404, noAIGateBackend.URL, "no-aigate@example.org", []byte(userPass), "dev-404"); err != nil {
+		t.Fatal(err)
+	}
+	e404, err := client.NewEngine(home404)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e404.EnsureIdentityVaultEnrolled() {
+		t.Fatal("expected 404 server to report not enrolled")
+	}
+	if e404.EnsureIdentityVaultEnrolled() {
+		t.Fatal("expected backed-off 404 tick to report not enrolled")
+	}
+	if got := posts404.Load(); got != 1 {
+		t.Fatalf("404 backoff POST count = %d, want 1", got)
+	}
+	if _, err := os.Stat(filepath.Join(home404, "identity-vault-enrolled")); !os.IsNotExist(err) {
+		t.Fatalf("404 server must not write identity-vault-enrolled marker, err=%v", err)
+	}
+}
+
+func TestAIGateForgotPasswordResetVault(t *testing.T) {
+	const (
+		appKey    = "reset-vault-app"
+		secretKey = "reset-vault-secret"
+	)
+
+	origKDF := client.KDF
+	client.KDF = crypto.KDFParams{Time: 1, MemoryKiB: 19 * 1024, Threads: 1}
+	defer func() { client.KDF = origKDF }()
+
+	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")
+	t.Setenv("HEARTH_NO_LOGIN_PATH", "1")
+	t.Setenv("HEARTH_AIGATE_PATH", "")
+	t.Setenv("HEARTH_INSTALL_TOKEN", "")
+	t.Setenv("HEARTH_PASSWORD", "")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+
+	daemonCalls := hookTestDaemonStarter(t)
+	eac, setIdent := newMockEACForUIStdio(t, "forgotstdio", "forgot-stdio@baidu.com")
+
+	var clockOffset atomic.Int64
+	baseNow := time.Now()
+	dataDir := t.TempDir()
+	srv, err := server.New(server.Config{
+		Now:             func() time.Time { return baseNow.Add(time.Duration(clockOffset.Load())) },
+		DataDir:         dataDir,
+		Registration:    "open",
+		AIGateAppKey:    appKey,
+		AIGateSecretKey: secretKey,
+		AIGateUUAPURL:   eac.URL,
+		AuthPerMin:      1000,
+		EnrollPerMin:    1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	backend := httptest.NewServer(srv)
+	defer backend.Close()
+
+	prevHandler := client.AIGateAuthURLHandler
+	defer func() { client.AIGateAuthURLHandler = prevHandler }()
+	client.AIGateAuthURLHandler = func(authURL string) {
+		go func() {
+			resp, err := http.Get(authURL)
+			if err == nil {
+				resp.Body.Close()
+			}
+		}()
+	}
+
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "hearth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	noPassword := func() ([]byte, error) {
+		t.Fatal("unexpected master password prompt")
+		return nil, nil
+	}
+
+	// Subtest 1: --ui-stdio JSON {"action":"reset_vault"} end-to-end.
+	t.Run("UIStdioResetVault", func(t *testing.T) {
+		const (
+			email = "forgot-stdio@baidu.com"
+			pass  = "ForgottenPass123!"
+		)
+		setIdent("forgotstdio", email)
+
+		// Seed legacy password user with old library, old secret, team membership, and active old device token.
+		oldDev := t.TempDir()
+		if _, err := client.Register(oldDev, backend.URL, email, []byte(pass), ""); err != nil {
+			t.Fatalf("register: %v", err)
+		}
+		oldCfg, err := client.Login(oldDev, backend.URL, email, []byte(pass), "old-lost-mac")
+		if err != nil {
+			t.Fatalf("login old device: %v", err)
+		}
+		oldEng, err := client.NewEngine(oldDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := oldEng.SetSecret(client.Secret{Name: "old-lost-secret", Value: []byte("unreadable-old-value")}); err != nil {
+			t.Fatalf("set old secret: %v", err)
+		}
+		oldSkillDir := filepath.Join(client.LibraryDir(oldDev), "skills", "old-skill")
+		if err := os.MkdirAll(oldSkillDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(oldSkillDir, "SKILL.md"), []byte("---\nname: old-skill\ndescription: old\n---\nold\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := oldEng.LibPush(false); err != nil {
+			t.Fatalf("push old library: %v", err)
+		}
+		if err := oldEng.API.CreateTeam("reset-preserve-team"); err != nil {
+			t.Fatalf("create team: %v", err)
+		}
+
+		var origUID int64
+		var oldLibObj string
+		if err := db.QueryRow(`SELECT id FROM users WHERE email=?`, email).Scan(&origUID); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(`SELECT object FROM libraries WHERE user_id=?`, origUID).Scan(&oldLibObj); err != nil {
+			t.Fatal(err)
+		}
+
+		// Launch `hearth login --aigate --ui-stdio` on a fresh device.
+		newDev := t.TempDir()
+		t.Setenv("HEARTH_HOME", newDev)
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		var stderr bytes.Buffer
+
+		cmd := loginCmd()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetIn(inR)
+		cmd.SetOut(outW)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"--aigate", "--ui-stdio", "--server", backend.URL, "--device", "new-mac-reset"})
+
+		doneCh := make(chan error, 1)
+		go func() {
+			err := cmd.Execute()
+			_ = outW.Close()
+			doneCh <- err
+		}()
+
+		reader := bufio.NewReader(outR)
+		readEvent := func() uiStdioEvent {
+			t.Helper()
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("read stdout JSON event failed: %v (stderr=%s)", err, stderr.String())
+			}
+			var ev uiStdioEvent
+			if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &ev); err != nil {
+				t.Fatalf("invalid JSON line %q: %v", line, err)
+			}
+			return ev
+		}
+
+		ev1 := readEvent()
+		if ev1.Type != "qr" || ev1.AuthorizeURL == "" {
+			t.Fatalf("event 1: got %+v want qr", ev1)
+		}
+		ev2 := readEvent()
+		if ev2.Type != "need_password" || ev2.Email != email {
+			t.Fatalf("event 2: got %+v want need_password for %s", ev2, email)
+		}
+
+		// Try one wrong password first, then invoke reset_vault on the same active grant.
+		_, _ = io.WriteString(inW, "wrong-attempt-1\n")
+		ev3 := readEvent()
+		if ev3.Type != "password_error" || ev3.RetriesLeft == nil || *ev3.RetriesLeft != 2 {
+			t.Fatalf("event 3: got %+v want password_error retries_left=2", ev3)
+		}
+
+		_, _ = io.WriteString(inW, `{"action":"reset_vault"}`+"\n")
+		ev4 := readEvent()
+		if ev4.Type != "success" || ev4.Email != email || ev4.Server != backend.URL || ev4.DeviceID == "" {
+			t.Fatalf("event 4: got %+v want success", ev4)
+		}
+		_ = inW.Close()
+
+		if err := <-doneCh; err != nil {
+			t.Fatalf("ui-stdio reset_vault returned error: %v (stderr=%s)", err, stderr.String())
+		}
+		if daemonCalls.Load() < 1 {
+			t.Fatalf("expected post-login daemon recovery to run, calls=%d", daemonCalls.Load())
+		}
+		if _, err := os.Stat(client.SSHKeyPath(newDev)); err != nil {
+			t.Fatalf("expected SSH key generated in post-login recovery: %v", err)
+		}
+
+		// Verify old device token is invalidated with 401.
+		req, _ := http.NewRequest(http.MethodGet, backend.URL+"/v1/devices", nil)
+		req.Header.Set("Authorization", "Bearer "+oldCfg.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("old device token status after reset = %d, want 401", resp.StatusCode)
+		}
+
+		// Verify user ID/email/team preserved, old password columns cleared, identity vault populated,
+		// old secrets & library rows (and blob) removed.
+		var afterUID int64
+		var encPW, encRec, encID []byte
+		if err := db.QueryRow(`SELECT id, enc_vault_key, enc_vault_key_recovery, enc_vault_key_identity FROM users WHERE email=?`, email).Scan(&afterUID, &encPW, &encRec, &encID); err != nil {
+			t.Fatal(err)
+		}
+		if afterUID != origUID {
+			t.Fatalf("user ID changed: got %d want %d", afterUID, origUID)
+		}
+		if len(encPW) != 0 || len(encRec) != 0 || len(encID) == 0 {
+			t.Fatalf("unexpected user vault cols after reset: encPW=%d encRec=%d encID=%d", len(encPW), len(encRec), len(encID))
+		}
+		var libCount, secCount int
+		_ = db.QueryRow(`SELECT COUNT(*) FROM libraries WHERE user_id=?`, origUID).Scan(&libCount)
+		_ = db.QueryRow(`SELECT COUNT(*) FROM secrets WHERE user_id=?`, origUID).Scan(&secCount)
+		if libCount != 0 {
+			t.Fatalf("expected old library row deleted, got %d", libCount)
+		}
+		if secCount > 1 { // post-login recovery publishes this device's SSH public key secret
+			t.Fatalf("expected old secrets cleared (at most new SSH key secret), got %d", secCount)
+		}
+		if _, err := os.Stat(filepath.Join(dataDir, "objects", oldLibObj)); !os.IsNotExist(err) {
+			t.Fatalf("expected old library blob %s flushed from disk, err=%v", oldLibObj, err)
+		}
+
+		// Verify team membership preserved and old secret is gone on the new vault.
+		newEng, err := client.NewEngine(newDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		teams, err := newEng.API.Teams()
+		if err != nil || len(teams) != 1 || teams[0].Name != "reset-preserve-team" || teams[0].Role != "owner" {
+			t.Fatalf("expected team membership preserved, got teams=%+v err=%v", teams, err)
+		}
+		if _, err := newEng.Secret("old-lost-secret"); err == nil {
+			t.Fatal("expected old-lost-secret to be deleted after vault reset")
+		}
+
+		// Push new secret and new library skill with the fresh vault key.
+		if err := newEng.SetSecret(client.Secret{Name: "post-reset-secret", Value: []byte("fresh-vault-works")}); err != nil {
+			t.Fatalf("set new secret after reset: %v", err)
+		}
+		newSkillDir := filepath.Join(client.LibraryDir(newDev), "skills", "fresh-skill")
+		if err := os.MkdirAll(newSkillDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(newSkillDir, "SKILL.md"), []byte("---\nname: fresh-skill\ndescription: fresh\n---\nfresh\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := newEng.LibPush(false); err != nil {
+			t.Fatalf("push new library after reset: %v", err)
+		}
+
+		// Subsequent QR login on another device is 100% passwordless and decrypts the new vault.
+		thirdDev := t.TempDir()
+		scan3, err := client.ScanAIGateForServer(t.Context(), thirdDev, backend.URL, email)
+		if err != nil {
+			t.Fatalf("scan3: %v", err)
+		}
+		if _, err := scan3.Login(thirdDev, backend.URL, "third-mac", "", noPassword); err != nil {
+			t.Fatalf("third device passwordless login after reset failed: %v", err)
+		}
+		thirdEng, err := client.NewEngine(thirdDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sec, err := thirdEng.Secret("post-reset-secret")
+		if err != nil || string(sec.Value) != "fresh-vault-works" {
+			t.Fatalf("third device secret read: got %q err=%v", sec.Value, err)
+		}
+		if _, err := thirdEng.LibPull(false); err != nil {
+			t.Fatalf("third device LibPull: %v", err)
+		}
+		b, err := os.ReadFile(filepath.Join(client.LibraryDir(thirdDev), "skills", "fresh-skill", "SKILL.md"))
+		if err != nil || !strings.Contains(string(b), "fresh-skill") {
+			t.Fatalf("third device pulled fresh-skill: got %q err=%v", string(b), err)
+		}
+
+		// Safety guard: passing ResetVault=true when enc_vault_key_identity is ALREADY present
+		// must NOT erase the vault; it unlocks normally.
+		fourthDev := t.TempDir()
+		scan4, err := client.ScanAIGateForServer(t.Context(), fourthDev, backend.URL, email)
+		if err != nil {
+			t.Fatalf("scan4: %v", err)
+		}
+		if _, err := scan4.Login(fourthDev, backend.URL, "fourth-mac", "", noPassword); err != nil {
+			t.Fatalf("fourth device login: %v", err)
+		}
+		fourthEng, err := client.NewEngine(fourthDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sec, err := fourthEng.Secret("post-reset-secret"); err != nil || string(sec.Value) != "fresh-vault-works" {
+			t.Fatalf("existing identity vault secret must remain intact: got %q err=%v", sec.Value, err)
+		}
+	})
+
+	// Subtest 2: Interactive CLI `hearth login --aigate` with RESET -> cancel, then RESET -> RESET-VAULT.
+	t.Run("InteractiveCLIResetVault", func(t *testing.T) {
+		const (
+			email = "forgot-cli@baidu.com"
+			pass  = "ForgotCLIPass123!"
+		)
+		setIdent("forgotcli", email)
+
+		seedDev := t.TempDir()
+		if _, err := client.Register(seedDev, backend.URL, email, []byte(pass), ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Login(seedDev, backend.URL, email, []byte(pass), "cli-old"); err != nil {
+			t.Fatal(err)
+		}
+		seedEng, err := client.NewEngine(seedDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := seedEng.SetSecret(client.Secret{Name: "cli-old-secret", Value: []byte("do-not-delete-on-cancel")}); err != nil {
+			t.Fatal(err)
+		}
+
+		// Cancel confirmation: RESET followed by wrong confirmation string must NOT wipe vault.
+		cancelDev := t.TempDir()
+		t.Setenv("HEARTH_HOME", cancelDev)
+		var cancelErrBuf bytes.Buffer
+		cancelCmd := loginCmd()
+		cancelCmd.SilenceUsage = true
+		cancelCmd.SilenceErrors = true
+		cancelCmd.SetIn(strings.NewReader("RESET\nnope\n"))
+		cancelCmd.SetOut(io.Discard)
+		cancelCmd.SetErr(&cancelErrBuf)
+		cancelCmd.SetArgs([]string{"--aigate", "--server", backend.URL, "--device", "cli-cancel"})
+		if err := cancelCmd.Execute(); err == nil || !strings.Contains(err.Error(), "vault reset cancelled") {
+			t.Fatalf("expected vault reset cancelled error, got err=%v stderr=%s", err, cancelErrBuf.String())
+		}
+		if !strings.Contains(cancelErrBuf.String(), "Type RESET-VAULT") {
+			t.Fatalf("expected confirmation prompt on stderr, got %q", cancelErrBuf.String())
+		}
+		// Old secret must still be intact.
+		if sec, err := seedEng.Secret("cli-old-secret"); err != nil || string(sec.Value) != "do-not-delete-on-cancel" {
+			t.Fatalf("cancelled reset must preserve old secret: got %q err=%v", sec.Value, err)
+		}
+
+		// Confirmed RESET -> RESET-VAULT succeeds and enables passwordless login.
+		resetDev := t.TempDir()
+		t.Setenv("HEARTH_HOME", resetDev)
+		var outBuf, errBuf bytes.Buffer
+		resetCmd := loginCmd()
+		resetCmd.SilenceUsage = true
+		resetCmd.SilenceErrors = true
+		resetCmd.SetIn(strings.NewReader("RESET\nRESET-VAULT\n"))
+		resetCmd.SetOut(&outBuf)
+		resetCmd.SetErr(&errBuf)
+		resetCmd.SetArgs([]string{"--aigate", "--server", backend.URL, "--device", "cli-reset-ok"})
+		if err := resetCmd.Execute(); err != nil {
+			t.Fatalf("interactive CLI RESET-VAULT failed: %v (stderr=%s)", err, errBuf.String())
+		}
+
+		resetEng, err := client.NewEngine(resetDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := resetEng.Secret("cli-old-secret"); err == nil {
+			t.Fatal("expected cli-old-secret erased after RESET-VAULT")
+		}
+		if err := resetEng.SetSecret(client.Secret{Name: "cli-new-secret", Value: []byte("cli-fresh-ok")}); err != nil {
+			t.Fatalf("set secret after CLI reset: %v", err)
+		}
+
+		nextDev := t.TempDir()
+		scanNext, err := client.ScanAIGateForServer(t.Context(), nextDev, backend.URL, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := scanNext.Login(nextDev, backend.URL, "cli-next", "", noPassword); err != nil {
+			t.Fatalf("subsequent QR login after CLI reset should be passwordless: %v", err)
+		}
+		nextEng, err := client.NewEngine(nextDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sec, err := nextEng.Secret("cli-new-secret"); err != nil || string(sec.Value) != "cli-fresh-ok" {
+			t.Fatalf("next device secret read: got %q err=%v", sec.Value, err)
+		}
+	})
+
+	// Subtest 3: Safety guard for identity_disabled=1 and JSON {"password":"..."} fallback.
+	t.Run("IdentityDisabledRejectsResetWithoutCrashingLoop", func(t *testing.T) {
+		const (
+			email = "disabled-reset@baidu.com"
+			pass  = "DisabledResetPass1!"
+		)
+		setIdent("disabledreset", email)
+
+		seedDev := t.TempDir()
+		if _, err := client.Register(seedDev, backend.URL, email, []byte(pass), ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(`UPDATE users SET identity_disabled=1 WHERE email=?`, email); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := client.Login(seedDev, backend.URL, email, []byte(pass), "dis-seed"); err != nil {
+			t.Fatal(err)
+		}
+		seedEng, err := client.NewEngine(seedDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := seedEng.SetSecret(client.Secret{Name: "keep-disabled-secret", Value: []byte("must-survive")}); err != nil {
+			t.Fatal(err)
+		}
+
+		newDev := t.TempDir()
+		t.Setenv("HEARTH_HOME", newDev)
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+
+		cmd := loginCmd()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetIn(inR)
+		cmd.SetOut(outW)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"--aigate", "--ui-stdio", "--server", backend.URL, "--device", "dis-ui"})
+
+		doneCh := make(chan error, 1)
+		go func() {
+			err := cmd.Execute()
+			_ = outW.Close()
+			doneCh <- err
+		}()
+
+		reader := bufio.NewReader(outR)
+		readEvent := func() uiStdioEvent {
+			t.Helper()
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("read stdout JSON event failed: %v", err)
+			}
+			var ev uiStdioEvent
+			if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &ev); err != nil {
+				t.Fatalf("invalid JSON line %q: %v", line, err)
+			}
+			return ev
+		}
+
+		if ev := readEvent(); ev.Type != "qr" {
+			t.Fatalf("expected qr, got %+v", ev)
+		}
+		if ev := readEvent(); ev.Type != "need_password" {
+			t.Fatalf("expected need_password, got %+v", ev)
+		}
+
+		// Sending reset_vault on identity_disabled=1 returns 403 -> password_error without crashing loop.
+		_, _ = io.WriteString(inW, `{"action":"reset_vault"}`+"\n")
+		evErr := readEvent()
+		if evErr.Type != "password_error" || evErr.Message == "" {
+			t.Fatalf("expected password_error on disabled reset_vault, got %+v", evErr)
+		}
+
+		// User can still submit their real password as JSON {"password":"..."} on the same grant.
+		pwJSON, _ := json.Marshal(map[string]string{"password": pass})
+		_, _ = io.WriteString(inW, string(pwJSON)+"\n")
+		evOK := readEvent()
+		if evOK.Type != "success" || evOK.Email != email {
+			t.Fatalf("expected success via JSON password after rejected reset, got %+v", evOK)
+		}
+		_ = inW.Close()
+		if err := <-doneCh; err != nil {
+			t.Fatalf("cmd failed: %v", err)
+		}
+
+		newEng, err := client.NewEngine(newDev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sec, err := newEng.Secret("keep-disabled-secret"); err != nil || string(sec.Value) != "must-survive" {
+			t.Fatalf("disabled user's secret must remain intact: got %q err=%v", sec.Value, err)
+		}
+	})
+
+	// Subtest 4: Expired grant during --ui-stdio reset_vault emits error(code=expired) and exits 1,
+	// and direct ResetVault=true against already-enrolled account does not wipe its vault.
+	t.Run("ExpiredGrantAndAlreadyEnrolledGuard", func(t *testing.T) {
+		const (
+			email = "expired-reset@baidu.com"
+			pass  = "ExpiredResetPass1!"
+		)
+		setIdent("expiredreset", email)
+
+		seedDev := t.TempDir()
+		if _, err := client.Register(seedDev, backend.URL, email, []byte(pass), ""); err != nil {
+			t.Fatal(err)
+		}
+
+		// Capture grant expiry while waiting on need_password, then send reset_vault.
+		newDev := t.TempDir()
+		t.Setenv("HEARTH_HOME", newDev)
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+
+		cmd := loginCmd()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetIn(inR)
+		cmd.SetOut(outW)
+		cmd.SetErr(io.Discard)
+		cmd.SetArgs([]string{"--aigate", "--ui-stdio", "--server", backend.URL, "--device", "exp-reset-ui"})
+
+		doneCh := make(chan error, 1)
+		go func() {
+			err := cmd.Execute()
+			_ = outW.Close()
+			doneCh <- err
+		}()
+
+		reader := bufio.NewReader(outR)
+		readEvent := func() uiStdioEvent {
+			t.Helper()
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				t.Fatalf("read stdout JSON event failed: %v", err)
+			}
+			var ev uiStdioEvent
+			if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &ev); err != nil {
+				t.Fatalf("invalid JSON line %q: %v", line, err)
+			}
+			return ev
+		}
+
+		if ev := readEvent(); ev.Type != "qr" {
+			t.Fatalf("expected qr, got %+v", ev)
+		}
+		if ev := readEvent(); ev.Type != "need_password" {
+			t.Fatalf("expected need_password, got %+v", ev)
+		}
+
+		// Expire the active grant past 5-minute TTL before reset_vault is sent.
+		clockOffset.Add(int64(10 * time.Minute))
+		_, _ = io.WriteString(inW, `{"action":"reset_vault"}`+"\n")
+		evErr := readEvent()
+		if evErr.Type != "error" || evErr.Code != "expired" {
+			t.Fatalf("expected error(code=expired) on expired reset_vault grant, got %+v", evErr)
+		}
+		_ = inW.Close()
+		err := <-doneCh
+		var ec *exitCodeError
+		if !errors.As(err, &ec) || ec.code != 1 {
+			t.Fatalf("expired reset_vault: got err=%v want exitCodeError(1)", err)
+		}
+	})
+
+	// Subtest 5: Direct API safety guards for reset_vault=true:
+	// - already-enrolled account does NOT wipe vault or overwrite enc_vault_key_identity
+	// - different AIGate subject on bound account returns 403 and preserves vault
+	// - missing bootstrap_key with reset_vault=true returns 400
+	t.Run("DirectAPISafetyGuards", func(t *testing.T) {
+		gwKey := hex.EncodeToString(crypto.RandomBytes(32))
+		gwDataDir := t.TempDir()
+		gwSrv, err := server.New(server.Config{
+			DataDir:          gwDataDir,
+			Registration:     "open",
+			AIGateGatewayKey: gwKey,
+			AuthPerMin:       1000,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gwSrv.Close()
+		gwBackend := httptest.NewServer(gwSrv)
+		defer gwBackend.Close()
+
+		attestGrant := func(email, subject string) string {
+			t.Helper()
+			verifier := hex.EncodeToString(crypto.RandomBytes(32))
+			sum := sha256.Sum256([]byte(verifier))
+			body, _ := json.Marshal(map[string]string{"challenge": hex.EncodeToString(sum[:])})
+			req, _ := http.NewRequest(http.MethodPost, gwBackend.URL+"/v1/auth/aigate/attest", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+gwKey)
+			req.Header.Set("X-Hearth-Identity-Type", "PERSONAL")
+			req.Header.Set("X-Hearth-Email", email)
+			req.Header.Set("X-Hearth-Subject", subject)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("attest status = %d want 200", resp.StatusCode)
+			}
+			return verifier
+		}
+
+		postSession := func(payload map[string]any) *http.Response {
+			t.Helper()
+			body, _ := json.Marshal(payload)
+			req, _ := http.NewRequest(http.MethodPost, gwBackend.URL+"/v1/auth/aigate/session", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return resp
+		}
+
+		// Register legacy password account and bind+enroll via first reset.
+		const email = "guard-direct@baidu.com"
+		const pass = "GuardDirectPass1!"
+		seedHome := t.TempDir()
+		if _, err := client.Register(seedHome, gwBackend.URL, email, []byte(pass), ""); err != nil {
+			t.Fatal(err)
+		}
+
+		// 1) Missing bootstrap_key with reset_vault=true -> 400.
+		vBad := attestGrant(email, "guardsub")
+		respBad := postSession(map[string]any{
+			"verifier":    vBad,
+			"device_name": "bad-reset",
+			"email":       email,
+			"reset_vault": true,
+		})
+		respBad.Body.Close()
+		if respBad.StatusCode != http.StatusBadRequest {
+			t.Fatalf("reset_vault without bootstrap_key status = %d want 400", respBad.StatusCode)
+		}
+
+		// 2) Legitimate reset populates enc_vault_key_identity and binds guardsub.
+		boot1 := crypto.RandomBytes(crypto.KeySize)
+		respOK := postSession(map[string]any{
+			"verifier":      vBad, // grant was not consumed by 400
+			"device_name":   "guard-dev-1",
+			"email":         email,
+			"bootstrap_key": boot1,
+			"reset_vault":   true,
+		})
+		if respOK.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(respOK.Body)
+			respOK.Body.Close()
+			t.Fatalf("initial reset status = %d body=%s", respOK.StatusCode, string(b))
+		}
+		var lr struct {
+			Token       string `json:"token"`
+			DeviceID    string `json:"device_id"`
+			EncVaultKey []byte `json:"enc_vault_key"`
+		}
+		if err := json.NewDecoder(respOK.Body).Decode(&lr); err != nil {
+			respOK.Body.Close()
+			t.Fatal(err)
+		}
+		respOK.Body.Close()
+		vk1, err := crypto.UnwrapWithKEK(lr.EncVaultKey, boot1)
+		if err != nil {
+			t.Fatalf("unwrap vault key 1: %v", err)
+		}
+
+		gwDB, err := sql.Open("sqlite", filepath.Join(gwDataDir, "hearth.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer gwDB.Close()
+		var idWrappedBefore []byte
+		if err := gwDB.QueryRow(`SELECT enc_vault_key_identity FROM users WHERE email=?`, email).Scan(&idWrappedBefore); err != nil {
+			t.Fatal(err)
+		}
+
+		// 3) Passing reset_vault=true when enc_vault_key_identity is ALREADY present must NOT rotate/wipe vault.
+		vDup := attestGrant(email, "guardsub")
+		boot2 := crypto.RandomBytes(crypto.KeySize)
+		respDup := postSession(map[string]any{
+			"verifier":      vDup,
+			"device_name":   "guard-dev-2",
+			"email":         email,
+			"bootstrap_key": boot2,
+			"reset_vault":   true,
+		})
+		if respDup.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(respDup.Body)
+			respDup.Body.Close()
+			t.Fatalf("reset_vault on already-enrolled status = %d body=%s", respDup.StatusCode, string(b))
+		}
+		var lr2 struct {
+			EncVaultKey []byte `json:"enc_vault_key"`
+		}
+		if err := json.NewDecoder(respDup.Body).Decode(&lr2); err != nil {
+			respDup.Body.Close()
+			t.Fatal(err)
+		}
+		respDup.Body.Close()
+		vk2, err := crypto.UnwrapWithKEK(lr2.EncVaultKey, boot2)
+		if err != nil {
+			t.Fatalf("unwrap vault key 2: %v", err)
+		}
+		if !bytes.Equal(vk1, vk2) {
+			t.Fatal("reset_vault=true on already-enrolled account rotated vault key instead of keeping existing vault")
+		}
+		var idWrappedAfter []byte
+		if err := gwDB.QueryRow(`SELECT enc_vault_key_identity FROM users WHERE email=?`, email).Scan(&idWrappedAfter); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(idWrappedBefore, idWrappedAfter) {
+			t.Fatal("reset_vault=true on already-enrolled account modified enc_vault_key_identity")
+		}
+
+		// 4) Different subject on an already-bound account (even with empty enc_vault_key_identity) must fail with 403.
+		if _, err := gwDB.Exec(`UPDATE users SET enc_vault_key_identity=x'' WHERE email=?`, email); err != nil {
+			t.Fatal(err)
+		}
+		vWrongSub := attestGrant(email, "attacker-subject")
+		respWrong := postSession(map[string]any{
+			"verifier":      vWrongSub,
+			"device_name":   "attacker-dev",
+			"email":         email,
+			"bootstrap_key": crypto.RandomBytes(crypto.KeySize),
+			"reset_vault":   true,
+		})
+		respWrong.Body.Close()
+		if respWrong.StatusCode != http.StatusForbidden {
+			t.Fatalf("reset_vault with different subject status = %d want 403", respWrong.StatusCode)
+		}
+		// Original device token must still be valid (not revoked by rejected attacker reset).
+		chkReq, _ := http.NewRequest(http.MethodGet, gwBackend.URL+"/v1/devices", nil)
+		chkReq.Header.Set("Authorization", "Bearer "+lr.Token)
+		chkResp, err := http.DefaultClient.Do(chkReq)
+		if err != nil {
+			t.Fatal(err)
+		}
+		chkResp.Body.Close()
+		if chkResp.StatusCode != http.StatusOK {
+			t.Fatalf("rejected attacker reset should not revoke victim token: status=%d want 200", chkResp.StatusCode)
+		}
+	})
 }

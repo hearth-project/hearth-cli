@@ -30,6 +30,10 @@ type Engine struct {
 
 	relaySessions sync.RWMutex // held for the lifetime of every admitted relay stream
 
+	identityVaultMu         sync.Mutex
+	identityVaultDone       bool
+	identityVaultRetryAfter time.Time
+
 	autoTargets []library.Target // LibTargets as derived from agents config (not set by a caller)
 }
 

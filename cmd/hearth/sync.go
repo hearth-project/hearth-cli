@@ -351,6 +351,9 @@ func daemonCmd() *cobra.Command {
 				if ctx.Err() != nil {
 					return true, nil
 				}
+				// Silently migrate existing password-logged-in devices to
+				// passwordless AIGate identity vault unlock (one-shot cached).
+				e.EnsureIdentityVaultEnrolled()
 				if time.Since(lastUsage) >= time.Hour {
 					lastUsage = time.Now()
 					for _, team := range client.AutoShareTeams(e.Home) {

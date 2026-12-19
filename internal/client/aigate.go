@@ -14,6 +14,7 @@ import (
 	"net/mail"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -31,6 +32,9 @@ var (
 	ErrAIGateExpired = errors.New("EAC login timed out")
 	// ErrAIGatePasswordExhausted indicates master password unlock exceeded its retry budget.
 	ErrAIGatePasswordExhausted = errors.New("master password attempts exhausted")
+	// ErrAIGateResetVault is returned by AIGateLoginOptions.Password when the caller
+	// elects to reset an undecryptable legacy vault and sign in passwordlessly.
+	ErrAIGateResetVault = errors.New("reset vault requested")
 )
 
 // AIGateScanOptions customizes EAC / AIGate scanning (e.g. for --ui-stdio).
@@ -48,6 +52,7 @@ type AIGateLoginOptions struct {
 	MaxAttempts     int // default 3
 	OnNeedPassword  func(email string)
 	OnPasswordError func(err error, empty bool, retriesLeft int)
+	OnResetError    func(err error)
 	Password        func() ([]byte, error)
 }
 
@@ -493,9 +498,13 @@ func (s *AIGateScan) LoginWithOptions(home, server, device, install string, opts
 				return current, err
 			}
 			if resp.NeedsIdentityVault {
-				if enrollErr := enrollAIGateVault(a, current.Token, vault.Key()); enrollErr != nil {
+				if enrolled, enrollErr := enrollAIGateVault(a, current.Token, vault.Key()); enrollErr != nil {
 					fmt.Fprintf(os.Stderr, "warning: could not enable passwordless Ruliu vault unlock: %v\n", enrollErr)
+				} else if enrolled {
+					saveIdentityVaultMarker(home, current)
 				}
+			} else {
+				saveIdentityVaultMarker(home, current)
 			}
 			return current, nil
 		}
@@ -533,11 +542,39 @@ func (s *AIGateScan) LoginWithOptions(home, server, device, install string, opts
 			opts.OnNeedPassword(s.Email)
 		}
 		var lastErr error
+		resetErrors := 0
 		for attempt := 1; attempt <= attempts; attempt++ {
 			if opts.Password == nil {
 				return nil, errors.New("master password prompt unavailable")
 			}
 			pw, err := opts.Password()
+			if errors.Is(err, ErrAIGateResetVault) {
+				resetReq := api.AIGateSessionRequest{
+					Verifier:     s.verifier,
+					DeviceName:   device,
+					Email:        s.Email,
+					BootstrapKey: bootstrap,
+					ResetVault:   true,
+				}
+				_, resetErr := a.do("POST", path, resetReq, nil, nil, &resp)
+				if resetErr == nil {
+					unwrap = unwrapBootstrap
+					lastErr = nil
+					break
+				}
+				if StatusOf(resetErr) == http.StatusForbidden && strings.Contains(strings.ToLower(resetErr.Error()), "expired") {
+					return nil, resetErr
+				}
+				if opts.OnResetError != nil {
+					resetErrors++
+					if resetErrors < 5 {
+						opts.OnResetError(resetErr)
+						attempt--
+						continue
+					}
+				}
+				return nil, resetErr
+			}
 			if err != nil {
 				if lastErr != nil {
 					return nil, lastErr
@@ -576,7 +613,7 @@ func (s *AIGateScan) LoginWithOptions(home, server, device, install string, opts
 					if opts.OnPasswordError != nil {
 						opts.OnPasswordError(err, false, attempts-attempt)
 					} else if !opts.Quiet {
-						fmt.Fprintf(os.Stderr, "Incorrect Hearth master password. Please try again (%s).\n", remainingAttemptsText(attempts-attempt))
+						fmt.Fprintf(os.Stderr, "Incorrect Hearth master password. Please try again (%s). (Forgot it? Use `hearth recover` with a Recovery Key, or type RESET.)\n", remainingAttemptsText(attempts-attempt))
 					}
 					continue
 				}
@@ -600,22 +637,122 @@ func (s *AIGateScan) LoginWithOptions(home, server, device, install string, opts
 		return cfg, err
 	}
 	if resp.NeedsIdentityVault {
-		if enrollErr := enrollAIGateVault(a, resp.Token, key); enrollErr != nil {
+		if enrolled, enrollErr := enrollAIGateVault(a, resp.Token, key); enrollErr != nil {
 			fmt.Fprintf(os.Stderr, "warning: could not enable passwordless Ruliu vault unlock: %v\n", enrollErr)
+		} else if enrolled {
+			saveIdentityVaultMarker(home, cfg)
 		}
+	} else {
+		saveIdentityVaultMarker(home, cfg)
 	}
 	return cfg, nil
 }
 
-func enrollAIGateVault(a *API, token string, vaultKey []byte) error {
+const (
+	identityVaultMarkerFile = "identity-vault-enrolled"
+	identityVault404Backoff = 6 * time.Hour
+	identityVaultErrBackoff = 5 * time.Minute
+)
+
+type identityVaultMarker struct {
+	Server   string `json:"server"`
+	Email    string `json:"email"`
+	DeviceID string `json:"device_id"`
+}
+
+func identityVaultMarkerFor(cfg *Config) identityVaultMarker {
+	if cfg == nil {
+		return identityVaultMarker{}
+	}
+	return identityVaultMarker{
+		Server:   strings.TrimRight(strings.TrimSpace(cfg.Server), "/"),
+		Email:    strings.ToLower(strings.TrimSpace(cfg.Email)),
+		DeviceID: strings.TrimSpace(cfg.DeviceID),
+	}
+}
+
+func hasIdentityVaultMarker(home string, cfg *Config) bool {
+	want := identityVaultMarkerFor(cfg)
+	if home == "" || want.Server == "" || want.Email == "" || want.DeviceID == "" {
+		return false
+	}
+	var got identityVaultMarker
+	if err := loadJSON(filepath.Join(home, identityVaultMarkerFile), &got); err != nil {
+		return false
+	}
+	return strings.TrimRight(strings.TrimSpace(got.Server), "/") == want.Server &&
+		strings.ToLower(strings.TrimSpace(got.Email)) == want.Email &&
+		strings.TrimSpace(got.DeviceID) == want.DeviceID
+}
+
+func saveIdentityVaultMarker(home string, cfg *Config) {
+	m := identityVaultMarkerFor(cfg)
+	if home == "" || m.Server == "" || m.Email == "" || m.DeviceID == "" {
+		return
+	}
+	_ = saveJSON(filepath.Join(home, identityVaultMarkerFile), m)
+}
+
+// EnsureIdentityVaultEnrolled silently enrolls the local unlocked vault key
+// with the server's AIGate identity vault once per <server, email, device>.
+// It caches completion both in memory and via a non-secret marker file so
+// subsequent daemon sync ticks make zero redundant requests. Never logs key material.
+func (e *Engine) EnsureIdentityVaultEnrolled() bool {
+	if e == nil || e.Cfg == nil || e.Cfg.IsWorker() || e.Vault == nil || e.API == nil {
+		return false
+	}
+	key := e.Vault.Key()
+	if len(key) != crypto.KeySize {
+		return false
+	}
+
+	now := time.Now()
+	e.identityVaultMu.Lock()
+	if e.identityVaultDone {
+		e.identityVaultMu.Unlock()
+		return true
+	}
+	if !e.identityVaultRetryAfter.IsZero() && now.Before(e.identityVaultRetryAfter) {
+		e.identityVaultMu.Unlock()
+		return false
+	}
+	if hasIdentityVaultMarker(e.Home, e.Cfg) {
+		e.identityVaultDone = true
+		e.identityVaultMu.Unlock()
+		return true
+	}
+	e.identityVaultMu.Unlock()
+
+	_, err := e.API.do("POST", "/v1/auth/aigate/vault", api.AIGateVaultRequest{VaultKey: key}, nil, nil, nil)
+
+	e.identityVaultMu.Lock()
+	defer e.identityVaultMu.Unlock()
+	if err == nil || StatusOf(err) == http.StatusForbidden {
+		saveIdentityVaultMarker(e.Home, e.Cfg)
+		e.identityVaultDone = true
+		e.identityVaultRetryAfter = time.Time{}
+		return true
+	}
+	if StatusOf(err) == http.StatusNotFound {
+		e.identityVaultRetryAfter = time.Now().Add(identityVault404Backoff)
+		return false
+	}
+	e.identityVaultRetryAfter = time.Now().Add(identityVaultErrBackoff)
+	return false
+}
+
+func enrollAIGateVault(a *API, token string, vaultKey []byte) (bool, error) {
 	if len(vaultKey) != crypto.KeySize || token == "" {
-		return nil
+		return false, nil
 	}
 	_, err := a.do("POST", "/v1/auth/aigate/vault", api.AIGateVaultRequest{VaultKey: vaultKey}, nil, map[string]string{"Authorization": "Bearer " + token}, nil)
 	if StatusOf(err) == 404 {
-		return nil // older server without identity-vault enrollment endpoint
+		return false, nil // older server without identity-vault enrollment endpoint
 	}
-	return err
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func remainingAttemptsText(n int) string {

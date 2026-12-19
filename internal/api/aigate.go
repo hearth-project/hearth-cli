@@ -8,6 +8,7 @@ type AIGateSessionRequest struct {
 	InstallAuth  []byte `json:"install_auth,omitempty"`
 	Email        string `json:"email"`
 	BootstrapKey []byte `json:"bootstrap_key,omitempty"`
+	ResetVault   bool   `json:"reset_vault,omitempty"`
 }
 
 type AIGateVaultRequest struct {

@@ -100,13 +100,76 @@ func readPassword(prompt string, confirm bool) ([]byte, error) {
 }
 
 func aigateVaultPasswordPrompt(email string) func() ([]byte, error) {
+	return aigateVaultPasswordPromptWithIO(email, os.Stdin, os.Stderr)
+}
+
+func aigateVaultPasswordPromptWithIO(email string, in io.Reader, errW io.Writer) func() ([]byte, error) {
+	if in == nil {
+		in = os.Stdin
+	}
+	if errW == nil {
+		errW = os.Stderr
+	}
+	var lineReader *bufio.Reader
+	getReader := func() *bufio.Reader {
+		if lineReader == nil {
+			if in == os.Stdin {
+				lineReader = stdinLines
+			} else {
+				lineReader = bufio.NewReader(in)
+			}
+		}
+		return lineReader
+	}
 	explained := false
 	return func() ([]byte, error) {
-		if !explained && os.Getenv("HEARTH_PASSWORD") == "" && term.IsTerminal(int(os.Stdin.Fd())) {
-			fmt.Fprintf(os.Stderr, "\nExisting password account detected for %s.\nEnter your Hearth master password once to unlock the encrypted vault (input is hidden; future Ruliu QR logins will not require it).\n", email)
+		if p := os.Getenv("HEARTH_PASSWORD"); p != "" {
+			return []byte(p), nil
+		}
+		f, isFile := in.(*os.File)
+		isTTY := isFile && term.IsTerminal(int(f.Fd()))
+		if !explained {
+			if isTTY {
+				fmt.Fprintf(errW, "\nExisting password account detected for %s.\nEnter your Hearth master password once to unlock the encrypted vault (input is hidden; future Ruliu QR logins will not require it).\nForgot your password? Use `hearth recover` with a Recovery Key, or type RESET to erase undecryptable cloud secrets and sign in passwordlessly.\n", email)
+			}
 			explained = true
 		}
-		return readPassword("Hearth master password for "+email+": ", false)
+		var pw []byte
+		if isTTY {
+			fmt.Fprint(errW, "Hearth master password for "+email+" (or type RESET): ")
+			var err error
+			pw, err = term.ReadPassword(int(f.Fd()))
+			fmt.Fprintln(errW)
+			if err != nil {
+				return nil, err
+			}
+		} else {
+			line, err := getReader().ReadString('\n')
+			if err != nil && line == "" {
+				return nil, errors.New("no password on stdin")
+			}
+			pw = []byte(strings.TrimRight(line, "\r\n"))
+		}
+		if string(pw) == "RESET" {
+			fmt.Fprint(errW, "Type RESET-VAULT to erase undecryptable cloud secrets and sign in passwordlessly (keeps account, teams, and local skills on disk): ")
+			var confirmLine string
+			var err error
+			if isTTY {
+				confirmLine, err = bufio.NewReader(f).ReadString('\n')
+			} else {
+				confirmLine, err = getReader().ReadString('\n')
+			}
+			if err != nil && confirmLine == "" {
+				fmt.Fprintln(errW, "Vault reset cancelled.")
+				return nil, errors.New("vault reset cancelled")
+			}
+			if strings.TrimRight(confirmLine, "\r\n") == "RESET-VAULT" {
+				return nil, client.ErrAIGateResetVault
+			}
+			fmt.Fprintln(errW, "Vault reset cancelled.")
+			return nil, errors.New("vault reset cancelled")
+		}
+		return pw, nil
 	}
 }
 
@@ -367,7 +430,7 @@ func loginCmd() *cobra.Command {
 				if device == "" {
 					device, _ = os.Hostname()
 				}
-				cfg, err = scan.Login(home, server, device, os.Getenv("HEARTH_INSTALL_TOKEN"), aigateVaultPasswordPrompt(scan.Email))
+				cfg, err = scan.Login(home, server, device, os.Getenv("HEARTH_INSTALL_TOKEN"), aigateVaultPasswordPromptWithIO(scan.Email, cmd.InOrStdin(), cmd.ErrOrStderr()))
 				if err != nil {
 					return err
 				}
@@ -523,6 +586,23 @@ func classifyUIStdioError(err error, aigateMode bool) (code, msg string) {
 	return "auth", err.Error()
 }
 
+func parseUIStdioUnlockLine(raw string, allowReset bool) (pw []byte, reset bool) {
+	line := strings.TrimRight(raw, "\r\n")
+	var cmd struct {
+		Action   string  `json:"action"`
+		Password *string `json:"password"`
+	}
+	if err := json.Unmarshal([]byte(line), &cmd); err == nil {
+		if allowReset && cmd.Action == "reset_vault" {
+			return nil, true
+		}
+		if cmd.Password != nil {
+			return []byte(*cmd.Password), false
+		}
+	}
+	return []byte(line), false
+}
+
 func runLoginUIStdio(cmd *cobra.Command, home, server, email, device, caCert string, insecure, switchLogin, aigate bool) error {
 	emitter := &uiStdioEmitter{w: cmd.OutOrStdout()}
 	fail := func(code, msg string) error {
@@ -540,12 +620,16 @@ func runLoginUIStdio(cmd *cobra.Command, home, server, email, device, caCert str
 	}
 
 	inReader := bufio.NewReader(cmd.InOrStdin())
-	readPasswordLine := func() ([]byte, error) {
+	readUnlockInput := func(allowReset bool) ([]byte, error) {
 		line, err := inReader.ReadString('\n')
 		if err != nil && line == "" {
 			return nil, io.EOF
 		}
-		return []byte(strings.TrimRight(line, "\r\n")), nil
+		pw, reset := parseUIStdioUnlockLine(line, allowReset)
+		if reset {
+			return nil, client.ErrAIGateResetVault
+		}
+		return pw, nil
 	}
 
 	if aigate {
@@ -589,7 +673,17 @@ func runLoginUIStdio(cmd *cobra.Command, home, server, email, device, caCert str
 					RetriesLeft: &left,
 				})
 			},
-			Password: readPasswordLine,
+			OnResetError: func(resetErr error) {
+				msg := strings.TrimSpace(resetErr.Error())
+				if msg == "" {
+					msg = "重置保险库失败，请重试"
+				}
+				emitter.emit(uiStdioEvent{
+					Type:    "password_error",
+					Message: msg,
+				})
+			},
+			Password: func() ([]byte, error) { return readUnlockInput(true) },
 		})
 		if err != nil {
 			code, msg := classifyUIStdioError(err, true)
@@ -628,7 +722,7 @@ func runLoginUIStdio(cmd *cobra.Command, home, server, email, device, caCert str
 	const maxAttempts = 3
 	var cfg *client.Config
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		pw, err := readPasswordLine()
+		pw, err := readUnlockInput(false)
 		if err != nil {
 			return fail("auth", "已取消主密码输入")
 		}
