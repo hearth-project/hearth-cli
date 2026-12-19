@@ -43,6 +43,7 @@ final class HearthAppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 final class NavModel: ObservableObject {
     @Published var dest: Dest = .user(.overview)
+    @Published var selectedMachineID: String? = nil
 }
 
 private enum WindowGeometry {
@@ -83,6 +84,7 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
     private var didFinishLaunching = false
     private var pendingInitialLoginPresentation = false
     private var pendingConsolePage: NativePage?
+    private var pendingMachineID: String?
 
     private var loginPollTask: Task<Void, Never>?
     private var postLoginRefreshTask: Task<Void, Never>?
@@ -163,17 +165,19 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
 
     // MARK: - Public Entry Points
 
-    func show(machines: MachineStore, page: NativePage? = nil) {
+    func show(machines: MachineStore, page: NativePage? = nil, machineID: String? = nil) {
         attach(machines: machines)
 
         if authPhase == .unauthenticated || isCurrentlyExpired() {
             if let page { pendingConsolePage = page }
+            if let machineID { pendingMachineID = machineID }
             dismissMenuBarPopover()
             presentLoginWindow(animate: window?.isVisible == true && windowMode != .login)
             return
         }
 
         if let page { nav.dest = .user(page) }
+        if let machineID { nav.selectedMachineID = machineID }
         dismissMenuBarPopover()
         let wasVisibleInLogin = (window?.isVisible == true && windowMode == .login)
         presentConsoleWindow(animate: wasVisibleInLogin, center: wasVisibleInLogin)
@@ -213,6 +217,10 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
 
         let destination = pendingConsolePage ?? .overview
         pendingConsolePage = nil
+        if let machineID = pendingMachineID {
+            pendingMachineID = nil
+            nav.selectedMachineID = machineID
+        }
         nav.dest = .user(destination)
 
         let wasVisibleInLogin = (window?.isVisible == true && windowMode == .login)
@@ -361,7 +369,10 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
         admin.settings = nil
         admin.audit = []
         admin.error = nil
+        admin.hasLoaded = false
         admin.updated = nil
+        pendingMachineID = nil
+        nav.selectedMachineID = nil
     }
 
     // MARK: - Refresh & External Login Polling
@@ -846,12 +857,21 @@ struct NativeRoot: View {
         } detail: {
             Group {
                 switch nav.dest {
-                case .user(.overview): OverviewPage(portal: portal, machines: machines, go: { nav.dest = .user($0) })
-                case .user(.machines): MachinesPage(store: machines, portal: portal)
+                case .user(.overview):
+                    OverviewPage(
+                        portal: portal,
+                        machines: machines,
+                        go: { nav.dest = .user($0) },
+                        goMachine: { id in
+                            nav.selectedMachineID = id
+                            nav.dest = .user(.machines)
+                        }
+                    )
+                case .user(.machines): MachinesPage(store: machines, portal: portal, nav: nav)
                 case .user(.library): LibraryPage(portal: portal, machines: machines)
                 case .user(.teams): TeamsPage(portal: portal)
-                case .user(.settings): MySettingsPage(portal: portal)
-                case .admin(.dashboard): AdminDashboardPage(store: admin)
+                case .user(.settings): MySettingsPage(portal: portal, go: { nav.dest = .user($0) })
+                case .admin(.dashboard): AdminDashboardPage(store: admin, go: { nav.dest = .admin($0) })
                 case .admin(.users): AdminUsersPage(store: admin)
                 case .admin(.invites): AdminInvitesPage(store: admin)
                 case .admin(.teams): AdminTeamsPage(store: admin)
@@ -909,14 +929,15 @@ struct NativeRoot: View {
     @ViewBuilder private func sidebarBadge(for p: NativePage) -> some View {
         switch p {
         case .machines:
-            if machines.onlineCount > 0 {
+            if machines.onlineCount > 0 || machines.attentionCount > 0 {
+                let badgeColor = machines.hasError ? Theme.bad : (machines.warningCount > 0 ? Theme.warn : Theme.ok)
                 Text("\(machines.onlineCount)")
                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                     .monospacedDigit()
-                    .foregroundStyle(Theme.ok)
+                    .foregroundStyle(badgeColor)
                     .padding(.horizontal, 5.5)
                     .padding(.vertical, 1)
-                    .background(Capsule().fill(Theme.ok.opacity(0.14)))
+                    .background(Capsule().fill(badgeColor.opacity(0.14)))
             }
         case .library:
             if let n = portal.library?.items.count, n > 0 {

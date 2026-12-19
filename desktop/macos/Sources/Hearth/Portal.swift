@@ -224,7 +224,8 @@ final class PortalStore: ObservableObject {
         devices = r.docs.devices ?? []
         settings = r.docs.settings
         intents = r.docs.intents ?? []
-        updated = Date()
+        error = r.errors?.isEmpty == false ? r.errors!.values.sorted().joined(separator: "；") : nil
+        updated = Snapshot.referenceUnix.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
     }
 
     func refresh() async {
@@ -292,11 +293,42 @@ final class PortalStore: ObservableObject {
 }
 
 enum Fmt {
+    private static let iecUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
+
+    /// Binary IEC byte formatting (base 1024: B, KiB, MiB, GiB…) matching the
+    /// Go CLI's `humanize.IBytes` output (`hearth status`, `hearth server admin`),
+    /// with 1024-boundary carry when rounding crosses into the next IEC unit.
     static func bytes(_ n: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
+        let clamped = max(n, 0)
+        if clamped < 1024 {
+            return "\(clamped) B"
+        }
+        var unitIndex = 0
+        var raw = Double(clamped)
+        while raw >= 1024.0 && unitIndex + 1 < iecUnits.count {
+            raw /= 1024.0
+            unitIndex += 1
+        }
+        while unitIndex + 1 < iecUnits.count {
+            let oneDec = (raw * 10.0).rounded() / 10.0
+            let display = oneDec < 10.0 ? oneDec : raw.rounded()
+            if display >= 1024.0 {
+                raw /= 1024.0
+                unitIndex += 1
+            } else {
+                break
+            }
+        }
+        let oneDecimal = (raw * 10.0).rounded() / 10.0
+        if oneDecimal < 10.0 {
+            return String(format: "%.1f %@", oneDecimal, iecUnits[unitIndex])
+        }
+        return String(format: "%.0f %@", raw.rounded(), iecUnits[unitIndex])
     }
+
     static func ago(_ unix: Int64) -> String {
-        let s = Int(Date().timeIntervalSince1970) - Int(unix)
+        let now = Snapshot.referenceUnix ?? Int64(Date().timeIntervalSince1970)
+        let s = max(0, Int(now - unix))
         if s < 90 { return "刚刚" }
         if s < 3600 { return "\(s / 60) 分钟前" }
         if s < 86400 { return "\(s / 3600) 小时前" }

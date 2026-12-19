@@ -4,6 +4,7 @@ import SwiftUI
 /// how many skills to share, kept team packages, pending changes.
 struct MySettingsPage: View {
     @ObservedObject var portal: PortalStore
+    var go: ((NativePage) -> Void)? = nil
     @State private var picked: Set<String> = []
     @State private var edited = false
     @State private var shareTop = 0
@@ -21,11 +22,30 @@ struct MySettingsPage: View {
 
     var body: some View {
         PageScroll(title: "我的设置") {
-            if !portal.intents.isEmpty { pending }
-            resident
-            CardRow(spans: [1, 2]) {
-                sharing
-                links
+            if portal.me == nil && portal.library == nil && (portal.loading || portal.error != nil) {
+                AsyncStateView(
+                    loading: portal.loading,
+                    error: portal.error,
+                    loadingTitle: "正在读取设置…",
+                    errorTitle: "无法读取设置",
+                    retry: { Task { await portal.refresh() } }
+                )
+            } else {
+                if let e = portal.error {
+                    InlineBanner(
+                        tone: .error,
+                        text: e,
+                        actionTitle: "重试",
+                        actionDisabled: portal.loading,
+                        action: { Task { await portal.refresh() } }
+                    )
+                }
+                if !portal.intents.isEmpty { pending }
+                resident
+                CardRow(spans: [1, 2]) {
+                    sharing
+                    links
+                }
             }
         }
         .onAppear(perform: sync)
@@ -43,13 +63,16 @@ struct MySettingsPage: View {
                 if i > 0 { Divider().opacity(0.35) }
                 HStack(spacing: 8) {
                     Image(systemName: "clock.arrow.circlepath").foregroundStyle(Theme.warn)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(Self.kind(it.kind)).font(.system(size: 12.5, weight: .medium))
-                        if let d = it.data?.text, !d.isEmpty { Text(d).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Words.intentKind(it.kind)).font(.system(size: 12.5, weight: .medium))
+                        if let d = Words.intentDetail(it), !d.isEmpty {
+                            Text(d).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                        }
                     }
                     Spacer()
                     if let t = it.created_at { Text(Fmt.ago(t)).font(.system(size: 10)).foregroundStyle(.tertiary) }
                     Button("取消") { Task { await portal.call("DELETE", "/v1/me/intents/\(it.id)", done: "已取消") } }
+                        .modifier(SecondaryButton())
                         .controlSize(.small)
                 }
                 .padding(.vertical, 3)
@@ -125,12 +148,15 @@ struct MySettingsPage: View {
         HStack(spacing: 8) {
             SearchField(placeholder: "搜索 skill", text: $query)
                 .frame(maxWidth: 260)
-            Picker("", selection: $filter) {
-                Text("全部").tag(Filter.all)
-                Text("已选 \(picked.count)").tag(Filter.picked)
-                Text("未选").tag(Filter.unpicked)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            SegmentedControl(
+                options: [
+                    .init("全部", Filter.all),
+                    .init("已选 \(picked.count)", Filter.picked),
+                    .init("未选", Filter.unpicked),
+                ],
+                selection: $filter,
+                accessibilityTitle: "常驻筛选"
+            )
             Spacer()
             Menu {
                 Button("最常用 5 个") { set(Set(skills.prefix(5).map(\.name))) }
@@ -239,7 +265,19 @@ struct MySettingsPage: View {
         Panel(title: "保留的团队内容") {
             let ls = portal.settings?.links ?? []
             if ls.isEmpty {
-                Text("还没有保留团队共享的 skill 或 agent。在「团队」页打开一个共享项即可保留。").font(.system(size: 12)).foregroundStyle(.tertiary)
+                Text("还没有保留团队共享的 skill 或 agent。在「团队」页打开一个共享项即可保留。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                if let go {
+                    Button {
+                        go(.teams)
+                    } label: {
+                        Text("前往团队页")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.accentText)
+                    }
+                    .buttonStyle(.plain)
+                }
             }
             ForEach(Array(ls.enumerated()), id: \.element.id) { i, l in
                 if i > 0 { Divider().opacity(0.35) }

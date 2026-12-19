@@ -22,11 +22,33 @@ struct TeamsPage: View {
 
     var body: some View {
         PageScroll(title: "团队") {
-            if let e = portal.error { Text(e).font(.system(size: 12)).foregroundStyle(Theme.bad) }
-            if portal.teams.isEmpty {
-                Panel { Text(portal.me == nil ? "加载中…" : "还没有加入团队。创建：hearth team create <名称>；加入：hearth team join <邀请码>").font(.system(size: 12)).foregroundStyle(.secondary) }
+            if portal.me == nil {
+                AsyncStateView(
+                    loading: portal.loading,
+                    error: portal.error,
+                    loadingTitle: "正在读取团队…",
+                    errorTitle: "无法读取团队信息",
+                    retry: { Task { await portal.refresh() } }
+                )
+            } else {
+                if let e = portal.error {
+                    InlineBanner(
+                        tone: .error,
+                        text: e,
+                        actionTitle: "重试",
+                        actionDisabled: portal.loading,
+                        action: { Task { await portal.refresh() } }
+                    )
+                }
+                if portal.teams.isEmpty {
+                    Panel {
+                        Text("还没有加入团队。创建：hearth team create <名称>；加入：hearth team join <邀请码>")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(portal.teams) { t in teamCard(t) }
             }
-            ForEach(portal.teams) { t in teamCard(t) }
         }
         .sheet(item: $open) { o in PackageSheet(portal: portal, team: o.team, pkg: o.pkg) { open = nil }.toastHost() }
         .sheet(item: $memberInvite) { t in
@@ -57,6 +79,8 @@ struct TeamsPage: View {
                 Spacer()
                 if t.canPublish {
                     Button { memberInvite = t } label: { Label("邀请成员", systemImage: "person.badge.plus") }
+                        .modifier(SecondaryButton())
+                        .controlSize(.small)
                 }
                 if t.role != "reader" && t.via == nil {
                     Menu {
@@ -127,7 +151,9 @@ struct TeamsPage: View {
             ForEach(shown, id: \.email) { m in MemberChip(member: m, me: m.email == portal.me?.email) }
             if shown.count < sorted.count {
                 Button("还有 \(sorted.count - shown.count) 位…") { allMembers.insert(t.name) }
-                    .buttonStyle(.link).font(.system(size: 11.5))
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.accentText)
                     .padding(.horizontal, 4).padding(.vertical, 4)
             }
         }
@@ -185,6 +211,7 @@ struct PackageSheet: View {
     @State private var detail: PackageDetail?
     @State private var usage: [TeamMemberUsage]?
     @State private var failed: String?
+    @State private var loadingDetail = false
 
     private var linked: Bool { portal.settings?.links?.contains { $0.type == pkg.type && $0.name == pkg.name } ?? (detail?.linked ?? false) }
 
@@ -201,6 +228,7 @@ struct PackageSheet: View {
                         else { await portal.queue("unlink", ["type": pkg.type, "name": pkg.name]) }
                     }
                 })).toggleStyle(.switch).controlSize(.small)
+                    .tint(Theme.accent)
                     .help("等同于 hearth lib link \(pkg.type == "agent" ? "--agent " : "")\(team):\(pkg.name)")
             }
             Divider()
@@ -226,9 +254,15 @@ struct PackageSheet: View {
                                 .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     } else if let f = failed {
-                        Text(f).font(.system(size: 12)).foregroundStyle(Theme.bad)
+                        AsyncStateView(
+                            loading: loadingDetail,
+                            error: f,
+                            errorTitle: "无法读取共享包",
+                            compact: true,
+                            retry: { Task { await loadPackage() } }
+                        )
                     } else {
-                        HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40)
+                        AsyncStateView(loading: true, error: nil, loadingTitle: "正在读取共享包…", compact: true)
                     }
                 }
             }
@@ -236,19 +270,26 @@ struct PackageSheet: View {
         }
         .padding(18)
         .frame(width: 620, height: 560)
-        .task {
-            let path = "/v1/me/teams/\(adminPath(team))/packages/\(adminPath(pkg.type))/\(adminPath(pkg.name))"
-            if let d = await portal.call("GET", path, reload: false) {
-                do { detail = try JSONDecoder().decode(PackageDetail.self, from: d) }
-                catch { failed = "读取失败：\(error.localizedDescription)" }
-            } else {
-                failed = portal.notice ?? "读取失败"
-                portal.notice = nil
-            }
-            let usagePath = path + "/usage"
-            if let d = await portal.call("GET", usagePath, reload: false) {
-                usage = try? JSONDecoder().decode([TeamMemberUsage].self, from: d)
-            }
+        .task { await loadPackage() }
+    }
+
+    private func loadPackage() async {
+        loadingDetail = true
+        defer { loadingDetail = false }
+        failed = nil
+        let path = "/v1/me/teams/\(adminPath(team))/packages/\(adminPath(pkg.type))/\(adminPath(pkg.name))"
+        if let d = await portal.call("GET", path, reload: false) {
+            do { detail = try JSONDecoder().decode(PackageDetail.self, from: d) }
+            catch { failed = "读取失败：\(error.localizedDescription)" }
+        } else {
+            failed = portal.notice ?? "读取失败"
+            portal.notice = nil
+        }
+        let usagePath = path + "/usage"
+        if let d = await portal.call("GET", usagePath, reload: false) {
+            usage = try? JSONDecoder().decode([TeamMemberUsage].self, from: d)
+        } else if usage == nil {
+            usage = []
         }
     }
 
@@ -321,9 +362,11 @@ struct RepoSheet: View {
                 TextField("不同步", text: $exclude, prompt: Text("可选，skill / agent 名字，逗号分隔：两边都不动"))
             }
             if focusPrefix {
-                Label("仓库的提交检查要求提交信息里有一个已存在的 iCafe 卡片号。把卡片号（如 proj-123）填进「提交前缀」，同步时会加在每条提交信息前面。",
-                      systemImage: "lightbulb")
-                    .font(.system(size: 11)).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
+                InlineBanner(
+                    tone: .warning,
+                    icon: "lightbulb.fill",
+                    text: "仓库的提交检查要求提交信息里有一个已存在的 iCafe 卡片号。把卡片号（如 proj-123）填进「提交前缀」，同步时会加在每条提交信息前面。"
+                )
             }
             Text("同步机器用它自己的 git 凭证 clone 和提交，服务器不保存任何凭证。选一台常在线、能访问这个仓库的机器。")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -342,6 +385,7 @@ struct RepoSheet: View {
                         if ok { close() }
                     }
                 }
+                .modifier(PrimaryButton())
                 .keyboardShortcut(.defaultAction)
                 .disabled(saving || url.trimmingCharacters(in: .whitespaces).isEmpty || device.isEmpty)
             }

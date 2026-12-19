@@ -1,0 +1,193 @@
+{
+  "docs": {
+    "overview": {
+      "stats": {
+        "Users": 18,
+        "DisabledUsers": 1,
+        "ActiveUsers30d": 15,
+        "Devices": 42,
+        "LibraryBytes": 671088640,
+        "Teams": 4,
+        "Packages": 26,
+        "PackageBytes": 134217728,
+        "PendingDeletes": 0
+      },
+      "pending_users": 1,
+      "online_devices": 31,
+      "served_version": "0.2.1",
+      "started_at": 1792995200,
+      "series": [
+        {"day": "2026-10-23", "active_users": 11, "uploads": 24, "bytes": 16777216, "signups": 1},
+        {"day": "2026-10-24", "active_users": 9, "uploads": 15, "bytes": 8388608, "signups": 0},
+        {"day": "2026-10-25", "active_users": 8, "uploads": 12, "bytes": 6291456, "signups": 0},
+        {"day": "2026-10-26", "active_users": 14, "uploads": 38, "bytes": 33554432, "signups": 2},
+        {"day": "2026-10-27", "active_users": 13, "uploads": 29, "bytes": 25165824, "signups": 1},
+        {"day": "2026-10-28", "active_users": 15, "uploads": 44, "bytes": 50331648, "signups": 0},
+        {"day": "2026-10-29", "active_users": 14, "uploads": 33, "bytes": 29360128, "signups": 1},
+        {"day": "2026-10-30", "active_users": 15, "uploads": 41, "bytes": 37748736, "signups": 2},
+        {"day": "2026-10-31", "active_users": 12, "uploads": 22, "bytes": 18874368, "signups": 0},
+        {"day": "2026-11-01", "active_users": 15, "uploads": 36, "bytes": 41943040, "signups": 1}
+      ],
+      "top_skills": [
+        {"name": "hearth", "count": 210, "users": 15},
+        {"name": "code-review", "count": 146, "users": 12},
+        {"name": "bench-runner", "count": 88, "users": 7},
+        {"name": "deploy-check", "count": 54, "users": 6}
+      ],
+      "top_agents": [
+        {"name": "release-auditor", "count": 62, "users": 9},
+        {"name": "gpu-triage", "count": 37, "users": 5}
+      ],
+      "client_versions": [
+        {"name": "0.2.1", "count": 34},
+        {"name": "0.1.9", "count": 6},
+        {"name": "0.1.8", "count": 2}
+      ],
+      "team_skills": 19,
+      "team_agents": 7
+    },
+    "users": [
+      {
+        "email": "newcomer@example.com",
+        "status": "pending",
+        "created_at": "2026-11-01T08:30:00Z",
+        "devices": 0,
+        "quota_bytes": 10737418240,
+        "quota_source": "default",
+        "used_bytes": 0,
+        "admin": false,
+        "online": []
+      },
+      {
+        "email": "you@example.com",
+        "status": "active",
+        "created_at": "2026-08-12T04:00:00Z",
+        "last_seen": "2026-11-01T10:13:00Z",
+        "devices": 5,
+        "quota_bytes": 10737418240,
+        "quota_source": "default",
+        "used_bytes": 44056576,
+        "admin": true,
+        "online": [
+          {"name": "MacBook-Pro", "ip": "10.0.0.2", "email": "you@example.com", "version": "0.2.1", "last_seen": 1793600000, "online": true},
+          {"name": "train-box", "ip": "10.0.0.7", "email": "you@example.com", "version": "0.2.1", "last_seen": 1793600000, "online": true}
+        ]
+      },
+      {
+        "email": "alice@example.com",
+        "status": "active",
+        "created_at": "2026-09-03T06:20:00Z",
+        "last_seen": "2026-11-01T09:50:00Z",
+        "devices": 3,
+        "quota_bytes": 53687091200,
+        "quota_source": "user",
+        "used_bytes": 3221225472,
+        "admin": false,
+        "online": [
+          {"name": "gpu-rig-01", "ip": "10.0.1.8", "email": "alice@example.com", "version": "0.2.1", "last_seen": 1793598600, "online": true}
+        ]
+      },
+      {
+        "email": "retired@example.com",
+        "status": "disabled",
+        "created_at": "2026-07-01T02:00:00Z",
+        "last_seen": "2026-09-15T12:00:00Z",
+        "devices": 1,
+        "quota_bytes": 10737418240,
+        "quota_source": "default",
+        "used_bytes": 1048576,
+        "admin": false,
+        "online": []
+      }
+    ],
+    "invites": [
+      {
+        "id": "9f4b2c8e1a70",
+        "created_at": "2026-10-31T09:00:00Z",
+        "expires_at": "2026-11-07T09:00:00Z"
+      },
+      {
+        "id": "3d8a71c05e24",
+        "created_at": "2026-10-25T04:15:00Z",
+        "expires_at": "2026-11-01T04:15:00Z",
+        "used_by": "alice@example.com"
+      }
+    ],
+    "teams": [
+      {
+        "name": "core-ai",
+        "created_at": 1789000000,
+        "members": 6,
+        "owners": ["you@example.com"],
+        "skills": 12,
+        "agents": 4,
+        "bytes": 96468992
+      },
+      {
+        "name": "platform",
+        "created_at": 1790000000,
+        "members": 9,
+        "owners": ["bob@example.com"],
+        "skills": 7,
+        "agents": 3,
+        "bytes": 37748736
+      }
+    ],
+    "settings": {
+      "registration": "invite",
+      "default_quota": 10737418240,
+      "client_auto_update": true
+    },
+    "audit": [
+      {
+        "at": 1793599500,
+        "actor": "you@example.com",
+        "action": "approve-user",
+        "target": "alice@example.com",
+        "detail": ""
+      },
+      {
+        "at": 1793598200,
+        "actor": "you@example.com",
+        "action": "set-quota",
+        "target": "alice@example.com",
+        "detail": "53687091200"
+      },
+      {
+        "at": 1793596000,
+        "actor": "you@example.com",
+        "action": "create-invite",
+        "target": "",
+        "detail": "7 days"
+      },
+      {
+        "at": 1793591000,
+        "actor": "you@example.com",
+        "action": "settings",
+        "target": "",
+        "detail": "registration=invite default_quota=10737418240 client_auto_update=true"
+      },
+      {
+        "at": 1793584000,
+        "actor": "you@example.com",
+        "action": "add-team-member",
+        "target": "core-ai",
+        "detail": "alice@example.com maintainer"
+      },
+      {
+        "at": 1793572000,
+        "actor": "you@example.com",
+        "action": "gc",
+        "target": "",
+        "detail": "expired=0 deleted=0 orphans=4 dry_run=true"
+      },
+      {
+        "at": 1793560000,
+        "actor": "you@example.com",
+        "action": "panel-login",
+        "target": "",
+        "detail": "link 10.0.0.2"
+      }
+    ]
+  }
+}

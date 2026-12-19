@@ -196,14 +196,29 @@ struct OverviewPage: View {
     @ObservedObject var portal: PortalStore
     @ObservedObject var machines: MachineStore
     var go: (NativePage) -> Void
+    var goMachine: ((String?) -> Void)? = nil
 
     var body: some View {
         PageScroll(title: "概览", trailing: portal.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) }) {
-            if let e = portal.error { Text(e).font(.system(size: 12)).foregroundStyle(Theme.bad) }
             if let me = portal.me {
+                if let e = portal.error {
+                    InlineBanner(
+                        tone: .error,
+                        text: e,
+                        actionTitle: "重试",
+                        actionDisabled: portal.loading,
+                        action: { Task { await portal.refresh() } }
+                    )
+                }
                 loaded(me)
-            } else if portal.error == nil {
-                HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
+            } else {
+                AsyncStateView(
+                    loading: portal.loading,
+                    error: portal.error,
+                    loadingTitle: "正在读取概览…",
+                    errorTitle: "无法读取概览数据",
+                    retry: { Task { await portal.refresh() } }
+                )
             }
         }
     }
@@ -217,11 +232,16 @@ struct OverviewPage: View {
     }
 
     @ViewBuilder private func loaded(_ me: Me) -> some View {
-        let all = machines.list?.machines ?? []
+        let all = machines.list.map { list in list.displayOrder.map { list.machines[$0] } } ?? []
         let online = all.filter(\.online)
         if let n = me.pending_changes, n > 0 {
-            Label("有 \(n) 项改动等待你的机器应用，装有 hearth 的机器约一分钟内生效", systemImage: "bolt.fill")
-                .font(.system(size: 12)).foregroundStyle(Theme.warn)
+            InlineBanner(
+                tone: .warning,
+                icon: "bolt.fill",
+                text: "有 \(n) 项改动等待你的机器应用，装有 hearth 的机器约一分钟内生效。",
+                actionTitle: "查看改动",
+                action: { go(.settings) }
+            )
         }
         ViewThatFits(in: .horizontal) {
             HStack(spacing: Columns.spacing) { metrics(me, all: all, online: online) }.frame(minWidth: 620)
@@ -234,17 +254,34 @@ struct OverviewPage: View {
             Panel(title: "在线机器") {
                 if online.isEmpty {
                     Text("现在没有机器在线").font(.system(size: 12)).foregroundStyle(.tertiary)
+                    Button(all.isEmpty ? "去接入机器" : "查看全部机器") { go(.machines) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.accentText)
                 } else {
                     ForEach(online.prefix(6)) { m in
-                        HStack(spacing: 8) {
-                            MachineIcon(m: m)
-                            Text(m.title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
-                            if m.isThis { Badge(text: "本机", color: .secondary) }
-                            Spacer()
-                            EnvGlyph(m: m)
+                        Button {
+                            if let goMachine { goMachine(m.id) } else { go(.machines) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                MachineIcon(m: m)
+                                Text(m.title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
+                                if m.isThis { Badge(text: "本机", color: .secondary) }
+                                Spacer()
+                                EnvGlyph(m: m)
+                            }
+                            .padding(.vertical, 2)
                         }
+                        .buttonStyle(ListRowStyle())
                     }
-                    Button("全部机器") { go(.machines) }.buttonStyle(.link).font(.system(size: 12))
+                    Button {
+                        go(.machines)
+                    } label: {
+                        Text("全部机器")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Theme.accentText)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -271,6 +308,14 @@ struct OverviewPage: View {
                     }
                 }
             }
+            Button {
+                go(.teams)
+            } label: {
+                Text("前往团队页")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.accentText)
+            }
+            .buttonStyle(.plain)
         }
         Text("个人资料库和凭证是端到端加密的，服务器看不到它们的内容。支持 Codex、Claude Code、AGY、Comate 多端集中同步。")
             .font(.system(size: 11)).foregroundStyle(.tertiary)

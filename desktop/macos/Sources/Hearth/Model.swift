@@ -10,6 +10,7 @@ struct MachineList: Decodable {
     let onlineCount: Int
     let attentionCount: Int
     let failingCount: Int
+    let warningCount: Int
     let allTags: [String]
     let tagCounts: [String: Int]
 
@@ -23,11 +24,13 @@ struct MachineList: Decodable {
             let a = rows[left], b = rows[right]
             if a.online != b.online { return a.online }
             if a.isThis != b.isThis { return a.isThis }
+            if a.envSortRank != b.envSortRank { return a.envSortRank < b.envSortRank }
             return a.title.localizedStandardCompare(b.title) == .orderedAscending
         }
         onlineCount = rows.lazy.filter(\.online).count
         attentionCount = rows.lazy.filter(\.needsAttention).count
         failingCount = rows.lazy.filter(\.failing).count
+        warningCount = rows.lazy.filter(\.warning).count
         var counts = [String: Int]()
         for machine in rows {
             for tag in Set(machine.tagList) where !tag.isEmpty {
@@ -151,7 +154,16 @@ struct Machine: Decodable, Identifiable, Hashable {
     var subtitleHost: String? { alias?.isEmpty == false ? name : nil }
     var isRelayed: Bool { !isThis && online && ssh_route == "relay" }
     var failing: Bool { online && env == "error" }
+    var warning: Bool { online && env == "warn" }
     var needsAttention: Bool { online && (env == "error" || env == "warn") }
+    var envSortRank: Int {
+        switch env {
+        case "error": return 0
+        case "warn": return 1
+        case "ok": return 2
+        default: return 3
+        }
+    }
 }
 
 /// What `hearth machine install-command --json` prints.
@@ -401,9 +413,10 @@ final class MachineStore: ObservableObject {
     init(fixture: MachineList? = nil) {
         if let f = fixture {
             list = f
-            updated = Date()
             let newest = f.machines.map(\.last_seen).max() ?? 0
-            now = { Date(timeIntervalSince1970: TimeInterval(newest)) }
+            let refDate = newest > 0 ? Date(timeIntervalSince1970: TimeInterval(newest)) : Date()
+            updated = refDate
+            now = { refDate }
             return
         }
         Task { await refresh() }
@@ -428,7 +441,10 @@ final class MachineStore: ObservableObject {
     }
     var onlineCount: Int { list?.onlineCount ?? 0 }
     var attentionCount: Int { list?.attentionCount ?? 0 }
-    var hasError: Bool { (list?.failingCount ?? 0) > 0 }
+    var failingCount: Int { list?.failingCount ?? 0 }
+    var warningCount: Int { list?.warningCount ?? 0 }
+    var hasError: Bool { failingCount > 0 }
+    var hasWarning: Bool { warningCount > 0 || error != nil || loginExpired }
     var allTags: [String] { list?.allTags ?? [] }
     @Published var syncing = false
     private var runningRefresh: Task<Void, Never>?

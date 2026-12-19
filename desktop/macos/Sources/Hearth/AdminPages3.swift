@@ -11,7 +11,7 @@ struct AdminSettingsPage: View {
     ]
 
     var body: some View {
-        PageScroll(title: "服务器设置", trailing: nil) {
+        AdminPageFrame(store: store, title: "服务器设置", trailing: nil, requiresSettings: true) {
             if let s = store.settings {
                 Panel(title: "注册方式") {
                     ForEach(Self.modes, id: \.0) { m in
@@ -27,7 +27,8 @@ struct AdminSettingsPage: View {
                             }
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(ListRowStyle())
+                        .accessibilityAddTraits(s.registration == m.0 ? .isSelected : [])
                     }
                 }
                 Panel(title: "默认配额") {
@@ -36,7 +37,7 @@ struct AdminSettingsPage: View {
                         Spacer()
                         Menu(AdminFmt.quota(s.default_quota)) {
                             Button("不限") { save(s, quota: 0) }
-                            ForEach([5, 10, 50, 100], id: \.self) { g in Button("\(g) GB") { save(s, quota: Int64(g) << 30) } }
+                            ForEach([5, 10, 50, 100], id: \.self) { g in Button("\(g) GiB") { save(s, quota: Int64(g) << 30) } }
                         }
                         .menuStyle(.borderlessButton).fixedSize()
                     }
@@ -49,9 +50,8 @@ struct AdminSettingsPage: View {
                         }
                     }
                     .toggleStyle(.switch)
+                    .tint(Theme.accent)
                 }
-            } else {
-                HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
             }
         }
     }
@@ -74,7 +74,7 @@ struct AdminMaintenancePage: View {
     @State private var confirm = false
 
     var body: some View {
-        PageScroll(title: "维护", trailing: nil) {
+        AdminPageFrame(store: store, title: "维护", trailing: nil) {
             Panel(title: "清理") {
                 Text("清理没有引用的文件。先预览，确认后再执行。")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
@@ -123,27 +123,38 @@ struct AdminAuditPage: View {
 
     private var shown: [AuditEntry] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return store.audit.filter {
-            q.isEmpty || [$0.actor, $0.action, $0.target, $0.detail].contains { ($0 ?? "").lowercased().contains(q) }
+        guard !q.isEmpty else { return store.audit }
+        return store.audit.filter { e in
+            let actionLabel = Words.auditAction(e.action).label
+            let actorLabel = Words.auditActor(e.actor)
+            let detailLabel = Words.auditDetail(action: e.action, detail: e.detail)
+            return [e.actor, e.action, e.target, e.detail, actionLabel, actorLabel, detailLabel]
+                .contains { ($0 ?? "").lowercased().contains(q) }
         }
     }
 
     var body: some View {
-        PageScroll(title: "审计日志", trailing: "最近 \(store.audit.count) 条") {
+        AdminPageFrame(store: store, title: "审计日志", trailing: "最近 \(store.audit.count) 条") {
             SearchField(placeholder: "搜索操作人、动作、对象", text: $query, card: true)
             Panel {
                 if shown.isEmpty { Text("没有记录").font(.system(size: 12)).foregroundStyle(.tertiary) }
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, e in
+                    let actionInfo = Words.auditAction(e.action)
+                    let actorText = Words.auditActor(e.actor)
+                    let detailText = Words.auditDetail(action: e.action, detail: e.detail)
                     if i > 0 { Divider().opacity(0.5) }
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
-                            Badge(text: e.action, color: Theme.blue)
+                            Badge(text: actionInfo.label, color: actionInfo.tint)
                             if let t = e.target, !t.isEmpty { Text(t).font(.system(size: 12, weight: .medium)).lineLimit(1) }
                             Spacer()
                             Text(AdminFmt.when(e.at)).font(.system(size: 11)).foregroundStyle(.tertiary)
                         }
-                        Text([e.actor, e.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                        let meta = [actorText, detailText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !meta.isEmpty {
+                            Text(meta)
+                                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                        }
                     }
                     .padding(.vertical, 3)
                 }

@@ -36,8 +36,8 @@ final class SideMenu: NSObject {
         menu.autoenablesItems = false
         for (i, item) in items.enumerated() {
             if item.separatorBefore { menu.addItem(.separator()) }
-            let m = NSMenuItem(title: item.title, action: #selector(choose(_:)), keyEquivalent: "")
-            m.target = self
+            let m = NSMenuItem(title: item.title, action: item.enabled ? #selector(choose(_:)) : nil, keyEquivalent: "")
+            m.target = item.enabled ? self : nil
             m.tag = i
             m.isEnabled = item.enabled
             m.image = NSImage(systemSymbolName: item.icon, accessibilityDescription: nil)
@@ -60,6 +60,7 @@ final class SideMenu: NSObject {
     /// AppKit sends the item's action as the menu closes, before popUp
     /// returns; should it come after, the action runs from here instead.
     @objc private func choose(_ sender: NSMenuItem) {
+        guard sender.isEnabled else { return }
         chosen = sender.tag
         if !tracking { runChosen() }
     }

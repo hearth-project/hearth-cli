@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The one action notice of the Hearth window. Pages and sheets don't draw
@@ -18,6 +19,7 @@ final class Toasts: ObservableObject {
         let g = generation
         self.text = text
         isError = error
+        Self.announce(text, urgent: error)
         guard !error else { return }
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
@@ -30,12 +32,26 @@ final class Toasts: ObservableObject {
         generation += 1
         text = nil
     }
+
+    static func announce(_ message: String, urgent: Bool = false) {
+        guard !Snapshot.active, let app = NSApp else { return }
+        let priority = urgent ? NSAccessibilityPriorityLevel.high : .medium
+        NSAccessibility.post(
+            element: app,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: message,
+                .priority: priority.rawValue,
+            ]
+        )
+    }
 }
 
 struct ToastView: View {
     var text: String
     var isError: Bool
     var close: () -> Void
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         HStack(spacing: 8) {
@@ -45,19 +61,31 @@ struct ToastView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if isError {
                 Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary).focusable(false)
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("关闭错误提示")
                 .help("关闭")
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 9)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
-        .shadow(color: .black.opacity(0.16), radius: 10, y: 4)
+        .background {
+            if reduceTransparency || Snapshot.active {
+                Capsule().fill(Theme.menuBackground)
+            } else {
+                Capsule().fill(.regularMaterial)
+            }
+        }
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.1)))
+        .shadow(color: .black.opacity(reduceTransparency ? 0.08 : 0.16), radius: 10, y: 4)
         .frame(maxWidth: 460)
         .padding(.top, 10)
         .transition(.move(edge: .top).combined(with: .opacity))
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -66,6 +94,7 @@ struct ToastHost: ViewModifier {
     var root: Bool
     @ObservedObject private var center = Toasts.shared
     @State private var level: Int?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
@@ -74,7 +103,7 @@ struct ToastHost: ViewModifier {
                     ToastView(text: t, isError: center.isError) { center.hide() }
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: center.text)
+            .animation(Theme.motion(.easeOut(duration: 0.2), reduce: reduceMotion), value: center.text)
             .onAppear {
                 guard !root, level == nil else { return }
                 center.depth += 1

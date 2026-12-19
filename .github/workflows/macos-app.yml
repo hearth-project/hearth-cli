@@ -23,12 +23,47 @@ jobs:
       - name: build Hearth.app
         working-directory: desktop/macos
         run: scripts/build-app.sh "$RUNNER_TEMP/out" "0.1.0-ci.${{ github.run_number }}"
-      - name: render the menu (light, dark, one machine open)
+      - name: render menu, console, and admin snapshots (light and dark)
         working-directory: desktop/macos
         run: |
-          "$RUNNER_TEMP/out/Hearth.app/Contents/MacOS/Hearth" --snapshot Fixtures/machines.json "$RUNNER_TEMP/out/snapshots"
-          ls -l "$RUNNER_TEMP/out/snapshots"
-          "$RUNNER_TEMP/out/Hearth.app/Contents/MacOS/Hearth" --icon "$RUNNER_TEMP/out/snapshots/icon.png"
+          SNAP_DIR="$RUNNER_TEMP/out/snapshots"
+          "$RUNNER_TEMP/out/Hearth.app/Contents/MacOS/Hearth" --snapshot Fixtures/machines.json "$SNAP_DIR"
+          "$RUNNER_TEMP/out/Hearth.app/Contents/MacOS/Hearth" --icon "$SNAP_DIR/icon.png"
+          ls -l "$SNAP_DIR"
+          expected=(
+            icon.png
+            menu-light.png menu-dark.png
+            menu-light-open.png menu-dark-open.png
+            menu-light-expired.png menu-dark-expired.png
+            native-overview-light.png native-overview-dark.png
+            native-machines-light.png native-machines-dark.png
+            native-machine-detail-light.png native-machine-detail-dark.png
+            native-library-light.png native-library-dark.png
+            native-teams-light.png native-teams-dark.png
+            native-settings-light.png native-settings-dark.png
+            sheet-invite-search-light.png sheet-invite-search-dark.png
+            sheet-invite-none-light.png sheet-invite-none-dark.png
+            sheet-invite-code-new-light.png sheet-invite-code-new-dark.png
+            sheet-invite-code-light.png sheet-invite-code-dark.png
+            sheet-repo-prefix-light.png sheet-repo-prefix-dark.png
+            sheet-share-light.png sheet-share-dark.png
+            admin-dashboard-light.png admin-dashboard-dark.png
+            admin-users-light.png admin-users-dark.png
+            admin-invites-light.png admin-invites-dark.png
+            admin-teams-light.png admin-teams-dark.png
+            admin-settings-light.png admin-settings-dark.png
+            admin-maintenance-light.png admin-maintenance-dark.png
+            admin-audit-light.png admin-audit-dark.png
+            admin-error-light.png admin-error-dark.png
+          )
+          missing=0
+          for f in "${expected[@]}"; do
+            if [ ! -s "$SNAP_DIR/$f" ]; then
+              echo "::error::Missing or empty expected snapshot: $f"
+              missing=1
+            fi
+          done
+          test "$missing" -eq 0
       - uses: actions/upload-artifact@v7
         with:
           name: hearth-menubar

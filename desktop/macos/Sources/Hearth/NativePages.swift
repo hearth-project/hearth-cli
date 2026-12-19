@@ -3,12 +3,14 @@ import SwiftUI
 struct MachinesPage: View {
     @ObservedObject var store: MachineStore
     @ObservedObject var portal: PortalStore
+    var nav: NavModel? = nil
 
     private enum ScrollTarget: Hashable {
         case map, detail(String)
     }
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State var selectedID: String? = nil
     @State private var query = ""
     @State private var selectedTag: String? = nil
@@ -39,8 +41,16 @@ struct MachinesPage: View {
                 .onChange(of: selectedID) { id in
                     if let id { scroll(to: .detail(id), using: proxy) }
                 }
+                .onAppear { consumeRequestedSelection() }
+                .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+                    consumeRequestedSelection()
+                }
+        }
+        .onChange(of: nav?.selectedMachineID) { _ in
+            consumeRequestedSelection()
         }
         .onChange(of: store.list?.machines.map(\.id)) { ids in
+            consumeRequestedSelection()
             if let id = selectedID, ids?.contains(id) != true { selectedID = nil }
         }
         .alert(result ?? "", isPresented: Binding(get: { result != nil }, set: { if !$0 { result = nil } })) {
@@ -50,9 +60,26 @@ struct MachinesPage: View {
             if removingID != nil {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("正在移除…").font(.system(size: 12)) }
                     .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
+                    .background {
+                        if reduceTransparency || Snapshot.active {
+                            Capsule().fill(Theme.menuBackground)
+                        } else {
+                            Capsule().fill(.regularMaterial)
+                        }
+                    }
+                    .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
                     .padding(.top, 8)
             }
+        }
+    }
+
+    private func consumeRequestedSelection() {
+        guard let nav, let requested = nav.selectedMachineID else { return }
+        if store.list == nil || store.list?.machines.contains(where: { $0.id == requested }) == true {
+            selectedID = requested
+        }
+        if store.list != nil {
+            nav.selectedMachineID = nil
         }
     }
 
@@ -159,19 +186,26 @@ struct MachinesPage: View {
                     NativeController.shared.handleLoginSuccess(source: .inAppCallback)
                 })
                 .frame(minHeight: 360)
-            } else if let error = store.error {
-                HStack {
-                    Text(error).foregroundStyle(Theme.bad)
-                    Button("重试") { Task { await store.refresh() } }.disabled(store.loading)
+            } else if store.list == nil {
+                AsyncStateView(
+                    loading: store.loading,
+                    error: store.error,
+                    loadingTitle: "正在读取机器…",
+                    errorTitle: "无法读取机器列表",
+                    retry: { Task { await store.refresh() } }
+                )
+            } else {
+                if let error = store.error {
+                    InlineBanner(
+                        tone: .error,
+                        text: error,
+                        actionTitle: "重试",
+                        actionDisabled: store.loading,
+                        action: { Task { await store.refresh() } }
+                    )
                 }
-            }
-            let all = filteredMachines
-            if store.list == nil {
-                if store.error == nil && !store.loginExpired {
-                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
-                }
-            } else if all.isEmpty {
-                if store.error == nil {
+                let all = filteredMachines
+                if all.isEmpty {
                     Panel {
                         if query.isEmpty && selectedTag == nil {
                             Text("接入第一台开发机").font(.headline)
@@ -179,12 +213,14 @@ struct MachinesPage: View {
                         } else {
                             Text("没有符合当前条件的机器")
                             Button("清除筛选") { query = ""; selectedTag = nil }
+                                .modifier(SecondaryButton())
+                                .controlSize(.small)
                         }
                     }
+                } else {
+                    MachineMap(machines: all, local: store.list?.machines.first(where: \.isThis), select: select)
+                        .id(ScrollTarget.map)
                 }
-            } else {
-                MachineMap(machines: all, local: store.list?.machines.first(where: \.isThis), select: select)
-                    .id(ScrollTarget.map)
             }
             if let machine = selectedMachine {
                 detailPane(machine) {
@@ -210,7 +246,15 @@ struct LibraryPage: View {
 
     var body: some View {
         PageScroll(title: "技能与 Agent", trailing: portal.library.map { "资源库 v\($0.version)" }) {
-            if let e = portal.error { Text(e).font(.system(size: 12)).foregroundStyle(Theme.bad) }
+            if portal.library != nil, let e = portal.error {
+                InlineBanner(
+                    tone: .error,
+                    text: e,
+                    actionTitle: "重试",
+                    actionDisabled: portal.loading,
+                    action: { Task { await portal.refresh() } }
+                )
+            }
 
             HStack(spacing: 8) {
                 Image(systemName: "sparkles.rectangle.stack")
@@ -231,11 +275,14 @@ struct LibraryPage: View {
             if let lib = portal.library {
                 let count = { (k: String) in lib.items.filter { $0.type == k }.count }
                 HStack(spacing: 10) {
-                    Picker("", selection: $kind) {
-                        Text("Skills \(count("skill"))").tag("skill")
-                        Text("Agents \(count("agent"))").tag("agent")
-                    }
-                    .pickerStyle(.segmented).labelsHidden().frame(width: 220)
+                    SegmentedControl(
+                        options: [
+                            .init("Skills \(count("skill"))", "skill"),
+                            .init("Agents \(count("agent"))", "agent"),
+                        ],
+                        selection: $kind,
+                        accessibilityTitle: "资源类型"
+                    )
                     SearchField(placeholder: "搜索", text: $query).frame(maxWidth: 260)
                     if !selectedIDs.isEmpty {
                         Text("已选 \(selectedIDs.count) 项").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -265,6 +312,8 @@ struct LibraryPage: View {
                                         }))
                                     .labelsHidden()
                                     .toggleStyle(.checkbox)
+                                    .tint(Theme.accent)
+                                    .accessibilityLabel("选择 \(x.name)")
                                     Button { open = x } label: { itemRow(x) }
                                         .buttonStyle(ListRowStyle())
                                         .help("查看 \(x.name)")
@@ -275,8 +324,14 @@ struct LibraryPage: View {
                 }
                 Text("按最近 30 天的使用次数排序（所有机器）。可勾选多个 skill 或 agent 一次共享到团队，点一项查看内容、设为常驻或查看团队调用统计。")
                     .font(.system(size: 11)).foregroundStyle(.tertiary)
-            } else if portal.error == nil {
-                HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
+            } else {
+                AsyncStateView(
+                    loading: portal.loading,
+                    error: portal.error,
+                    loadingTitle: "正在读取资源库…",
+                    errorTitle: "无法读取资源库",
+                    retry: { Task { await portal.refresh() } }
+                )
             }
         }
         .sheet(item: $open) { x in LibraryDetailSheet(portal: portal, item: x) { open = nil }.toastHost() }
@@ -332,5 +387,7 @@ struct UnauthenticatedLoginContainer: View {
         .padding(.top, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Hearth 登录已过期，请扫码重新登录")
     }
 }

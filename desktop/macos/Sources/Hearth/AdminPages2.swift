@@ -6,13 +6,18 @@ struct AdminInvitesPage: View {
     @State private var fresh: String?
 
     var body: some View {
-        PageScroll(title: "邀请码", trailing: "\(store.invites.count) 个") {
+        AdminPageFrame(store: store, title: "邀请码", trailing: "\(store.invites.count) 个") {
             Panel(title: "生成邀请码") {
                 HStack(spacing: 10) {
-                    Picker("有效期", selection: $days) {
-                        Text("1 天").tag(1); Text("7 天").tag(7); Text("30 天").tag(30)
-                    }
-                    .pickerStyle(.segmented).frame(width: 220).labelsHidden()
+                    SegmentedControl(
+                        options: [
+                            .init("1 天", 1),
+                            .init("7 天", 7),
+                            .init("30 天", 30),
+                        ],
+                        selection: $days,
+                        accessibilityTitle: "邀请码有效期"
+                    )
                     Button("生成") { create() }.modifier(PrimaryButton())
                     Spacer()
                 }
@@ -20,7 +25,12 @@ struct AdminInvitesPage: View {
                     HStack {
                         Text(c).font(.system(size: 13, design: .monospaced)).textSelection(.enabled)
                         Spacer()
-                        Button("复制") { Actions.copy(c) }.buttonStyle(.bordered)
+                        Button("复制") {
+                            Actions.copy(c)
+                            Toasts.shared.show("已复制邀请码", error: false)
+                        }
+                        .modifier(SecondaryButton())
+                        .controlSize(.small)
                     }
                     .padding(10).background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     Text("邀请码只显示这一次。").font(.system(size: 11)).foregroundStyle(.secondary)
@@ -29,18 +39,38 @@ struct AdminInvitesPage: View {
             Panel(title: "未使用和已使用") {
                 if store.invites.isEmpty { Text("还没有邀请码").font(.system(size: 12)).foregroundStyle(.tertiary) }
                 ForEach(Array(store.invites.enumerated()), id: \.element.id) { i, v in
+                    let usedBy = (v.used_by?.isEmpty == false) ? v.used_by : nil
                     if i > 0 { Divider().opacity(0.5) }
                     HStack(spacing: 10) {
-                        Image(systemName: v.used_by == nil ? "ticket" : "checkmark.seal").foregroundStyle(v.used_by == nil ? Theme.accent : Theme.ok)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(v.used_by.map { "已被 \($0) 使用" } ?? "未使用").font(.system(size: 13, weight: .medium))
+                        Image(systemName: usedBy == nil ? "ticket" : "checkmark.seal.fill")
+                            .foregroundStyle(usedBy == nil ? Theme.accent : Theme.ok)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(usedBy.map { "已被 \($0) 使用" } ?? "未使用")
+                                    .font(.system(size: 13, weight: .medium))
+                                Text("#\(v.id)")
+                                    .font(.system(size: 10.5, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            }
                             Text("创建于 \(AdminFmt.day(v.created_at)) · 到期 \(AdminFmt.day(v.expires_at))")
                                 .font(.system(size: 11)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button { Task { await store.call("DELETE", "/v1/admin/invites/\(adminPath(v.id))", done: "已删除邀请码") } } label: {
-                            Image(systemName: "trash").foregroundStyle(.secondary)
-                        }.buttonStyle(.plain)
+                        if usedBy == nil {
+                            Button {
+                                Task { await store.call("DELETE", "/v1/admin/invites/\(adminPath(v.id))", done: "已撤销邀请码 #\(v.id)") }
+                            } label: {
+                                Label("撤销", systemImage: "trash")
+                                    .font(.system(size: 11.5))
+                            }
+                            .modifier(SecondaryButton())
+                            .controlSize(.small)
+                            .accessibilityLabel("撤销邀请码 \(v.id)")
+                            .help("撤销未使用的邀请码")
+                        } else {
+                            Badge(text: "已使用", color: Theme.ok)
+                                .help("已使用的邀请码会保留作审计记录，不可撤销")
+                        }
                     }
                     .padding(.vertical, 3)
                 }
@@ -65,7 +95,7 @@ struct AdminTeamsPage: View {
     @State private var owner = ""
 
     var body: some View {
-        PageScroll(title: "团队管理", trailing: "\(store.teams.count) 个") {
+        AdminPageFrame(store: store, title: "团队管理", trailing: "\(store.teams.count) 个") {
             Panel(title: "新建团队") {
                 HStack(spacing: 8) {
                     TextField("团队名", text: $name).textFieldStyle(.roundedBorder)
@@ -80,6 +110,11 @@ struct AdminTeamsPage: View {
                 }
             }
             ForEach(store.teams) { t in TeamCard(store: store, team: t) }
+            if store.teams.isEmpty {
+                Panel {
+                    Text("服务器还没有任何团队。").font(.system(size: 12)).foregroundStyle(.tertiary)
+                }
+            }
         }
     }
 }

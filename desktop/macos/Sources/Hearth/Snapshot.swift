@@ -6,6 +6,8 @@ import SwiftUI
 enum Snapshot {
     /// True while rendering PNGs.
     @MainActor static var active = false
+    /// Deterministic reference clock from the machine fixture so relative timestamps never drift.
+    static var referenceUnix: Int64? = nil
 
     @MainActor static func render(fixture: String, outDir: String) {
         guard let data = FileManager.default.contents(atPath: fixture),
@@ -15,6 +17,8 @@ enum Snapshot {
         }
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
         active = true
+        referenceUnix = list.machines.map(\.last_seen).max()
+        let fixtureDir = URL(fileURLWithPath: fixture).deletingLastPathComponent()
         let store = MachineStore(fixture: list)
         let first = store.machines.first(where: { !$0.isThis })?.id ?? store.machines.first?.id
         let expired = MachineStore(fixture: list)
@@ -24,15 +28,21 @@ enum Snapshot {
             let page = MachinesPage(store: store, portal: PortalStore(), selectedID: first)
             renderNativePages([("machine-detail", AnyView(page))], outDir: outDir)
         }
-        if let pf = ProcessInfo.processInfo.environment["HEARTH_PORTAL_FIXTURE"] {
+        let defaultPortal = fixtureDir.appendingPathComponent("portal.json").path
+        let portalPath = ProcessInfo.processInfo.environment["HEARTH_PORTAL_FIXTURE"]
+            ?? (FileManager.default.fileExists(atPath: defaultPortal) ? defaultPortal : nil)
+        if let pf = portalPath {
             renderNative(store: store, portalFixture: pf, outDir: outDir)
         }
-        if let af = ProcessInfo.processInfo.environment["HEARTH_ADMIN_FIXTURE"] {
+        let defaultAdmin = fixtureDir.appendingPathComponent("admin.json").path
+        let adminPath = ProcessInfo.processInfo.environment["HEARTH_ADMIN_FIXTURE"]
+            ?? (FileManager.default.fileExists(atPath: defaultAdmin) ? defaultAdmin : nil)
+        if let af = adminPath {
             renderAdmin(fixture: af, outDir: outDir)
         }
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             for (suffix, open, s) in [("", nil as String?, store), ("-open", first, store), ("-expired", nil as String?, expired)] {
-                let view = MenuView(store: s, updates: AppUpdateStore(start: false), openConsole: { _ in }, snapshot: true, expanded: open)
+                let view = MenuView(store: s, updates: AppUpdateStore(start: false), openConsole: { _, _ in }, snapshot: true, expanded: open)
                     .environment(\.colorScheme, scheme)
                 let host = NSHostingView(rootView: view)
                 host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
@@ -52,7 +62,7 @@ enum Snapshot {
         guard let data = FileManager.default.contents(atPath: portalFixture),
               let reply = try? JSONDecoder().decode(PortalReply.self, from: data) else {
             FileHandle.standardError.write("cannot read \(portalFixture)\n".data(using: .utf8)!)
-            return
+            exit(1)
         }
         let portal = PortalStore(fixture: reply)
         let pages: [(String, AnyView)] = [
@@ -60,7 +70,7 @@ enum Snapshot {
             ("machines", AnyView(MachinesPage(store: store, portal: portal))),
             ("library", AnyView(LibraryPage(portal: portal, machines: store))),
             ("teams", AnyView(TeamsPage(portal: portal))),
-            ("settings", AnyView(MySettingsPage(portal: portal))),
+            ("settings", AnyView(MySettingsPage(portal: portal, go: { _ in }))),
         ]
         renderNativePages(pages, outDir: outDir)
         renderSheets(portal: portal, outDir: outDir)
@@ -69,12 +79,13 @@ enum Snapshot {
     @MainActor private static func renderNativePages(_ pages: [(String, AnyView)], outDir: String) {
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             for (page, v) in pages {
-                let view = v.frame(width: 900, height: 760)
+                let height: CGFloat = (page == "machine-detail") ? 1140 : 760
+                let view = v.frame(width: 900, height: height)
                     .background(Color(nsColor: .windowBackgroundColor))
                     .environment(\.colorScheme, scheme)
                 let host = NSHostingView(rootView: view)
                 host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-                host.frame = NSRect(x: 0, y: 0, width: 900, height: 760)
+                host.frame = NSRect(x: 0, y: 0, width: 900, height: height)
                 host.layoutSubtreeIfNeeded()
                 guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
                 host.cacheDisplay(in: host.bounds, to: rep)
@@ -94,7 +105,8 @@ enum Snapshot {
             TeamMemberSearchResult(email: "zhangwei@example.com", role: "maintainer", in_team: true),
             TeamMemberSearchResult(email: "zhangxiaoming.with.a.long.name@example.com", role: nil, in_team: false),
         ]
-        let code = TeamInviteCode(code: "team-7k2mq9xw4hb3ncfd", expires_at: Int64(Date().timeIntervalSince1970) + 7 * 86400,
+        let baseNow = referenceUnix ?? Int64(Date().timeIntervalSince1970)
+        let code = TeamInviteCode(code: "team-7k2mq9xw4hb3ncfd", expires_at: baseNow + 7 * 86400,
                               role: "member", max_uses: 1)
         let states: [(String, InvitePreview)] = [
             ("search", InvitePreview(mode: .account, query: "zhang", users: people, selected: people[0].email)),
@@ -107,6 +119,9 @@ enum Snapshot {
         }
         if team.role == "owner" {
             sheets.append(("repo-prefix", AnyView(RepoSheet(portal: portal, team: team, focusPrefix: true) {})))
+        }
+        if let items = portal.library?.items, !items.isEmpty {
+            sheets.append(("share", AnyView(ShareSheet(portal: portal, items: Array(items.prefix(2))) {})))
         }
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             for (sheet, v) in sheets {
@@ -129,17 +144,19 @@ enum Snapshot {
         guard let data = FileManager.default.contents(atPath: fixture),
               let reply = try? JSONDecoder().decode(AdminReply.self, from: data) else {
             FileHandle.standardError.write("cannot read \(fixture)\n".data(using: .utf8)!)
-            return
+            exit(1)
         }
         let admin = AdminStore(fixture: reply)
+        let failedAdmin = AdminStore(failedError: "hearth app admin-data 退出码 1：连接服务器超时（hearth.example.com:8787）")
         let pages: [(String, AnyView)] = [
-            ("dashboard", AnyView(AdminDashboardPage(store: admin))),
+            ("dashboard", AnyView(AdminDashboardPage(store: admin, go: { _ in }))),
             ("users", AnyView(AdminUsersPage(store: admin))),
             ("invites", AnyView(AdminInvitesPage(store: admin))),
             ("teams", AnyView(AdminTeamsPage(store: admin))),
             ("settings", AnyView(AdminSettingsPage(store: admin))),
             ("maintenance", AnyView(AdminMaintenancePage(store: admin))),
             ("audit", AnyView(AdminAuditPage(store: admin))),
+            ("error", AnyView(AdminSettingsPage(store: failedAdmin))),
         ]
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
             for (page, v) in pages {

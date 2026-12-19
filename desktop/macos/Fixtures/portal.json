@@ -1,0 +1,213 @@
+{
+  "docs": {
+    "me": {
+      "email": "you@example.com",
+      "admin": true,
+      "account": {
+        "devices": 5,
+        "quota_bytes": 10737418240,
+        "library_bytes": 44040192,
+        "secret_bytes": 16384
+      },
+      "used_bytes": 44056576,
+      "series": [
+        {"day": "2026-10-19", "bytes": 1048576},
+        {"day": "2026-10-20", "bytes": 2621440},
+        {"day": "2026-10-21", "bytes": 524288},
+        {"day": "2026-10-22", "bytes": 4194304},
+        {"day": "2026-10-23", "bytes": 1572864},
+        {"day": "2026-10-24", "bytes": 0},
+        {"day": "2026-10-25", "bytes": 3145728},
+        {"day": "2026-10-26", "bytes": 6291456},
+        {"day": "2026-10-27", "bytes": 2097152},
+        {"day": "2026-10-28", "bytes": 8388608},
+        {"day": "2026-10-29", "bytes": 3670016},
+        {"day": "2026-10-30", "bytes": 5242880},
+        {"day": "2026-10-31", "bytes": 2097152},
+        {"day": "2026-11-01", "bytes": 4718592}
+      ],
+      "top_skills": [
+        {"name": "hearth", "count": 48},
+        {"name": "code-review", "count": 31},
+        {"name": "bench-runner", "count": 19},
+        {"name": "deploy-check", "count": 12}
+      ],
+      "top_agents": [
+        {"name": "release-auditor", "count": 16},
+        {"name": "gpu-triage", "count": 9}
+      ],
+      "feed": [
+        {
+          "team": "core-ai",
+          "type": "skill",
+          "name": "bench-runner",
+          "version": 4,
+          "published_by": "alice@example.com",
+          "published_at": 1793592800,
+          "description": "多机 GPU 基准测试与日志归档"
+        },
+        {
+          "team": "platform",
+          "type": "agent",
+          "name": "release-auditor",
+          "version": 1,
+          "published_by": "bob@example.com",
+          "published_at": 1793550000,
+          "description": "发版前自动检查变更范围与回归快照"
+        }
+      ],
+      "pending_changes": 3,
+      "install": "curl -fsSL https://hearth.example.com:8787/install.sh | sh",
+      "registration": "invite"
+    },
+    "library": {
+      "version": 18,
+      "items": [
+        {
+          "type": "skill",
+          "name": "hearth",
+          "description": "跨机器同步多端 Agent Skills 并远程管理 GPU/开发机",
+          "resident": true,
+          "size": 28672,
+          "uses": 48
+        },
+        {
+          "type": "skill",
+          "name": "code-review",
+          "description": "按安全、正确性与可访问性维度审查变更并提供修复建议",
+          "resident": true,
+          "size": 18432,
+          "uses": 31
+        },
+        {
+          "type": "skill",
+          "name": "bench-runner",
+          "description": "分布式训练与推理吞吐基准对比脚本集",
+          "resident": false,
+          "size": 65536,
+          "uses": 19
+        },
+        {
+          "type": "skill",
+          "name": "deploy-check",
+          "description": "上线前健康检查、配额核验与回滚预案清单",
+          "resident": false,
+          "size": 14336,
+          "uses": 12
+        },
+        {
+          "type": "agent",
+          "name": "release-auditor",
+          "description": "发版前自动核验构建产物与集成契约",
+          "size": 9216,
+          "uses": 16
+        },
+        {
+          "type": "agent",
+          "name": "gpu-triage",
+          "description": "排查多卡训练节点显存、NCCL 与 SSH 连通异常",
+          "size": 11264,
+          "uses": 9
+        }
+      ]
+    },
+    "teams": [
+      {
+        "name": "core-ai",
+        "role": "owner",
+        "members": [
+          {"email": "you@example.com", "role": "owner"},
+          {"email": "alice@example.com", "role": "maintainer"},
+          {"email": "charlie@example.com", "role": "member"}
+        ],
+        "packages": [
+          {
+            "type": "skill",
+            "name": "bench-runner",
+            "description": "分布式训练与推理吞吐基准对比脚本集",
+            "version": 4,
+            "published_by": "alice@example.com",
+            "published_at": 1793592800,
+            "uses": 42,
+            "users": 3
+          },
+          {
+            "type": "skill",
+            "name": "code-review",
+            "description": "按安全、正确性与可访问性维度审查变更",
+            "version": 2,
+            "published_by": "you@example.com",
+            "published_at": 1793420000,
+            "uses": 27,
+            "users": 3
+          }
+        ],
+        "repo": {
+          "url": "ssh://git@icode.example.com:8235/ai/team-skills",
+          "ref": "main",
+          "push": "cr",
+          "commit_prefix": "AI-204",
+          "device": "a1",
+          "owner": "you@example.com",
+          "device_name": "train-box",
+          "synced_at": 1793596400,
+          "status": "ok",
+          "detail": "2 published to the team, 1 proposed to the repository"
+        }
+      },
+      {
+        "name": "platform",
+        "role": "maintainer",
+        "members": [
+          {"email": "bob@example.com", "role": "owner"},
+          {"email": "you@example.com", "role": "maintainer"}
+        ],
+        "packages": [
+          {
+            "type": "skill",
+            "name": "deploy-check",
+            "description": "上线前健康检查、配额核验与回滚预案清单",
+            "version": 3,
+            "published_by": "bob@example.com",
+            "published_at": 1793510000,
+            "uses": 18,
+            "users": 2
+          }
+        ]
+      }
+    ],
+    "devices": [
+      {"id": "a1", "name": "gpu-node-07.example.com", "alias": "train-box", "status": "active", "created_at": 1789000000, "last_seen": 1793600000, "version": "0.2.1", "ip": "10.0.0.7", "online": true},
+      {"id": "a2", "name": "MacBook-Pro.local", "alias": "MacBook-Pro", "status": "active", "created_at": 1788000000, "last_seen": 1793600000, "version": "0.2.1", "ip": "10.0.0.2", "online": true},
+      {"id": "a3", "name": "dev-vm-3.example.com", "status": "active", "created_at": 1791000000, "last_seen": 1793600000, "version": "0.1.9", "ip": "10.0.0.3", "online": true},
+      {"id": "a5", "name": "worker-nat-02.example.com", "alias": "worker-nat", "status": "active", "created_at": 1792000000, "last_seen": 1793600000, "version": "0.2.1", "ip": "100.64.12.9", "online": true}
+    ],
+    "settings": {
+      "links": [
+        {"type": "skill", "name": "deploy-check", "version": 3, "auto": true, "source": "platform"}
+      ],
+      "resident": ["hearth", "code-review"],
+      "share_top": 5
+    },
+    "intents": [
+      {
+        "id": 101,
+        "kind": "resident",
+        "data": {"names": ["hearth", "code-review", "bench-runner"]},
+        "created_at": 1793599880
+      },
+      {
+        "id": 102,
+        "kind": "share-top",
+        "data": {"n": 5},
+        "created_at": 1793599640
+      },
+      {
+        "id": 103,
+        "kind": "link",
+        "data": {"type": "skill", "name": "deploy-check", "team": "platform"},
+        "created_at": 1793599100
+      }
+    ]
+  }
+}

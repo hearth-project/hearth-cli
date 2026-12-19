@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// One machine in a group card: a crisp single-line row with icon, online dot,
-/// name, subtle badges/tags, hover copy button, and status glyph. Expanding
-/// reveals inline alias & tag editing, essential facts, and problems.
+/// One machine in a group card: keyboard- and VoiceOver-operable expansion and
+/// copy buttons, progressive-disclosure alias & tag editing, essential facts, and problems.
 struct MachineRow: View {
     var m: Machine
     var open: Bool
@@ -10,24 +9,63 @@ struct MachineRow: View {
     var say: (String) -> Void
     var rename: (String) async throws -> Void
     var updateTags: (([String]) async throws -> Void)? = nil
-    /// Compact mode for the menu bar; fuller tags/facts in the console window.
+    /// Compact mode for the menu bar (5-problem preview); fuller list in console contexts.
     var compact: Bool = true
     /// Server-side details, shown in the console window only.
     var info: Device? = nil
     /// Remove the machine from the account (console window only).
     var remove: (() -> Void)? = nil
-
     var recheck: (() async -> Void)? = nil
+    /// Opens this machine directly in the Console window's Machines page.
+    var openInConsole: (() -> Void)? = nil
 
-    @State private var editing = false
+    @State private var renaming = false
     @State private var checking = false
     @State private var hover = false
     @State private var draft = ""
     @State private var saving = false
+    @FocusState private var copyFocused: Bool
+    @FocusState private var renameFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            rowHeader
+                .contextMenu {
+                    Button("复制机器名", action: copyName)
+                    if !m.isThis && m.online {
+                        Button("复制 SSH 命令", action: copySSH)
+                        Button("在终端打开 SSH", action: openSSH)
+                    }
+                    if let openInConsole {
+                        Button("在控制台查看详情", action: openInConsole)
+                    }
+                    Button(detailAction, action: toggle)
+                    if let remove {
+                        Divider()
+                        Button("移除这台机器…", role: .destructive, action: remove)
+                    }
+                }
+
+            if open {
+                detail.transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            }
+        }
+        .background(Color.primary.opacity(open ? 0.035 : (hover ? 0.028 : 0)))
+        .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hover)
+        .onHover { hover = $0 }
+        .onChange(of: open) { isOpen in
+            if !isOpen {
+                renaming = false
+                draft = m.alias ?? ""
+            }
+        }
+    }
+
+    private var showCopy: Bool { hover || open || copyFocused }
+
+    private var rowHeader: some View {
+        ZStack(alignment: .trailing) {
             Button(action: toggle) {
                 HStack(spacing: 10) {
                     MachineIcon(m: m)
@@ -76,7 +114,7 @@ struct MachineRow: View {
                     }
                     .layoutPriority(1)
 
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 4)
 
                     if !m.online {
                         Text(Words.ago(m.last_seen))
@@ -85,64 +123,70 @@ struct MachineRow: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
-                    // Reserve the hover copy slot before the trailing status glyphs
-                    // so the chevron stays flush on the right and hovering never shifts text.
+
+                    // Reserve fixed space for the sibling copy button so showing/hiding it never shifts layout.
                     Color.clear
-                        .frame(width: 16, height: 18)
-                        .anchorPreference(key: CopySlotKey.self, value: .bounds) { $0 }
-                    EnvGlyph(m: m)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+
+                    HStack(spacing: 6) {
+                        EnvGlyph(m: m)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    .fixedSize()
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, compact ? 5 : 8)
                 .contentShape(Rectangle())
             }
             .buttonStyle(RowPressStyle())
-            .accessibilityHint(detailAction)
-            .overlayPreferenceValue(CopySlotKey.self) { anchor in
-                GeometryReader { proxy in
-                    if let anchor {
-                        let rect = proxy[anchor]
-                        Button(action: copyName) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 11))
-                                .frame(width: 22, height: 22)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(.secondary)
-                        .opacity(hover ? 1 : 0)
-                        .allowsHitTesting(hover)
-                        .accessibilityHidden(!hover)
-                        .help("复制 \(m.host)")
-                        .position(x: rect.midX, y: rect.midY)
-                    }
-                }
-                .allowsHitTesting(hover)
-            }
-            .contextMenu {
-                Button("复制机器名", action: copyName)
-                if !m.isThis && m.online {
-                    Button("复制 SSH 命令", action: copySSH)
-                    Button("在终端打开 SSH", action: openSSH)
-                }
-                Button(detailAction, action: toggle)
-                if let remove {
-                    Divider()
-                    Button("移除这台机器…", role: .destructive, action: remove)
-                }
-            }
-            .help("\(m.host)\n单击查看详情，悬停或右键可复制机器名")
+            .accessibilityLabel(rowAccessibilityLabel)
+            .accessibilityValue(open ? "已展开" : "已收起")
+            .accessibilityHint(open ? "收起机器详情" : "展开机器详情")
+            .accessibilityAction(named: Text("复制机器名"), copyName)
+            .help("\(m.host)\n单击\(detailAction)，右键查看更多操作")
 
-            if open {
-                detail.transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+            // Trailing offset aligns over the reserved 20pt slot before EnvGlyph + chevron.
+            HStack(spacing: 6) {
+                Button(action: copyName) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .focused($copyFocused)
+                .opacity(showCopy ? 1 : 0)
+                .allowsHitTesting(showCopy)
+                .accessibilityLabel("复制机器名 \(m.host)")
+                .help("复制 \(m.host)")
+
+                // Non-hit-tested spacer matching EnvGlyph + chevron width so the copy button sits in the exact reserved slot.
+                HStack(spacing: 6) {
+                    EnvGlyph(m: m)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                }
+                .fixedSize()
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
+            .padding(.trailing, 10)
         }
-        .background(Color.primary.opacity(open ? 0.035 : (hover ? 0.028 : 0)))
-        .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hover)
-        .onHover { hover = $0 }
+    }
+
+    private var rowAccessibilityLabel: String {
+        var parts = [m.title]
+        if m.isThis { parts.append("本机") }
+        parts.append(m.online ? "在线" : "离线 \(Words.ago(m.last_seen))")
+        if m.isRelayed { parts.append("经由中继") }
+        parts.append(Words.env(m))
+        return parts.joined(separator: "，")
     }
 
     private var detailAction: String { compact ? (open ? "收起" : "展开") : "查看详情" }
@@ -164,24 +208,33 @@ struct MachineRow: View {
 
     private var detail: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 let status = m.online ? "在线" : "离线 · " + Words.ago(m.last_seen)
                 let connection = m.online && !m.isThis ? Words.ssh(m) : nil
                 Text([status, connection].compactMap { $0 }.joined(separator: " · "))
                     .font(.callout.weight(.medium))
                 Spacer()
+                if let openInConsole {
+                    Button("控制台详情", action: openInConsole)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Theme.accentText)
+                }
                 if let recheck {
                     Button(checking ? "检测中…" : "重新检测") {
                         checking = true
                         Task { await recheck(); checking = false }
                     }
-                    .controlSize(.small).disabled(checking)
+                    .controlSize(.small)
+                    .disabled(checking)
                 }
             }
+
             let problems = m.problems.filter { !(m.online && m.ssh == "down" && m.ssh_route == nil && $0.code == "ssh_down") }
             if !problems.isEmpty {
+                let shownProblems = compact ? Array(problems.prefix(5)) : problems
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(problems.prefix(5), id: \.self) { p in
+                    ForEach(shownProblems, id: \.self) { p in
                         HStack(alignment: .firstTextBaseline, spacing: 7) {
                             Image(systemName: p.level == "error" ? "xmark.circle.fill" : "exclamationmark.circle.fill")
                                 .font(.system(size: 10))
@@ -191,10 +244,24 @@ struct MachineRow: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    if problems.count > 5 {
-                        Text("还有 \(problems.count - 5) 项，在控制台查看")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.secondary)
+                    if compact && problems.count > 5 {
+                        if let openInConsole {
+                            Button(action: openInConsole) {
+                                HStack(spacing: 3) {
+                                    Text("还有 \(problems.count - 5) 项，在控制台查看全部")
+                                    Image(systemName: "arrow.up.forward")
+                                        .font(.system(size: 9, weight: .semibold))
+                                }
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Theme.accentText)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 2)
+                        } else {
+                            Text("还有 \(problems.count - 5) 项，在控制台查看")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .padding(9)
@@ -202,8 +269,9 @@ struct MachineRow: View {
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.surfaceMuted))
             }
 
-            VStack(spacing: 5) {
+            VStack(spacing: 6) {
                 Fact(label: "主机", value: m.name, selectable: true)
+                aliasRow
                 let f = Words.facts(m)
                 if !f.isEmpty { Fact(label: "系统", value: f) }
                 if m.online, let res = Words.resources(m.resources) {
@@ -221,17 +289,12 @@ struct MachineRow: View {
                         Fact(label: "加入于", value: Date(timeIntervalSince1970: TimeInterval(c)).formatted(date: .abbreviated, time: .omitted))
                     }
                 }
-            }
-
-            DisclosureGroup("编辑名称和标签", isExpanded: $editing) {
-                if m.online { nameField }
                 if let updateTags {
                     TagEditorRow(tags: m.tagList, onSave: updateTags, say: say)
                 } else if !m.tagList.isEmpty {
                     Fact(label: "标签", value: m.tagList.map { "#\($0)" }.joined(separator: "  "))
                 }
             }
-            .font(.caption)
 
             if let remove {
                 HStack(spacing: 8) {
@@ -241,7 +304,7 @@ struct MachineRow: View {
                 .controlSize(.small)
             }
         }
-        .padding(.leading, 48)
+        .padding(.leading, 46)
         .padding(.trailing, 12)
         .padding(.top, 2)
         .padding(.bottom, 12)
@@ -249,36 +312,93 @@ struct MachineRow: View {
         .onChange(of: m.alias) { draft = $0 ?? "" }
     }
 
-    private var nameField: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text("名称").font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 34, alignment: .leading)
-            TextField(m.name, text: $draft)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11))
-                .controlSize(.small)
-                .disabled(saving)
-                .onSubmit(save)
-            if saving {
-                ProgressView().controlSize(.small).scaleEffect(0.7)
-            } else if changed {
-                Button("保存", action: save).controlSize(.small)
+    @ViewBuilder
+    private var aliasRow: some View {
+        if renaming && m.online {
+            HStack(alignment: .center, spacing: 6) {
+                Text("名称")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                TextField(m.name, text: $draft)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                    .controlSize(.small)
+                    .focused($renameFocused)
+                    .disabled(saving)
+                    .onSubmit(save)
+                if saving {
+                    ProgressView().controlSize(.small).scaleEffect(0.7)
+                } else {
+                    Button("保存", action: save)
+                        .modifier(PrimaryButton())
+                        .controlSize(.mini)
+                        .disabled(!changed)
+                    Button("取消") {
+                        renaming = false
+                        draft = m.alias ?? ""
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("名称")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, alignment: .leading)
+                Text((m.alias?.isEmpty == false) ? m.alias! : "默认（同主机名）")
+                    .font(.system(size: 11))
+                    .foregroundStyle((m.alias?.isEmpty == false) ? Color.primary : Color.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if m.online {
+                    Button {
+                        draft = m.alias ?? ""
+                        renaming = true
+                        DispatchQueue.main.async { renameFocused = true }
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "pencil").font(.system(size: 8.5, weight: .semibold))
+                            Text("改名").font(.system(size: 10.5))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.06)))
+                        .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("修改机器名称")
+                }
+                Spacer(minLength: 0)
             }
         }
     }
 
     private var changed: Bool { draft.trimmingCharacters(in: .whitespaces) != (m.alias ?? "") }
 
+    static func validateAlias(_ name: String) -> String? {
+        guard !name.isEmpty else { return nil }
+        if name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"#, options: .regularExpression) == nil {
+            return "名称只能用字母、数字、. _ -，不超过 63 个字符"
+        }
+        return nil
+    }
+
     private func save() {
         let name = draft.trimmingCharacters(in: .whitespaces)
         guard changed, !saving else { return }
-        if !name.isEmpty, name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$"#, options: .regularExpression) == nil {
-            say("名称只能用字母、数字、. _ -，不超过 63 个字符")
+        if let validationError = Self.validateAlias(name) {
+            say(validationError)
             return
         }
         saving = true
         Task {
             do {
                 try await rename(name)
+                renaming = false
                 say(name.isEmpty ? "已恢复为 \(m.name)" : "已改名为 \(name)")
             } catch {
                 let s = error.localizedDescription
@@ -305,17 +425,18 @@ struct FilterChip: View {
                     Text("\(c)")
                         .font(.system(size: 10, design: .rounded))
                         .monospacedDigit()
-                        .foregroundStyle(selected ? Theme.accent.opacity(0.85) : Color.secondary)
+                        .foregroundStyle(selected ? Theme.accentText.opacity(0.88) : Color.secondary)
                 }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 3.5)
             .background(Capsule().fill(selected ? Theme.accent.opacity(0.14) : Color.primary.opacity(0.055)))
-            .overlay(Capsule().strokeBorder(selected ? Theme.accent.opacity(0.32) : Color.clear, lineWidth: 1))
-            .foregroundStyle(selected ? Theme.accent : Color.primary.opacity(0.8))
+            .overlay(Capsule().strokeBorder(selected ? Theme.accent.opacity(0.36) : Color.clear, lineWidth: 1))
+            .foregroundStyle(selected ? Theme.accentText : Color.primary.opacity(0.8))
         }
         .buttonStyle(.plain)
         .fixedSize()
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
 
@@ -345,6 +466,7 @@ struct TagEditorRow: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Theme.blue.opacity(0.75))
                         .disabled(busy)
+                        .accessibilityLabel("移除标签 \(t)")
                         .help("移除标签 \(t)")
                     }
                     .padding(.leading, 7).padding(.trailing, 5).padding(.vertical, 2)
@@ -361,6 +483,7 @@ struct TagEditorRow: View {
                             .disabled(busy)
                             .onSubmit(commitAdd)
                         Button("添加", action: commitAdd)
+                            .modifier(PrimaryButton())
                             .controlSize(.mini)
                             .disabled(busy || draft.trimmingCharacters(in: .whitespaces).isEmpty)
                         Button("取消") { adding = false; draft = "" }
@@ -380,6 +503,7 @@ struct TagEditorRow: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(busy)
+                    .accessibilityLabel("添加标签")
                 }
             }
             Spacer(minLength: 0)
@@ -541,6 +665,7 @@ struct ToolsFactRow: View {
             }
             .buttonStyle(.plain)
             .fixedSize()
+            .accessibilityLabel("复制 \(name) 安装命令，当前状态：\(label)")
             .help("点击复制 \(name) 安装命令\n\(cmd)")
         } else {
             Text(label)
@@ -568,12 +693,5 @@ struct Fact: View {
             }
             Spacer(minLength: 0)
         }
-    }
-}
-
-private struct CopySlotKey: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
     }
 }
