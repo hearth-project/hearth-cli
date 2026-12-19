@@ -7,22 +7,52 @@ struct MachineDetail: View {
     let updateTags: ([String]) async throws -> Void
     let remove: () -> Void
 
-    @State private var editing = false
+    @State private var renaming = false
     @State private var draft = ""
     @State private var saving = false
     @State private var editError: String?
     @State private var addingTag = false
     @State private var tagDraft = ""
     @State private var tagBusy = false
+    @FocusState private var renameFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 header
+                if renaming && machine.online {
+                    renameBar
+                }
+                if let editError {
+                    InlineBanner(tone: .error, text: editError, dismiss: { self.editError = nil })
+                        .padding(.leading, 38)
+                }
                 tagsBar
             }
+
+            if !machine.problems.isEmpty {
+                GroupBox {
+                    ForEach(Array(machine.problems.enumerated()), id: \.offset) { idx, problem in
+                        if idx > 0 { Divider() }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: problem.level == "error" ? "xmark.circle.fill" : "exclamationmark.circle.fill")
+                                .foregroundStyle(!machine.online ? Theme.idle : (problem.level == "error" ? Theme.bad : Theme.warn))
+                            Text(Words.problem(problem))
+                                .font(.callout)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 7)
+                    }
+                } label: {
+                    sectionTitle("需要关注（\(machine.problems.count)）")
+                }
+            }
+
             GroupBox {
                 property("主机名", machine.name)
+                if let alias = machine.alias, !alias.isEmpty { Divider(); property("自定义名称", alias) }
                 if let ip = info?.ip ?? machine.ip { Divider(); property("IP 地址", ip) }
                 if !machine.isThis, let ssh = Words.ssh(machine) { Divider(); property("SSH 连接", ssh) }
                 if let version = machine.version { Divider(); property("Hearth 版本", version) }
@@ -66,21 +96,14 @@ struct MachineDetail: View {
                     }
                 } label: { sectionTitle("开发工具") }
             }
-            if !machine.problems.isEmpty {
-                GroupBox {
-                    ForEach(machine.problems, id: \.self) { problem in
-                        Label(Words.problem(problem), systemImage: "exclamationmark.circle")
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
-                    }
-                } label: { sectionTitle("需要关注") }
-            }
         }
         .padding(16)
         .onChange(of: machine.id) { _ in
+            renaming = false
+            editError = nil
             addingTag = false
             tagDraft = ""
         }
-        .sheet(isPresented: $editing) { editor }
     }
 
     private static let toolOrder = ["ducc", "ducx", "agy"]
@@ -107,7 +130,10 @@ struct MachineDetail: View {
         HStack(spacing: 12) {
             MachineIcon(m: machine)
             VStack(alignment: .leading, spacing: 4) {
-                Text(machine.title).font(.title3.bold()).textSelection(.enabled)
+                HStack(spacing: 8) {
+                    Text(machine.title).font(.title3.bold()).textSelection(.enabled)
+                    EnvGlyph(m: machine)
+                }
                 HStack(spacing: 7) {
                     Circle().fill(machine.online ? Theme.ok : Theme.idle).frame(width: 7, height: 7)
                     Text([machine.isThis ? "本机" : "", machine.online ? "在线" : "离线 · " + Words.ago(machine.last_seen), Words.facts(machine)]
@@ -116,17 +142,31 @@ struct MachineDetail: View {
                 .font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            HStack {
-                if !machine.isThis {
-                    Group {
-                        if machine.online {
-                            Button("打开 SSH") { Toasts.shared.show(Actions.openSSHInTerminal(machine.host), error: false) }
-                        }
-                        Button("移除机器…", role: .destructive, action: remove)
+            HStack(spacing: 8) {
+                if !machine.isThis && machine.online {
+                    Button("打开 SSH") {
+                        Toasts.shared.show(Actions.openSSHInTerminal(machine.host), error: false)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .modifier(PrimaryButton())
                 }
-                Button("编辑…") { draft = machine.alias ?? ""; editError = nil; editing = true }
+                if machine.online {
+                    Button(renaming ? "收起改名" : "重命名") {
+                        if renaming {
+                            renaming = false
+                            editError = nil
+                        } else {
+                            draft = machine.alias ?? ""
+                            editError = nil
+                            renaming = true
+                            DispatchQueue.main.async { renameFocused = true }
+                        }
+                    }
+                    .modifier(SecondaryButton())
+                }
+                if !machine.isThis {
+                    Button("移除机器…", role: .destructive, action: remove)
+                        .modifier(SecondaryButton())
+                }
                 Menu {
                     Button("复制机器名") { copy(machine.host, message: "已复制机器名") }
                     if !machine.isThis && machine.online {
@@ -139,31 +179,58 @@ struct MachineDetail: View {
         .padding(.trailing, 24)
     }
 
-    private var editor: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("编辑机器").font(.title2.bold())
-            if machine.online {
-                TextField("名称", text: $draft, prompt: Text(machine.name)).textFieldStyle(.roundedBorder)
+    private var nameChanged: Bool {
+        draft.trimmingCharacters(in: .whitespacesAndNewlines) != (machine.alias ?? "")
+    }
+
+    private var renameBar: some View {
+        HStack(spacing: 8) {
+            Text("新名称")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            TextField("留空恢复主机名", text: $draft, prompt: Text(machine.name))
+                .textFieldStyle(.roundedBorder)
+                .frame(maxWidth: 240)
+                .focused($renameFocused)
+                .disabled(saving)
+                .onSubmit(commitRename)
+            Button(saving ? "保存中…" : "保存", action: commitRename)
+                .modifier(PrimaryButton())
+                .controlSize(.small)
+                .disabled(saving || !nameChanged)
+            Button("取消") {
+                renaming = false
+                editError = nil
+                draft = machine.alias ?? ""
             }
-            TagEditorRow(tags: machine.tagList, onSave: updateTags, say: { Toasts.shared.show($0, error: false) })
-            if let editError { Text(editError).foregroundStyle(.red) }
-            HStack {
-                Spacer()
-                Button("完成") {
-                    let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard machine.online, name != (machine.alias ?? "") else { editing = false; return }
-                    saving = true
-                    Task {
-                        defer { saving = false }
-                        do { try await rename(name); editing = false }
-                        catch { editError = error.localizedDescription }
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                Button("关闭") { editing = false }.keyboardShortcut(.cancelAction)
+            .modifier(SecondaryButton())
+            .controlSize(.small)
+            .disabled(saving)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 38)
+    }
+
+    private func commitRename() {
+        let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard machine.online, nameChanged, !saving else { return }
+        if let validationError = MachineRow.validateAlias(name) {
+            editError = validationError
+            return
+        }
+        saving = true
+        editError = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await rename(name)
+                renaming = false
+                Toasts.shared.show(name.isEmpty ? "已恢复为 \(machine.name)" : "已改名为 \(name)", error: false)
+            } catch {
+                let s = error.localizedDescription
+                editError = s.contains("has that name") ? "已有机器叫 \(name)" : s
             }
         }
-        .padding(24).frame(width: 440).disabled(saving).interactiveDismissDisabled(saving)
     }
 
     private var tagsBar: some View {
@@ -178,6 +245,7 @@ struct MachineDetail: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(Theme.blue.opacity(0.75))
                         .disabled(tagBusy)
+                        .accessibilityLabel("移除标签 \(t)")
                         .help("移除标签 #\(t)")
                     }
                     .padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 3)
@@ -194,6 +262,7 @@ struct MachineDetail: View {
                             .disabled(tagBusy)
                             .onSubmit(commitAddTag)
                         Button("添加", action: commitAddTag)
+                            .modifier(PrimaryButton())
                             .controlSize(.small)
                             .disabled(tagBusy || tagDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Button("取消") { addingTag = false; tagDraft = "" }
@@ -213,6 +282,7 @@ struct MachineDetail: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(tagBusy)
+                    .accessibilityLabel("添加标签")
                 }
             }
             if tagBusy { ProgressView().controlSize(.small).scaleEffect(0.7) }

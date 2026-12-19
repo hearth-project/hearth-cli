@@ -23,7 +23,7 @@ jobs:
       - name: build Hearth.app
         working-directory: desktop/macos
         run: scripts/build-app.sh "$RUNNER_TEMP/out" "0.1.0-ci.${{ github.run_number }}"
-      - name: render the menu (light, dark, one machine open)
+      - name: render menu, console, and admin snapshots (light and dark)
         working-directory: desktop/macos
         run: |
           "$RUNNER_TEMP/out/Hearth.app/Contents/MacOS/Hearth" --snapshot Fixtures/machines.json "$RUNNER_TEMP/out/snapshots"

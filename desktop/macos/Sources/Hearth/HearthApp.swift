@@ -49,8 +49,8 @@ struct HearthApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuView(store: store, updates: updates, openConsole: { page in
-                NativeController.shared.show(machines: store, page: page)
+            MenuView(store: store, updates: updates, openConsole: { page, machineID in
+                NativeController.shared.show(machines: store, page: page, machineID: machineID)
             })
         } label: {
             MenuBarLabel(store: store)
@@ -59,10 +59,19 @@ struct HearthApp: App {
     }
 }
 
-/// The flame in the menu bar; filled when a machine has a problem.
+/// The flame in the menu bar: filled on error, circled on warning/attention, outline when healthy.
 struct MenuBarLabel: View {
     @ObservedObject var store: MachineStore
     var body: some View {
-        Image(systemName: store.hasError ? "flame.fill" : "flame")
+        if store.hasError {
+            Image(systemName: "flame.fill")
+                .accessibilityLabel("Hearth，\(store.failingCount) 台机器异常")
+        } else if store.hasWarning {
+            Image(systemName: "flame.circle.fill")
+                .accessibilityLabel("Hearth，有待处理事项")
+        } else {
+            Image(systemName: "flame")
+                .accessibilityLabel("Hearth，状态正常")
+        }
     }
 }

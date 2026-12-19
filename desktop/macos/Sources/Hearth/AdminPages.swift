@@ -4,15 +4,68 @@ func adminPath(_ s: String) -> String {
     s.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? s
 }
 
+/// Shared shell for all administration pages so none can spin forever or hide load failures.
+struct AdminPageFrame<Content: View>: View {
+    @ObservedObject var store: AdminStore
+    var title: String
+    var trailing: String? = nil
+    var requiresOverview = false
+    var requiresSettings = false
+    @ViewBuilder var content: () -> Content
+
+    private var ready: Bool {
+        guard store.hasLoaded else { return false }
+        if requiresOverview && store.overview == nil { return false }
+        if requiresSettings && store.settings == nil { return false }
+        return true
+    }
+
+    private var missingError: String? {
+        if let e = store.error { return e }
+        if !store.loading && store.hasLoaded { return "服务器未返回当前页面所需的数据。" }
+        return nil
+    }
+
+    var body: some View {
+        PageScroll(title: title, trailing: ready ? trailing : nil) {
+            if ready {
+                if let e = store.error {
+                    InlineBanner(
+                        tone: .error,
+                        text: e,
+                        actionTitle: "重试",
+                        actionDisabled: store.loading,
+                        action: { Task { await store.refresh() } }
+                    )
+                }
+                content()
+            } else {
+                AsyncStateView(
+                    loading: store.loading,
+                    error: missingError,
+                    loadingTitle: "正在读取管理数据…",
+                    errorTitle: "管理数据读取失败",
+                    retry: { Task { await store.refresh() } }
+                )
+            }
+        }
+        .task { await store.ensureLoaded() }
+    }
+}
+
 struct AdminDashboardPage: View {
     @ObservedObject var store: AdminStore
+    var go: ((AdminPage) -> Void)? = nil
+
     var body: some View {
-        PageScroll(title: "管理概览", trailing: store.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) }) {
-            if let e = store.error { Text(e).font(.system(size: 12)).foregroundStyle(Theme.bad) }
+        AdminPageFrame(
+            store: store,
+            title: "管理概览",
+            trailing: store.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) },
+            requiresOverview: true
+        ) {
             if let o = store.overview {
                 loaded(o)
-            } else if store.error == nil {
-                HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 60)
             }
         }
     }
@@ -21,7 +74,13 @@ struct AdminDashboardPage: View {
         let s = o.stats
         let cols = Columns.grid
         if let p = o.pending_users, p > 0 {
-            Label("有 \(p) 位用户等待审批", systemImage: "person.badge.clock").font(.system(size: 12)).foregroundStyle(Theme.warn)
+            InlineBanner(
+                tone: .warning,
+                icon: "person.badge.clock",
+                text: "有 \(p) 位新注册用户正在等待审批。",
+                actionTitle: go != nil ? "前往审批" : nil,
+                action: go.map { nav in { nav(.users) } }
+            )
         }
         LazyVGrid(columns: cols, spacing: Columns.spacing) {
             KPI(title: "用户", value: "\(s.Users ?? 0)", icon: "person.2", tint: Theme.blue)
@@ -48,7 +107,7 @@ struct AdminDashboardPage: View {
                 RankBars(items: vs.map { NameCount(name: $0.name, count: $0.count) }, tint: Theme.blue)
             }
             Panel(title: "常用 Skills（30 天）") { RankBars(items: (o.top_skills ?? []).map { NameCount(name: $0.name, count: $0.count) }, tint: Theme.accent) }
-            Panel(title: "常用 Agents（30 天）") { RankBars(items: (o.top_agents ?? []).map { NameCount(name: $0.name, count: $0.count) }, tint: Color(red: 0.55, green: 0.40, blue: 0.85)) }
+            Panel(title: "常用 Agents（30 天）") { RankBars(items: (o.top_agents ?? []).map { NameCount(name: $0.name, count: $0.count) }, tint: Theme.purple) }
         }
         if let v = o.served_version {
             Text("服务器版本 \(v)" + (o.started_at.map { " · 启动于 " + AdminFmt.when($0) } ?? ""))
@@ -70,7 +129,7 @@ struct AdminUsersPage: View {
     }
 
     var body: some View {
-        PageScroll(title: "用户", trailing: "\(store.users.count) 位") {
+        AdminPageFrame(store: store, title: "用户", trailing: "\(store.users.count) 位") {
             let waiting = shown.filter { $0.status == "pending" }
             if !waiting.isEmpty {
                 Panel(title: "等待审批") {
@@ -155,7 +214,7 @@ struct AdminUsersPage: View {
                 Menu("配额") {
                     Button("使用默认") { quota(u, -1) }
                     Button("不限") { quota(u, 0) }
-                    ForEach([5, 10, 50, 100], id: \.self) { g in Button("\(g) GB") { quota(u, Int64(g) << 30) } }
+                    ForEach([5, 10, 50, 100], id: \.self) { g in Button("\(g) GiB") { quota(u, Int64(g) << 30) } }
                 }
                 Button(u.admin == true ? "取消管理员" : "设为管理员") {
                     Task { await store.call("POST", path + "/admin", ["admin": u.admin != true], done: "已更新 \(u.email)") }
@@ -195,7 +254,8 @@ struct UserDevicesSheet: View {
     var user: AdminUser
     @Environment(\.dismiss) private var dismiss
     @State private var devices: [Device]?
-    @State private var failed = false
+    @State private var failed: String?
+    @State private var loadingDevices = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -211,10 +271,16 @@ struct UserDevicesSheet: View {
                     }
                 }
                 .scrollIndicators(.never)
-            } else if failed {
-                Text("读取设备失败。").font(.system(size: 12)).foregroundStyle(Theme.warn)
+            } else if let failed {
+                AsyncStateView(
+                    loading: loadingDevices,
+                    error: failed,
+                    errorTitle: "读取设备失败",
+                    compact: true,
+                    retry: { Task { await load() } }
+                )
             } else {
-                HStack { Spacer(); ProgressView().controlSize(.small); Spacer() }.padding(.vertical, 20)
+                AsyncStateView(loading: true, error: nil, loadingTitle: "正在读取设备…", compact: true)
             }
         }
         .padding(18)
@@ -240,9 +306,16 @@ struct UserDevicesSheet: View {
     }
 
     private func load() async {
-        guard let data = await store.call("GET", "/v1/admin/users/\(adminPath(user.email))/devices", reload: false) else { failed = true; return }
+        loadingDevices = true
+        defer { loadingDevices = false }
+        failed = nil
+        guard let data = await store.call("GET", "/v1/admin/users/\(adminPath(user.email))/devices", reload: false) else {
+            failed = store.notice ?? "无法连接服务器或权限不足。"
+            store.notice = nil
+            return
+        }
         if let ds = try? JSONDecoder().decode([Device].self, from: data) { devices = ds }
         else if let w = try? JSONDecoder().decode([String: [Device]].self, from: data), let ds = w.values.first { devices = ds }
-        else { failed = true }
+        else { failed = "设备列表格式无法解析。" }
     }
 }

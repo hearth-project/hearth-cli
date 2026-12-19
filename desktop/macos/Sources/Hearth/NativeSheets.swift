@@ -22,6 +22,7 @@ struct SheetHeader: View {
             Button(action: close) { Image(systemName: "xmark.circle.fill").font(.system(size: 16)) }
                 .buttonStyle(.plain).foregroundStyle(.tertiary).keyboardShortcut(.cancelAction)
                 .focusable(false)
+                .accessibilityLabel("关闭")
                 .help("关闭（Esc）")
         }
     }
@@ -34,6 +35,7 @@ struct LibraryDetailSheet: View {
     var close: () -> Void
     @State private var body_: ItemBody?
     @State private var failed: String?
+    @State private var loadingBody = false
     @State private var sharing = false
 
     private var resident: Bool { portal.residentNames.contains(item.name) }
@@ -53,10 +55,13 @@ struct LibraryDetailSheet: View {
                         Task { await portal.queue("resident", ["names": names]) }
                     }))
                     .toggleStyle(.switch).controlSize(.small)
+                    .tint(Theme.accent)
                     .help("常驻的 skill 会加载进每个 agent")
                 }
                 if portal.teams.contains(where: \.canPublish) {
                     Button { sharing = true } label: { Label("共享到团队…", systemImage: "square.and.arrow.up") }
+                        .modifier(SecondaryButton())
+                        .controlSize(.small)
                 }
             }
             Divider()
@@ -82,9 +87,15 @@ struct LibraryDetailSheet: View {
                         }
                     }
                 } else if let f = failed {
-                    Text(f).font(.system(size: 12)).foregroundStyle(Theme.bad)
+                    AsyncStateView(
+                        loading: loadingBody,
+                        error: f,
+                        errorTitle: "无法读取内容",
+                        compact: true,
+                        retry: { Task { await load() } }
+                    )
                 } else {
-                    HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 40)
+                    AsyncStateView(loading: true, error: nil, loadingTitle: "正在读取内容…", compact: true)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .top)
@@ -96,6 +107,9 @@ struct LibraryDetailSheet: View {
     }
 
     private func load() async {
+        loadingBody = true
+        defer { loadingBody = false }
+        failed = nil
         let path = "/v1/me/library/\(adminPath(item.type))/\(adminPath(item.name))"
         guard let d = await portal.call("GET", path, reload: false) else { failed = portal.notice ?? "读取失败"; portal.notice = nil; return }
         do { body_ = try JSONDecoder().decode(ItemBody.self, from: d) } catch { failed = "读取失败：\(error.localizedDescription)" }
@@ -153,25 +167,36 @@ struct ShareSheet: View {
                                 }
                             }
                             .toggleStyle(.checkbox)
+                            .tint(Theme.accent)
                             .disabled(busy)
                         }
                     }
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
                     ForEach(results, id: \.id) { r in
-                        let item = r.item.map { "\($0)：" } ?? ""
-                        Text(item + (r.error.map { "\(r.team)：失败，\($0)" }
-                             ?? "\(r.team)：" + ((r.created ?? false) ? "已发布为 v\(r.version ?? 0)" : "内容没有变化（v\(r.version ?? 0)）")))
-                            .font(.system(size: 12)).foregroundStyle(r.error == nil ? Theme.ok : Theme.bad)
+                        let item = r.item.map { "\($0) · " } ?? ""
+                        let text = item + (r.error.map { "\(r.team)：失败，\($0)" }
+                            ?? "\(r.team)：" + ((r.created ?? false) ? "已发布为 v\(r.version ?? 0)" : "内容没有变化（v\(r.version ?? 0)）"))
+                        InlineBanner(tone: r.error == nil ? .success : .error, text: text)
                     }
                 }
             }
             .frame(idealHeight: 280, maxHeight: 400)
             HStack {
                 Spacer()
-                Button(results.isEmpty ? "取消" : "完成", action: close).disabled(busy)
-                Button { Task { await share() } } label: { busy ? AnyView(ProgressView().controlSize(.small)) : AnyView(Text("将 \(items.count) 项共享到 \(picked.count) 个团队")) }
-                    .keyboardShortcut(.defaultAction).disabled(items.isEmpty || picked.isEmpty || busy)
+                Button(results.isEmpty ? "取消" : "关闭", action: close).disabled(busy)
+                Button {
+                    Task { await share() }
+                } label: {
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(results.isEmpty ? "将 \(items.count) 项共享到 \(picked.count) 个团队" : "重新共享")
+                    }
+                }
+                .modifier(PrimaryButton())
+                .keyboardShortcut(.defaultAction)
+                .disabled(items.isEmpty || picked.isEmpty || busy)
             }
         }
         .padding(18).frame(width: 420)
@@ -179,14 +204,16 @@ struct ShareSheet: View {
     }
 
     private func share() async {
-        busy = true; defer { busy = false }
+        busy = true
+        defer { busy = false }
         var all: [ShareResult] = []
+        let targetTeams = Array(picked).sorted()
         for item in items {
             let itemLabel = "\(item.type)/\(item.name)"
-            let body: [String: Any] = ["type": item.type, "name": item.name, "teams": Array(picked).sorted()]
+            let body: [String: Any] = ["type": item.type, "name": item.name, "teams": targetTeams]
             guard let d = await portal.call("POST", "/v1/me/share", body, reload: false) else {
                 let error = portal.notice ?? "共享失败"
-                all.append(contentsOf: picked.sorted().map {
+                all.append(contentsOf: targetTeams.map {
                     ShareResult(team: $0, version: nil, created: false, error: error, item: itemLabel)
                 })
                 portal.notice = nil
@@ -199,8 +226,28 @@ struct ShareSheet: View {
                 return result
             })
         }
-        results = all
         await portal.refresh()
-        if results.isEmpty { close() }
+        if all.isEmpty || all.allSatisfy({ $0.error == nil }) {
+            let summary = Self.successSummary(items: items, teams: targetTeams, results: all)
+            close()
+            Toasts.shared.show(summary, error: false)
+        } else {
+            results = all
+        }
+    }
+
+    private static func successSummary(items: [LibraryItem], teams: [String], results: [ShareResult]) -> String {
+        if items.count == 1, results.count == 1 {
+            let r = results[0]
+            if r.created == true {
+                return "已共享 \(items[0].name) 到 \(r.team)（v\(r.version ?? 1)）"
+            }
+            return "\(items[0].name) 在 \(r.team) 中已是最新（v\(r.version ?? 1)）"
+        }
+        let createdCount = results.filter { $0.created == true }.count
+        if createdCount > 0 {
+            return "已将 \(items.count) 项共享到 \(teams.count) 个团队"
+        }
+        return "所选 \(items.count) 项在 \(teams.count) 个团队中均已是最新"
     }
 }

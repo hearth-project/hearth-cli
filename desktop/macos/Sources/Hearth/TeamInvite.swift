@@ -51,11 +51,14 @@ struct MemberInviteSheet: View {
         VStack(alignment: .leading, spacing: 14) {
             SheetHeader(icon: "person.badge.plus", title: "邀请成员加入 \(team.name)",
                         subtitle: "已注册 Hearth 的同事可以直接加入，其他人用邀请码。", close: close)
-            Picker("", selection: $mode) {
-                Text("已注册用户").tag(InviteMode.account)
-                Text("邀请码").tag(InviteMode.code)
-            }
-            .pickerStyle(.segmented).labelsHidden().fixedSize()
+            SegmentedControl(
+                options: [
+                    .init("已注册用户", InviteMode.account),
+                    .init("邀请码", InviteMode.code),
+                ],
+                selection: $mode,
+                accessibilityTitle: "邀请方式"
+            )
             ZStack(alignment: .top) {
                 InviteSearchPane(portal: portal, team: team, selected: $selected, preview: preview) { mode = .code }
                     .opacity(mode == .account ? 1 : 0).disabled(mode != .account)
@@ -78,10 +81,11 @@ struct MemberInviteSheet: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 10) {
                 Text("加入后的角色").font(.system(size: 12)).foregroundStyle(.secondary)
-                Picker("", selection: $role) {
-                    ForEach(roles, id: \.self) { Text(TeamsPage.role($0)).tag($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+                SegmentedControl(
+                    options: roles.map { .init(TeamsPage.role($0), $0) },
+                    selection: $role,
+                    accessibilityTitle: "加入后的角色"
+                )
             }
             Text(Self.roleHint(role)).font(.system(size: 11)).foregroundStyle(.tertiary)
         }
@@ -98,12 +102,16 @@ struct MemberInviteSheet: View {
             switch mode {
             case .account:
                 Button(busy ? "加入中…" : "加入团队") { Task { await add() } }
+                    .modifier(PrimaryButton())
                     .keyboardShortcut(.defaultAction).disabled(selected == nil || busy)
             case .code:
                 if let c = code {
-                    Button("复制命令") { copy(c) }.keyboardShortcut(.defaultAction)
+                    Button("复制命令") { copy(c) }
+                        .modifier(PrimaryButton())
+                        .keyboardShortcut(.defaultAction)
                 } else {
                     Button(busy ? "生成中…" : "生成邀请码") { Task { await make() } }
+                        .modifier(PrimaryButton())
                         .keyboardShortcut(.defaultAction).disabled(busy)
                 }
             }
@@ -153,11 +161,14 @@ struct MemberInviteSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
                     Text("可以使用").font(.system(size: 12)).foregroundStyle(.secondary)
-                    Picker("", selection: $oneUse) {
-                        Text("一个人").tag(true)
-                        Text("不限人数").tag(false)
-                    }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize()
+                    SegmentedControl(
+                        options: [
+                            .init("一个人", true),
+                            .init("不限人数", false),
+                        ],
+                        selection: $oneUse,
+                        accessibilityTitle: "可使用人数"
+                    )
                 }
                 .padding(.top, 6)
                 Text("7 天内有效").font(.system(size: 11)).foregroundStyle(.tertiary)
@@ -381,6 +392,7 @@ private struct PickRowBody: View {
 
     var body: some View {
         configuration.label
+            .opacity(enabled ? 1 : 0.48)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill))
             .contentShape(Rectangle())
             .onHover { hover = $0 && enabled }
@@ -388,6 +400,7 @@ private struct PickRowBody: View {
     }
 
     private var fill: Color {
+        guard enabled else { return .clear }
         if chosen { return Theme.accent.opacity(configuration.isPressed ? 0.2 : 0.13) }
         if configuration.isPressed { return Color.primary.opacity(0.07) }
         return Color.primary.opacity(hover ? 0.035 : 0)

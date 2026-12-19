@@ -4,6 +4,12 @@ import SwiftUI
 /// main action, soft status colours that read well on light and dark menus.
 enum Theme {
     static let accent = Color(red: 0.91, green: 0.45, blue: 0.22)
+    /// High-contrast Ember text for links, chips and inline action labels on light and dark cards.
+    static let accentText = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(red: 0.96, green: 0.56, blue: 0.34, alpha: 1)
+            : NSColor(red: 0.76, green: 0.32, blue: 0.11, alpha: 1)
+    })
     static let ok = Color(red: 0.20, green: 0.68, blue: 0.42)
     static let warn = Color(red: 0.88, green: 0.60, blue: 0.13)
     static let bad = Color(red: 0.86, green: 0.30, blue: 0.27)
@@ -62,13 +68,15 @@ extension View {
 /// Menu rows and similar plain buttons: the press shows on pointer-down with
 /// no delay and eases away on release, like a native menu item.
 struct RowPressStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .opacity(isEnabled ? 1 : 0.45)
             .overlay(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.06 : 0))
+                    .fill(Color.primary.opacity(isEnabled && configuration.isPressed ? 0.06 : 0))
                     .allowsHitTesting(false)
             )
             .animation(configuration.isPressed ? nil : Theme.motion(Theme.hover, reduce: reduceMotion), value: configuration.isPressed)
@@ -85,20 +93,97 @@ struct ListRowStyle: ButtonStyle {
 private struct ListRowBody: View {
     let configuration: ButtonStyleConfiguration
     @State private var hover = false
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         configuration.label
+            .opacity(isEnabled ? 1 : 0.45)
             .padding(.horizontal, 6)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.07 : (hover ? 0.035 : 0)))
+                    .fill(Color.primary.opacity(!isEnabled ? 0 : (configuration.isPressed ? 0.07 : (hover ? 0.035 : 0))))
             )
             .padding(.horizontal, -6)
             .contentShape(Rectangle())
-            .onHover { hover = $0 }
+            .onHover { hover = $0 && isEnabled }
             .animation(configuration.isPressed ? nil : Theme.motion(Theme.hover, reduce: reduceMotion), value: configuration.isPressed)
             .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hover)
+    }
+}
+
+/// Flush-left segmented control that avoids AppKit NSSegmentedControl's leading
+/// label gutter inside SwiftUI stacks, while remaining keyboard- and VoiceOver-operable.
+struct SegmentedControl<Value: Hashable>: View {
+    struct Option {
+        var label: String
+        var value: Value
+        init(_ label: String, _ value: Value) {
+            self.label = label
+            self.value = value
+        }
+    }
+
+    var options: [Option]
+    @Binding var selection: Value
+    var expand = false
+    var accessibilityTitle: String? = nil
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.element.value) { _, opt in
+                let selected = selection == opt.value
+                Button {
+                    withAnimation(Theme.motion(Theme.hover, reduce: reduceMotion)) {
+                        selection = opt.value
+                    }
+                } label: {
+                    Text(opt.label)
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.primary : Color.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 4.5)
+                        .frame(maxWidth: expand ? .infinity : nil)
+                        .background {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(colorScheme == .dark ? Color.white.opacity(0.14) : Color.white)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                            .strokeBorder(Theme.accent.opacity(colorScheme == .dark ? 0.42 : 0.28), lineWidth: 1)
+                                    )
+                                    .shadow(
+                                        color: .black.opacity(reduceTransparency ? 0 : (colorScheme == .dark ? 0.22 : 0.07)),
+                                        radius: 1.5,
+                                        y: 0.5
+                                    )
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(2.5)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06))
+        )
+        .opacity(isEnabled ? 1 : 0.45)
+        .fixedSize(horizontal: !expand, vertical: true)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(accessibilityTitle ?? "选项切换")
     }
 }
 
@@ -168,12 +253,192 @@ enum Words {
 
     static func problem(_ p: Problem) -> String {
         switch p.code {
-        case "hearth": return "Hearth 可升级到 \(p.latest ?? "新版本")"
-        case "ssh_down": return "SSH 连不上"
-        case "ssh_hostkey": return "SSH 主机密钥变了"
-        case "ssh_blocked": return "直连受限，将自动走 Hearth 中继"
-        case "ssh_nat": return "存在 NAT/代理，将自动走 Hearth 中继"
-        default: return p.text
+        case "hearth":
+            if let h = p.have, !h.isEmpty, let l = p.latest, !l.isEmpty {
+                return "Hearth 可升级（\(h) → \(l)）"
+            }
+            return "Hearth 可升级到 \(p.latest ?? "新版本")"
+        case "ssh_down":
+            return "远程 SSH 服务不可用"
+        case "ssh_hostkey":
+            return "SSH 主机密钥发生变化，请核对后重连"
+        case "ssh_blocked":
+            if let h = p.have, !h.isEmpty {
+                return "服务端无法直连 \(h)，将自动走 Hearth 中继"
+            }
+            return "直连受限，将自动走 Hearth 中继"
+        case "ssh_nat":
+            if let h = p.have, !h.isEmpty {
+                return "处于 NAT 或代理网络（监听 \(h)），将自动走 Hearth 中继"
+            }
+            return "处于 NAT 或代理网络，将自动走 Hearth 中继"
+        case "missing":
+            return "\((p.tool ?? "工具")) 未安装"
+        case "outdated":
+            let t = p.tool ?? "工具"
+            if let h = p.have, !h.isEmpty, let l = p.latest, !l.isEmpty { return "\(t) 可升级（\(h) → \(l)）" }
+            return "\(t) 可升级"
+        case "doctor":
+            return "\((p.tool ?? "环境")) 自检未通过"
+        case "integration":
+            return "\((p.tool ?? "工具")) 尚未接入 Hearth"
+        case "node":
+            return "Node.js 版本过旧"
+        default:
+            if !p.text.isEmpty && p.text != p.code { return p.text }
+            return "环境检查提示（\(p.code)）"
+        }
+    }
+
+    static func intentKind(_ k: String) -> String {
+        switch k {
+        case "resident": return "修改常驻 Skills"
+        case "share-top": return "修改自动共享设置"
+        case "link": return "保留团队共享内容"
+        case "unlink": return "取消保留团队内容"
+        default: return "待同步配置变更"
+        }
+    }
+
+    static func intentDetail(_ it: Intent) -> String? {
+        guard let data = it.data else { return nil }
+        switch it.kind {
+        case "resident":
+            if case .array(let arr)? = data["names"] {
+                let names = arr.map(\.text).filter { !$0.isEmpty }
+                if names.isEmpty { return "全部 Skills 设为常驻" }
+                return "常驻 \(names.count) 个：\(names.joined(separator: "、"))"
+            }
+            return nil
+        case "share-top":
+            if case .number(let raw)? = data["n"] {
+                let n = Int(raw)
+                return n <= 0 ? "已关闭自动共享" : "自动共享最常用的 \(n) 个 Skills"
+            }
+            return nil
+        case "link":
+            let kind = (data["type"]?.text == "agent") ? "Agent" : "Skill"
+            let name = data["name"]?.text ?? ""
+            let team = data["team"]?.text ?? ""
+            if !name.isEmpty && !team.isEmpty { return "\(kind)「\(name)」（来自团队 \(team)）" }
+            if !name.isEmpty { return "\(kind)「\(name)」" }
+            return nil
+        case "unlink":
+            let kind = (data["type"]?.text == "agent") ? "Agent" : "Skill"
+            let name = data["name"]?.text ?? ""
+            if !name.isEmpty { return "取消保留 \(kind)「\(name)」" }
+            return nil
+        default:
+            let raw = data.text
+            return raw.isEmpty ? nil : raw
+        }
+    }
+
+    static func auditAction(_ action: String) -> (label: String, tint: Color) {
+        switch action {
+        case "panel-login": return ("登录管理台", Theme.slate)
+        case "approve-user": return ("批准用户", Theme.ok)
+        case "reject-user": return ("拒绝注册", Theme.bad)
+        case "enable-user": return ("启用用户", Theme.ok)
+        case "disable-user": return ("停用用户", Theme.warn)
+        case "delete-user": return ("删除用户", Theme.bad)
+        case "set-quota": return ("调整存储配额", Theme.blue)
+        case "add-admin": return ("设为管理员", Theme.accent)
+        case "remove-admin": return ("取消管理员", Theme.warn)
+        case "revoke-devices": return ("下线全部设备", Theme.warn)
+        case "remove-device": return ("移除设备", Theme.warn)
+        case "create-invite": return ("生成邀请码", Theme.accent)
+        case "revoke-invite": return ("撤销邀请码", Theme.warn)
+        case "create-team": return ("创建团队", Theme.ok)
+        case "delete-team": return ("删除团队", Theme.bad)
+        case "add-team-member": return ("添加团队成员", Theme.blue)
+        case "set-team-member": return ("变更成员角色", Theme.blue)
+        case "remove-team-member": return ("移出团队成员", Theme.warn)
+        case "settings": return ("修改服务器设置", Theme.purple)
+        case "gc": return ("执行存储清理", Theme.teal)
+        case "issue-password-reset": return ("签发密码重置码", Theme.accent)
+        case "redeem-password-reset": return ("完成密码重置", Theme.ok)
+        default: return (action, Theme.slate)
+        }
+    }
+
+    static func auditActor(_ actor: String?) -> String? {
+        guard let actor, !actor.isEmpty else { return nil }
+        switch actor {
+        case "cli": return "命令行 (CLI)"
+        case "reset-code": return "重置码验证"
+        default: return actor
+        }
+    }
+
+    static func auditDetail(action: String, detail: String?) -> String? {
+        guard let raw = detail?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
+        switch action {
+        case "panel-login":
+            if raw.hasPrefix("link ") { return "来源 IP " + String(raw.dropFirst(5)) }
+            return raw
+        case "remove-device":
+            if raw.hasPrefix("console ") { return "通过控制台 · IP " + String(raw.dropFirst(8)) }
+            return raw
+        case "set-quota":
+            let lower = raw.lowercased()
+            if lower == "-1" || lower == "default" { return "恢复服务器默认配额" }
+            if lower == "0" || lower == "unlimited" || lower == "none" { return "设为不限空间" }
+            if let b = Int64(raw) { return "配额设为 " + (b < 0 ? "默认" : (b == 0 ? "不限" : Fmt.bytes(b))) }
+            return "配额设为 " + raw
+        case "revoke-devices":
+            if let n = Int(raw.split(separator: " ").first ?? "") { return "共下线 \(n) 台设备" }
+            return raw
+        case "create-invite":
+            if let n = Int(raw.split(separator: " ").first ?? ""), raw.contains("day") { return "有效期 \(n) 天" }
+            return raw
+        case "create-team":
+            if raw.hasPrefix("owner ") { return "所有者 " + String(raw.dropFirst(6)) }
+            return raw
+        case "add-team-member", "set-team-member":
+            let parts = raw.split(separator: " ", maxSplits: 1).map(String.init)
+            if parts.count == 2 {
+                return "\(parts[0]) · \(TeamsPage.role(parts[1]))"
+            }
+            return raw
+        case "settings":
+            var kv: [String: String] = [:]
+            for token in raw.split(separator: " ") {
+                let pair = token.split(separator: "=", maxSplits: 1).map(String.init)
+                if pair.count == 2 { kv[pair[0]] = pair[1] }
+            }
+            guard !kv.isEmpty else { return raw }
+            var summary: [String] = []
+            if let reg = kv["registration"] {
+                let modeLabel: String
+                switch reg {
+                case "invite": modeLabel = "凭邀请码"
+                case "approval": modeLabel = "需审批"
+                case "open": modeLabel = "开放"
+                case "closed": modeLabel = "关闭"
+                default: modeLabel = reg
+                }
+                summary.append("注册：\(modeLabel)")
+            }
+            if let qRaw = kv["default_quota"], let q = Int64(qRaw) {
+                summary.append("默认配额：" + (q <= 0 ? "不限" : Fmt.bytes(q)))
+            }
+            if let auto = kv["client_auto_update"] {
+                summary.append("自动更新：" + (auto == "true" ? "开启" : "关闭"))
+            }
+            return summary.isEmpty ? raw : summary.joined(separator: " · ")
+        case "gc":
+            var kv: [String: String] = [:]
+            for token in raw.split(separator: " ") {
+                let pair = token.split(separator: "=", maxSplits: 1).map(String.init)
+                if pair.count == 2 { kv[pair[0]] = pair[1] }
+            }
+            guard !kv.isEmpty else { return raw }
+            let dry = kv["dry_run"] == "true"
+            let orphans = kv["orphans"] ?? "0"
+            return (dry ? "预览清理" : "执行清理") + " · 无引用文件 \(orphans) 个"
+        default:
+            return raw
         }
     }
 

@@ -6,7 +6,7 @@ import os
 struct MenuView: View {
     @ObservedObject var store: MachineStore
     @ObservedObject var updates: AppUpdateStore
-    var openConsole: (NativePage?) -> Void
+    var openConsole: (NativePage?, String?) -> Void
     var snapshot = false
 
     @State var expanded: String? = nil
@@ -66,11 +66,16 @@ struct MenuView: View {
             content.overlay(alignment: .bottom) { noteView }
             Divider().opacity(0.5)
             if let copyError {
-                HStack {
-                    Text(copyError).font(.caption).foregroundStyle(Theme.bad)
-                    Button("重试", action: copyInstallCommand).disabled(copying)
-                    Button("关闭") { self.copyError = nil }
-                }.padding(8)
+                InlineBanner(
+                    tone: .error,
+                    text: copyError,
+                    actionTitle: "重试",
+                    actionDisabled: copying,
+                    action: copyInstallCommand,
+                    dismiss: { self.copyError = nil }
+                )
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
             }
             footer
         }
@@ -79,18 +84,20 @@ struct MenuView: View {
 
     @ViewBuilder private var updateStatus: some View {
         if updates.updating {
-            HStack {
-                ProgressView().controlSize(.small)
-                Text("正在更新 Hearth，完成后会自动重新打开…")
-                Spacer()
-            }
-            .font(.callout).padding(.horizontal, 14).padding(.bottom, 10)
+            InlineBanner(
+                tone: .info,
+                icon: "arrow.down.circle.fill",
+                text: "正在更新 Hearth，完成后会自动重新打开…"
+            )
+            .padding(.horizontal, 10).padding(.bottom, 8)
         } else if confirmUpdate && updates.info?.available == true {
             VStack(alignment: .leading, spacing: 6) {
                 Text("更新到 \(updates.latestVersion)？").font(.headline)
-                Text("下载并校验后，Hearth 会自动重新打开。").font(.callout)
+                Text("下载并校验后，Hearth 会自动重新打开。").font(.callout).foregroundStyle(.secondary)
                 HStack {
                     Button("稍后") { confirmUpdate = false }
+                        .modifier(SecondaryButton())
+                        .controlSize(.small)
                     Button("更新") {
                         confirmUpdate = false
                         Task {
@@ -98,17 +105,21 @@ struct MenuView: View {
                             installError = updates.error
                         }
                     }
+                    .modifier(PrimaryButton())
+                    .controlSize(.small)
                 }
             }
+            .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14).padding(.bottom, 10)
+            .cardSurface(radius: 9)
+            .padding(.horizontal, 10).padding(.bottom, 8)
         } else if let installError {
-            HStack {
-                Text("更新失败：" + installError).font(.caption).foregroundStyle(Theme.bad)
-                Spacer()
-                Button("关闭") { self.installError = nil }
-            }
-            .padding(.horizontal, 14).padding(.bottom, 10)
+            InlineBanner(
+                tone: .error,
+                text: "更新失败：" + installError,
+                dismiss: { self.installError = nil }
+            )
+            .padding(.horizontal, 10).padding(.bottom, 8)
         }
     }
 
@@ -143,16 +154,35 @@ struct MenuView: View {
         return max(160, min(560, screen - 260))
     }
 
+    private var headerBadgeTone: BannerTone? {
+        if store.hasError || store.error != nil { return .error }
+        if store.warningCount > 0 { return .warning }
+        return nil
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
-            AppTile(size: 36)
-            VStack(alignment: .leading, spacing: 1) {
+            AppTile(size: 36, alertTone: headerBadgeTone)
+            VStack(alignment: .leading, spacing: 1.5) {
                 Text("Hearth").font(.title3.weight(.semibold))
-                Text(summary).font(.callout).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    if let tone = headerBadgeTone {
+                        Circle()
+                            .fill(tone.tint)
+                            .frame(width: 6.5, height: 6.5)
+                    }
+                    Text(summary)
+                        .font(.callout)
+                        .foregroundStyle(headerBadgeTone == .error ? Theme.bad : (headerBadgeTone == .warning ? Theme.warn : Color.secondary))
+                        .lineLimit(1)
+                }
             }
             Spacer()
-            if store.error != nil {
-                Button("重试") { Task { await store.refresh() } }.disabled(store.loading)
+            if store.error != nil && store.list != nil {
+                Button("重试") { Task { await store.refresh() } }
+                    .modifier(SecondaryButton())
+                    .controlSize(.small)
+                    .disabled(store.loading)
             }
             aboutRow
         }
@@ -165,13 +195,16 @@ struct MenuView: View {
         if store.loginExpired { return "登录已过期" }
         guard store.list != nil else { return store.error == nil ? "正在读取机器…" : "读取失败" }
         if store.error != nil, let updated = store.updated {
-            return "刷新失败 · 上次更新 " + updated.formatted(date: .abbreviated, time: .shortened)
+            return "刷新失败 · 上次 " + updated.formatted(date: .omitted, time: .shortened)
         }
         if store.machines.isEmpty { return "没有在线的机器" }
-        var s = "\(store.onlineCount) 台在线"
-        let bad = store.list?.failingCount ?? 0
-        if bad > 0 { s += " · \(bad) 台异常" } else if store.attentionCount == 0 { s += " · 状态正常" }
-        return s
+        var parts = ["\(store.onlineCount) 台在线"]
+        let bad = store.failingCount
+        let warn = store.warningCount
+        if bad > 0 { parts.append("\(bad) 台异常") }
+        if warn > 0 { parts.append("\(warn) 台待处理") }
+        if bad == 0 && warn == 0 { parts.append("状态正常") }
+        return parts.joined(separator: " · ")
     }
 
     private var groups: [(title: String, machines: [Machine])] {
@@ -183,14 +216,15 @@ struct MenuView: View {
 
     @ViewBuilder private var content: some View {
         if let err = store.error, store.list == nil {
-            VStack(spacing: 8) {
-                Image(systemName: "exclamationmark.triangle").font(.system(size: 20)).foregroundStyle(Theme.warn)
-                Text(err).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(24)
+            AsyncStateView(
+                loading: store.loading,
+                error: err,
+                errorTitle: "无法读取机器状态",
+                compact: true,
+                retry: { Task { await store.refresh() } }
+            )
         } else if store.list == nil {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(28)
+            AsyncStateView(loading: true, error: nil, loadingTitle: "正在读取机器…", compact: true)
         } else if store.machines.isEmpty {
             VStack {
                 Text(store.hiddenCount > 0 ? "最近 12 小时没有在线的机器" : "还没有机器")
@@ -223,28 +257,44 @@ struct MenuView: View {
     }
 
     private var hiddenMachines: some View {
-        Button("查看 \(store.hiddenCount) 台长期离线的机器") {
+        Button {
             menuWindow.tracker?.window?.orderOut(nil)
-            openConsole(.machines)
+            openConsole(.machines, nil)
+        } label: {
+            Text("查看 \(store.hiddenCount) 台长期离线的机器")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Theme.accentText)
         }
-        .buttonStyle(.link).font(.caption)
+        .buttonStyle(.plain)
         .frame(maxWidth: .infinity)
     }
 
     private var noteView: some View {
         ZStack {
             if let n = note.text {
-                Text(n).font(.system(size: 11, weight: .medium)).lineLimit(2).multilineTextAlignment(.center)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.regularMaterial))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
-                    .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
-                    .onTapGesture {
-                        withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note.clear() }
-                    }
+                Button {
+                    withAnimation(Theme.motion(Theme.spring, reduce: reduceMotion)) { note.clear() }
+                } label: {
+                    Text(n)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background {
+                            if reduceTransparency || snapshot {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Theme.menuBackground)
+                            } else {
+                                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.regularMaterial)
+                            }
+                        }
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                        .shadow(color: .black.opacity(reduceTransparency ? 0.06 : 0.12), radius: 4, y: 1)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("提示：\(n)，点击关闭")
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
             }
         }
         .animation(Theme.motion(Theme.spring, reduce: reduceMotion), value: note.text)
@@ -257,8 +307,25 @@ struct MenuView: View {
                 Text("\(ms.count)").font(.system(size: 11)).foregroundStyle(.tertiary)
                 Spacer()
                 let bad = ms.filter(\.failing).count
-                if bad > 0 {
-                    Text("\(bad) 台需要处理").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.bad)
+                let warn = ms.filter(\.warning).count
+                if bad > 0 || warn > 0 {
+                    let target = ms.first(where: \.failing)?.id ?? ms.first(where: \.warning)?.id
+                    Button {
+                        menuWindow.tracker?.window?.orderOut(nil)
+                        openConsole(.machines, target)
+                    } label: {
+                        HStack(spacing: 6) {
+                            if bad > 0 {
+                                Text("\(bad) 台异常").foregroundStyle(Theme.bad)
+                            }
+                            if warn > 0 {
+                                Text("\(warn) 台待处理").foregroundStyle(Theme.warn)
+                            }
+                        }
+                        .font(.system(size: 11, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .help("在控制台查看待处理机器")
                 }
             }
             .padding(.horizontal, 6)
@@ -277,7 +344,11 @@ struct MenuView: View {
                         rename: { name in try await store.rename(m, to: name) },
                         updateTags: { tags in try await store.setTags(m, tags: tags) },
                         compact: true,
-                        recheck: { await store.refresh() }
+                        recheck: { await store.refresh() },
+                        openInConsole: {
+                            menuWindow.tracker?.window?.orderOut(nil)
+                            openConsole(.machines, m.id)
+                        }
                     )
                 }
             }
@@ -291,7 +362,7 @@ struct MenuView: View {
         HStack(spacing: 12) {
             Button {
                 menuWindow.tracker?.window?.orderOut(nil)
-                openConsole(nil)
+                openConsole(nil, nil)
             } label: {
                 Label("打开控制台", systemImage: "macwindow")
             }
@@ -406,6 +477,7 @@ final class MenuNote: ObservableObject {
         let g = generation
         dismissTask?.cancel()
         text = message
+        Toasts.announce(message)
         dismissTask = Task { [weak self] in
             do {
                 try await Task.sleep(nanoseconds: duration)
@@ -573,6 +645,8 @@ struct SecondaryButton: ViewModifier {
 
 struct AppTile: View {
     var size: CGFloat
+    var alertTone: BannerTone? = nil
+
     var body: some View {
         RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
             .fill(LinearGradient(colors: [Color(red: 0.98, green: 0.62, blue: 0.30), Color(red: 0.86, green: 0.33, blue: 0.16)],
@@ -580,6 +654,20 @@ struct AppTile: View {
             .frame(width: size, height: size)
             .overlay(Image(systemName: "flame.fill").font(.system(size: size * 0.52, weight: .semibold)).foregroundStyle(.white))
             .shadow(color: .black.opacity(0.12), radius: 1.5, y: 1)
+            .overlay(alignment: .bottomTrailing) {
+                if let alertTone {
+                    Circle()
+                        .fill(alertTone.tint)
+                        .frame(width: max(10, size * 0.3), height: max(10, size * 0.3))
+                        .overlay(
+                            Image(systemName: alertTone == .error ? "exclamationmark" : "exclamationmark")
+                                .font(.system(size: max(6, size * 0.17), weight: .black))
+                                .foregroundStyle(.white)
+                        )
+                        .overlay(Circle().strokeBorder(Theme.menuBackground, lineWidth: 1.5))
+                        .offset(x: 2, y: 2)
+                }
+            }
     }
 }
 

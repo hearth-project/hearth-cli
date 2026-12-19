@@ -32,7 +32,7 @@
         "ducx": {"installed": false},
         "agy": {"installed": false}
       },
-      "version": "0.2.0",
+      "version": "0.2.1",
       "env": "ok",
       "problems": [],
       "ssh": "ok",
@@ -65,7 +65,7 @@
         "ducx": {"installed": true, "version": "10.172.0.2"},
         "agy": {"installed": true, "version": "1.5.23"}
       },
-      "version": "0.2.0",
+      "version": "0.2.1",
       "env": "ok",
       "problems": [],
       "ssh": "off"
@@ -82,13 +82,46 @@
       "os": "linux",
       "arch": "aarch64",
       "tags": ["staging"],
-      "version": "0.2.0",
+      "tools": {
+        "ducc": {"installed": true, "version": "2.1.310.0"},
+        "ducx": {"installed": false},
+        "agy": {"installed": false}
+      },
+      "version": "0.1.9",
       "env": "error",
       "problems": [
-        {"code": "ssh_down", "level": "error", "text": "remote ssh does not work: connection refused"}
+        {"code": "ssh_hostkey", "level": "error", "text": "remote ssh answers with another host key"},
+        {"code": "hearth", "level": "warn", "tool": "hearth", "have": "0.1.9", "latest": "0.2.1", "text": "hearth 0.1.9 → 0.2.1"},
+        {"code": "ssh_nat", "level": "warn", "tool": "ssh", "have": "10.0.0.3:8022", "text": "behind NAT"},
+        {"code": "outdated", "level": "warn", "tool": "ducc", "have": "2.1.310.0", "latest": "2.1.322.3", "text": "ducc outdated"},
+        {"code": "missing", "level": "warn", "tool": "ducx", "text": "ducx missing"},
+        {"code": "integration", "level": "warn", "tool": "agy", "text": "agy integration"}
       ],
       "ssh": "down",
+      "ssh_route": "unreachable",
       "ssh_addr": "10.0.0.3:8022"
+    },
+    {
+      "id": "a5",
+      "name": "worker-nat-02.example.com",
+      "alias": "worker-nat",
+      "label": "worker-nat (worker-nat-02.example.com)",
+      "host": "worker-nat",
+      "status": "active",
+      "online": true,
+      "last_seen": 1793600000,
+      "ip": "100.64.12.9",
+      "os": "linux",
+      "arch": "x86_64",
+      "tags": ["nat", "ci"],
+      "version": "0.2.1",
+      "env": "warn",
+      "problems": [
+        {"code": "ssh_nat", "level": "warn", "tool": "ssh", "have": "192.168.10.9:8022", "text": "ssh_nat"}
+      ],
+      "ssh": "blocked",
+      "ssh_route": "relay",
+      "ssh_addr": "192.168.10.9:8022"
     },
     {
       "id": "a4",
@@ -105,7 +138,7 @@
       "version": "0.1.8",
       "env": "warn",
       "problems": [
-        {"code": "hearth", "level": "warn", "tool": "hearth", "have": "0.1.8", "latest": "0.2.0", "text": "hearth 0.1.8 → 0.2.0"}
+        {"code": "hearth", "level": "warn", "tool": "hearth", "have": "0.1.8", "latest": "0.2.1", "text": "hearth 0.1.8 → 0.2.1"}
       ],
       "ssh": "stale"
     }

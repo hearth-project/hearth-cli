@@ -143,6 +143,7 @@ final class AdminStore: ObservableObject {
     @Published var audit: [AuditEntry] = []
     @Published var error: String?
     @Published var loading = false
+    @Published var hasLoaded = false
     @Published var updated: Date?
     /// Last action result or failure, shown once as a toast on the topmost layer.
     /// Set `noticeIsError` before `notice`.
@@ -155,7 +156,18 @@ final class AdminStore: ObservableObject {
 
     init(fixture r: AdminReply) {
         apply(r)
-        updated = Date()
+        error = r.errors?.isEmpty == false ? r.errors!.values.sorted().joined(separator: "；") : nil
+        hasLoaded = r.docs.overview != nil || r.docs.settings != nil || r.docs.users != nil
+            || r.docs.invites != nil || r.docs.teams != nil || r.docs.audit != nil
+        if hasLoaded {
+            updated = Snapshot.referenceUnix.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
+        }
+    }
+
+    init(failedError: String) {
+        error = failedError
+        hasLoaded = false
+        loading = false
     }
 
     private func apply(_ r: AdminReply) {
@@ -167,6 +179,12 @@ final class AdminStore: ObservableObject {
         audit = r.docs.audit ?? []
     }
 
+    func ensureLoaded() async {
+        if !hasLoaded && !loading && error == nil && !Snapshot.active {
+            await refresh()
+        }
+    }
+
     func refresh() async {
         if loading { return }
         loading = true
@@ -175,6 +193,7 @@ final class AdminStore: ObservableObject {
             let data = try await HearthCLI.run(["app", "admin-data", "--json"], timeout: 40)
             let r = try JSONDecoder().decode(AdminReply.self, from: data)
             apply(r)
+            hasLoaded = true
             error = r.errors?.isEmpty == false ? r.errors!.values.sorted().joined(separator: "；") : nil
             updated = Date()
         } catch {

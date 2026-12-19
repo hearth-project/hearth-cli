@@ -68,7 +68,9 @@ struct TeamRepoRow: View {
             Circle().fill(statusColor).frame(width: 7, height: 7).frame(width: 12, alignment: .leading)
             Text(statusText).font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
             if let v = repo.review, v.hasPrefix("http"), let u = URL(string: v) {
-                Link(destination: u) { Label("查看评审", systemImage: "arrow.up.right.square") }.font(.system(size: 11.5))
+                Link(destination: u) { Label("查看评审", systemImage: "arrow.up.right.square") }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.accentText)
             }
         }
     }
