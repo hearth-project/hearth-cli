@@ -387,5 +387,7 @@ struct UnauthenticatedLoginContainer: View {
         .padding(.top, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Hearth 登录已过期，请扫码重新登录")
     }
 }

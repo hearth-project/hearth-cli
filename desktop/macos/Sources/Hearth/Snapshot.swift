@@ -62,7 +62,7 @@ enum Snapshot {
         guard let data = FileManager.default.contents(atPath: portalFixture),
               let reply = try? JSONDecoder().decode(PortalReply.self, from: data) else {
             FileHandle.standardError.write("cannot read \(portalFixture)\n".data(using: .utf8)!)
-            return
+            exit(1)
         }
         let portal = PortalStore(fixture: reply)
         let pages: [(String, AnyView)] = [
@@ -144,7 +144,7 @@ enum Snapshot {
         guard let data = FileManager.default.contents(atPath: fixture),
               let reply = try? JSONDecoder().decode(AdminReply.self, from: data) else {
             FileHandle.standardError.write("cannot read \(fixture)\n".data(using: .utf8)!)
-            return
+            exit(1)
         }
         let admin = AdminStore(fixture: reply)
         let failedAdmin = AdminStore(failedError: "hearth app admin-data 退出码 1：连接服务器超时（hearth.example.com:8787）")

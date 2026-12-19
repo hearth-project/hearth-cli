@@ -296,22 +296,34 @@ enum Fmt {
     private static let iecUnits = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
 
     /// Binary IEC byte formatting (base 1024: B, KiB, MiB, GiB…) matching the
-    /// Go CLI's `humanize.IBytes` output (`hearth status`, `hearth server admin`).
+    /// Go CLI's `humanize.IBytes` output (`hearth status`, `hearth server admin`),
+    /// with 1024-boundary carry when rounding crosses into the next IEC unit.
     static func bytes(_ n: Int64) -> String {
         let clamped = max(n, 0)
         if clamped < 1024 {
             return "\(clamped) B"
         }
-        var unitIndex = min(Int(floor(log2(Double(clamped)) / 10.0)), iecUnits.count - 1)
-        var value = floor((Double(clamped) / pow(1024.0, Double(unitIndex))) * 10.0 + 0.5) / 10.0
-        if value >= 1024.0, unitIndex + 1 < iecUnits.count {
+        var unitIndex = 0
+        var raw = Double(clamped)
+        while raw >= 1024.0 && unitIndex + 1 < iecUnits.count {
+            raw /= 1024.0
             unitIndex += 1
-            value = 1.0
         }
-        if value < 10.0 {
-            return String(format: "%.1f %@", value, iecUnits[unitIndex])
+        while unitIndex + 1 < iecUnits.count {
+            let oneDec = (raw * 10.0).rounded() / 10.0
+            let display = oneDec < 10.0 ? oneDec : raw.rounded()
+            if display >= 1024.0 {
+                raw /= 1024.0
+                unitIndex += 1
+            } else {
+                break
+            }
         }
-        return String(format: "%.0f %@", value, iecUnits[unitIndex])
+        let oneDecimal = (raw * 10.0).rounded() / 10.0
+        if oneDecimal < 10.0 {
+            return String(format: "%.1f %@", oneDecimal, iecUnits[unitIndex])
+        }
+        return String(format: "%.0f %@", raw.rounded(), iecUnits[unitIndex])
     }
 
     static func ago(_ unix: Int64) -> String {

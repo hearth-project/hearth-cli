@@ -62,8 +62,10 @@ struct MachineRow: View {
         }
     }
 
+    private var showCopy: Bool { hover || open || copyFocused }
+
     private var rowHeader: some View {
-        HStack(spacing: 4) {
+        ZStack(alignment: .trailing) {
             Button(action: toggle) {
                 HStack(spacing: 10) {
                     MachineIcon(m: m)
@@ -121,8 +123,22 @@ struct MachineRow: View {
                             .lineLimit(1)
                             .fixedSize()
                     }
+
+                    // Reserve fixed space for the sibling copy button so showing/hiding it never shifts layout.
+                    Color.clear
+                        .frame(width: 20, height: 20)
+                        .accessibilityHidden(true)
+
+                    HStack(spacing: 6) {
+                        EnvGlyph(m: m)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                    }
+                    .fixedSize()
                 }
-                .padding(.leading, 10)
+                .padding(.horizontal, 10)
                 .padding(.vertical, compact ? 5 : 8)
                 .contentShape(Rectangle())
             }
@@ -133,34 +149,34 @@ struct MachineRow: View {
             .accessibilityAction(named: Text("复制机器名"), copyName)
             .help("\(m.host)\n单击\(detailAction)，右键查看更多操作")
 
-            Button(action: copyName) {
-                Image(systemName: "doc.on.doc")
-                    .font(.system(size: 11))
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.secondary)
-            .focused($copyFocused)
-            .opacity(hover || open || copyFocused ? 1 : 0.001)
-            .accessibilityLabel("复制机器名 \(m.host)")
-            .help("复制 \(m.host)")
+            // Trailing offset aligns over the reserved 20pt slot before EnvGlyph + chevron.
+            HStack(spacing: 6) {
+                Button(action: copyName) {
+                    Image(systemName: "doc.on.doc")
+                        .font(.system(size: 11))
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .focused($copyFocused)
+                .opacity(showCopy ? 1 : 0)
+                .allowsHitTesting(showCopy)
+                .accessibilityLabel("复制机器名 \(m.host)")
+                .help("复制 \(m.host)")
 
-            Button(action: toggle) {
+                // Non-hit-tested spacer matching EnvGlyph + chevron width so the copy button sits in the exact reserved slot.
                 HStack(spacing: 6) {
                     EnvGlyph(m: m)
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .rotationEffect(.degrees(open ? 90 : 0))
                 }
-                .padding(.trailing, 10)
-                .padding(.vertical, compact ? 5 : 8)
-                .contentShape(Rectangle())
+                .fixedSize()
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .focusable(false)
-            .accessibilityHidden(true)
+            .padding(.trailing, 10)
         }
     }
 

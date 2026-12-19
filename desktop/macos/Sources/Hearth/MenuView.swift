@@ -35,6 +35,8 @@ struct MenuView: View {
                         Task { await store.refresh() }
                     }
                 )
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Hearth 登录已过期，请扫码重新登录")
             } else {
                 authenticatedBody
             }
@@ -167,9 +169,9 @@ struct MenuView: View {
                 Text("Hearth").font(.title3.weight(.semibold))
                 HStack(spacing: 5) {
                     if let tone = headerBadgeTone {
-                        Circle()
-                            .fill(tone.tint)
-                            .frame(width: 6.5, height: 6.5)
+                        Image(systemName: tone == .error ? "xmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(tone.tint)
                     }
                     Text(summary)
                         .font(.callout)
@@ -660,8 +662,8 @@ struct AppTile: View {
                         .fill(alertTone.tint)
                         .frame(width: max(10, size * 0.3), height: max(10, size * 0.3))
                         .overlay(
-                            Image(systemName: alertTone == .error ? "exclamationmark" : "exclamationmark")
-                                .font(.system(size: max(6, size * 0.17), weight: .black))
+                            Image(systemName: alertTone == .error ? "xmark" : "exclamationmark")
+                                .font(.system(size: max(6, size * 0.16), weight: .black))
                                 .foregroundStyle(.white)
                         )
                         .overlay(Circle().strokeBorder(Theme.menuBackground, lineWidth: 1.5))

@@ -63,12 +63,18 @@ struct HearthApp: App {
 struct MenuBarLabel: View {
     @ObservedObject var store: MachineStore
     var body: some View {
-        if store.hasError {
+        if store.loginExpired {
+            Image(systemName: "flame.circle.fill")
+                .accessibilityLabel("Hearth，登录已过期，请重新登录")
+        } else if store.hasError {
             Image(systemName: "flame.fill")
                 .accessibilityLabel("Hearth，\(store.failingCount) 台机器异常")
-        } else if store.hasWarning {
+        } else if store.error != nil {
             Image(systemName: "flame.circle.fill")
-                .accessibilityLabel("Hearth，有待处理事项")
+                .accessibilityLabel("Hearth，读取机器状态失败")
+        } else if store.warningCount > 0 {
+            Image(systemName: "flame.circle.fill")
+                .accessibilityLabel("Hearth，\(store.warningCount) 台机器待处理")
         } else {
             Image(systemName: "flame")
                 .accessibilityLabel("Hearth，状态正常")
