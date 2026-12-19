@@ -356,11 +356,14 @@ func TestInstallerZshPath(t *testing.T) {
 	h = srv
 
 	// Rendering: the startup-file loop covers zsh login (zprofile) and
-	// interactive (zshrc) shells, and only extends, never creates, .bash_profile.
+	// interactive (zshrc) shells, only extends (never creates) .bash_profile,
+	// and the PATH line is an idempotent guard so .zprofile then .zshrc do not
+	// prepend the bin dir twice.
 	script := srv.dist.installer(onlineFetch)
 	for _, want := range []string{
 		`"$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bashrc"`,
 		`*/.bash_profile) [ -f "$rc" ] || continue ;;`,
+		`case \":\$PATH:\" in *\":$BIN_DIR:\"*)`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("rendered installer missing %q", want)
@@ -387,7 +390,8 @@ func TestInstallerZshPath(t *testing.T) {
 	if out, err := run(home); err != nil {
 		t.Fatalf("install: %v\n%s", err, out)
 	}
-	want := "export PATH=\"" + home + "/.local/bin:$PATH\"  # added by the hearth installer"
+	bin := home + "/.local/bin"
+	want := `case ":$PATH:" in *":` + bin + `:"*) ;; *) export PATH="` + bin + `:$PATH" ;; esac  # added by the hearth installer`
 	for _, rc := range []string{".zprofile", ".zshrc", ".profile", ".bashrc"} {
 		b, err := os.ReadFile(filepath.Join(home, rc))
 		if err != nil {
@@ -399,6 +403,16 @@ func TestInstallerZshPath(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, ".bash_profile")); !os.IsNotExist(err) {
 		t.Fatalf(".bash_profile should not be created: %v", err)
+	}
+	// Sourcing ~/.zprofile (login) then ~/.zshrc (interactive), as macOS
+	// Terminal's zsh does, prepends the bin dir only once.
+	out, err := exec.Command("sh", "-c",
+		"export PATH=/usr/bin:/bin; . "+home+"/.zprofile; . "+home+"/.zshrc; echo \"$PATH\"").Output()
+	if err != nil {
+		t.Fatalf("source zsh rc files: %v", err)
+	}
+	if strings.Count(string(out), bin) != 1 {
+		t.Fatalf("bin dir on PATH more than once after .zprofile+.zshrc: %q", out)
 	}
 	// Idempotent: a second install adds no duplicate line.
 	if out, err := run(home); err != nil {

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/hearth-project/hearth-cli/internal/client"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 // pickIdentity asks which account to use when the local identity is
@@ -32,10 +34,13 @@ func pickIdentity(home string) (string, error) {
 }
 
 // readPipedIdentity reads one line from stdin and resolves it as a list
-// number or an account email. A closed stdin (EOF) or an invalid line returns
-// ok=false without blocking, so the caller can report its explicit ambiguity
-// error instead of hanging.
+// number or an account email. A closed stdin (EOF), an invalid line, or a
+// stdin that has no input ready yet returns ok=false without blocking, so the
+// caller can report its explicit ambiguity error instead of hanging.
 func readPipedIdentity(choices []client.LocalIdentity) (string, bool) {
+	if stdinLines.Buffered() == 0 && !stdinReady() {
+		return "", false
+	}
 	line, err := stdinLines.ReadString('\n')
 	if err != nil && line == "" {
 		return "", false
@@ -44,6 +49,23 @@ func readPipedIdentity(choices []client.LocalIdentity) (string, bool) {
 		return resolveIdentity(answer, choices)
 	}
 	return "", false
+}
+
+// stdinReady reports whether a line can be read from stdin without blocking.
+// It is false for a terminal: piped identity is only for non-interactive
+// stdin, and reading a terminal whose stdout is redirected would hang waiting
+// for input the user never saw a prompt for. For a pipe or file it uses
+// poll(2) with a zero timeout, so an open-but-empty pipe returns false (the
+// caller reports its explicit error instead of blocking) while a pipe with
+// data, or a closed pipe (which reads as EOF), returns true.
+func stdinReady() bool {
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		return false
+	}
+	fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}
+	n, err := unix.Poll(fds, 0)
+	return err == nil && n > 0 && fds[0].Revents&(unix.POLLIN|unix.POLLHUP|unix.POLLERR) != 0
 }
 
 // resolveIdentity maps one user answer to an account email: a list number

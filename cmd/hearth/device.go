@@ -9,6 +9,7 @@ import (
 
 	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/hearth-project/hearth-cli/internal/client"
 )
@@ -23,7 +24,11 @@ func deviceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			proceed, err := confirmRevoke(args[0], revokeYes, askLine, isTTY())
+			// The prompt goes to stderr and the answer to stdin, so
+			// interactivity is about stdin being a terminal — not the combined
+			// isTTY(), which also demands a TTY stdout and would wrongly
+			// refuse a terminal user whose stdout is redirected.
+			proceed, err := confirmRevoke(args[0], revokeYes, askLine, term.IsTerminal(int(os.Stdin.Fd())))
 			if err != nil {
 				return err
 			}

@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"os"
 	"testing"
+	"time"
 
+	"github.com/creack/pty"
 	"github.com/hearth-project/hearth-cli/internal/client"
 )
 
@@ -83,5 +85,52 @@ func TestReadPipedIdentity(t *testing.T) {
 	setStdin("not-an-email\n")
 	if email, ok := readPipedIdentity(cs); ok || email != "" {
 		t.Fatalf("invalid stdin should not select: %q %v", email, ok)
+	}
+}
+
+// An open-but-empty stdin (a pipe whose writer is still attached but has sent
+// nothing) must not block readPipedIdentity: it returns immediately so the
+// caller can report its explicit --email error instead of hanging.
+func TestReadPipedIdentityOpenPipe(t *testing.T) {
+	cs := []client.LocalIdentity{{Username: "alice", Email: "alice@example.com", Source: "token a"}}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	oldStdin, oldReader := os.Stdin, stdinLines
+	os.Stdin, stdinLines = r, bufio.NewReader(r)
+	t.Cleanup(func() { os.Stdin = oldStdin; stdinLines = oldReader; r.Close() })
+
+	done := make(chan struct{})
+	var email string
+	var ok bool
+	go func() { email, ok = readPipedIdentity(cs); close(done) }()
+	select {
+	case <-done:
+		if ok || email != "" {
+			t.Fatalf("open empty pipe selected an identity: %q %v", email, ok)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("readPipedIdentity blocked on an open-but-empty pipe")
+	}
+}
+
+// A terminal stdin (an interactive session whose stdout is redirected) is not
+// piped input: readPipedIdentity must not block on a prompt the user never
+// saw, and instead returns immediately with ok=false.
+func TestReadPipedIdentityTerminalStdin(t *testing.T) {
+	cs := []client.LocalIdentity{{Username: "alice", Email: "alice@example.com", Source: "token a"}}
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Skip("no pty: " + err.Error())
+	}
+	defer master.Close()
+	oldStdin, oldReader := os.Stdin, stdinLines
+	os.Stdin, stdinLines = slave, bufio.NewReader(slave)
+	t.Cleanup(func() { os.Stdin = oldStdin; stdinLines = oldReader; slave.Close() })
+
+	if email, ok := readPipedIdentity(cs); ok || email != "" {
+		t.Fatalf("terminal stdin should not be read as piped: %q %v", email, ok)
 	}
 }
