@@ -14,16 +14,52 @@ import (
 // pickIdentity asks which account to use when the local identity is
 // ambiguous: every user name this machine knows is listed (as the
 // company's dev-machine tools do), or the user types an email. Without a
-// terminal it fails with the choices in the message.
+// terminal it reads one deterministic number or email from stdin when one is
+// supplied (agent/piped setup flows), and otherwise fails with the choices in
+// the message.
 func pickIdentity(home string) (string, error) {
 	choices := client.IdentityChoices(home)
 	if !isTTY() {
+		if email, ok := readPipedIdentity(choices); ok {
+			return email, nil
+		}
 		if len(choices) == 0 {
 			return "", errors.New("no local identity found on this machine; pass --email <you@example.com>")
 		}
 		return "", fmt.Errorf("several people are known on this machine (%s); pass --email <you@example.com>", choiceList(choices))
 	}
 	return chooseIdentity(choices, askLine, os.Stderr)
+}
+
+// readPipedIdentity reads one line from stdin and resolves it as a list
+// number or an account email. A closed stdin (EOF) or an invalid line returns
+// ok=false without blocking, so the caller can report its explicit ambiguity
+// error instead of hanging.
+func readPipedIdentity(choices []client.LocalIdentity) (string, bool) {
+	line, err := stdinLines.ReadString('\n')
+	if err != nil && line == "" {
+		return "", false
+	}
+	if answer := strings.TrimSpace(line); answer != "" {
+		return resolveIdentity(answer, choices)
+	}
+	return "", false
+}
+
+// resolveIdentity maps one user answer to an account email: a list number
+// picks the listed identity's email (when it has one), and anything
+// containing "@" is the account email itself. ok is false when the answer is
+// not a selection, or when a chosen identity has no email yet (needs a
+// follow-up).
+func resolveIdentity(answer string, choices []client.LocalIdentity) (string, bool) {
+	if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(choices) {
+		email := choices[n-1].Email
+		return email, email != ""
+	}
+	if strings.Contains(answer, "@") {
+		return answer, true
+	}
+	return "", false
 }
 
 func chooseIdentity(choices []client.LocalIdentity, ask func(string) (string, bool), w io.Writer) (string, error) {
@@ -44,18 +80,16 @@ func chooseIdentity(choices []client.LocalIdentity, ask func(string) (string, bo
 		if !ok {
 			break
 		}
+		if email, chosen := resolveIdentity(a, choices); chosen {
+			return email, nil
+		}
 		if n, err := strconv.Atoi(a); err == nil && n >= 1 && n <= len(choices) {
+			// A chosen identity without a known email: ask for it.
 			c := choices[n-1]
-			if c.Email != "" {
-				return c.Email, nil
-			}
 			if a, ok = ask("\nThe email of " + c.Username + "\n\n[email] >>> "); ok && strings.Contains(a, "@") {
 				return a, nil
 			}
 			continue
-		}
-		if strings.Contains(a, "@") {
-			return a, nil
 		}
 	}
 	return "", errors.New("no account chosen; run again with --email <you@example.com>")
