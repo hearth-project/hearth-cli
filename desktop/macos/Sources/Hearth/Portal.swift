@@ -238,6 +238,17 @@ final class PortalStore: ObservableObject {
         }
     }
 
+    private func clearAccountData() {
+        me = nil
+        library = nil
+        teams = []
+        devices = []
+        settings = nil
+        intents = []
+        pendingResident = nil
+        updated = nil
+    }
+
     func refresh() async {
         if loading { return }
         loading = true
@@ -258,13 +269,13 @@ final class PortalStore: ObservableObject {
             updated = Date()
         } catch {
             if case HearthCLI.Failure.loginExpired = error {
+                clearAccountData()
                 loginExpired = true
-                me = nil; library = nil; teams = []
                 self.error = nil
                 loadState = .loginExpired
             } else if case HearthCLI.Failure.deviceRevoked = error {
+                clearAccountData()
                 loginExpired = false
-                me = nil; library = nil; teams = []
                 self.error = HearthCLI.Failure.deviceRevoked.localizedDescription
                 loadState = .deviceRevoked
             } else if let cliError = error as? HearthCLI.Failure, cliError.isOffline {

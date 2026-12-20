@@ -198,11 +198,24 @@ enum StoreLoadState: Equatable {
 }
 
 enum HearthDate {
-    @MainActor static func shortTime(_ date: Date) -> String {
+    @MainActor private static let localShortTimeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "zh_CN")
-        formatter.timeZone = Snapshot.active ? TimeZone(secondsFromGMT: 0) : .current
+        formatter.timeZone = .autoupdatingCurrent
         formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    @MainActor private static let utcShortTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "HH:mm"
+        return formatter
+    }()
+
+    @MainActor static func shortTime(_ date: Date) -> String {
+        let formatter = Snapshot.active ? utcShortTimeFormatter : localShortTimeFormatter
         return formatter.string(from: date)
     }
 
@@ -210,7 +223,10 @@ enum HearthDate {
         let nowDate = reference
             ?? Snapshot.referenceUnix.map { Date(timeIntervalSince1970: TimeInterval($0)) }
             ?? Date()
-        let seconds = max(0, Int(nowDate.timeIntervalSince(date)))
+        let delta = nowDate.timeIntervalSince(date)
+        guard delta.isFinite else { return "刚刚同步" }
+        let maxSafeSeconds = Double(Int.max / 2)
+        let seconds = Int(max(0, min(delta, maxSafeSeconds)))
         if seconds < 60 { return "刚刚同步" }
         if seconds < 3600 { return "\(seconds / 60) 分钟前" }
         if seconds < 86400 { return "\(seconds / 3600) 小时前" }
@@ -365,7 +381,10 @@ enum HearthCLI {
         if lower.contains("unknown flag: --json") || lower.contains("unknown command") {
             return .tooOld
         }
-        if lower.contains("server: 410") || lower.contains("device revoked") || lower.contains("device removed") || lower.contains("device_removed") {
+        if lower.contains("device revoked")
+            || lower.contains("device removed")
+            || lower.contains("device_removed")
+            || (lower.contains("server: 410") && lower.contains("device")) {
             return .deviceRevoked
         }
         if lower.contains("server: 401") || lower.contains("not logged in") || lower.contains("unauthenticated") || lower.contains("login expired") {
@@ -650,12 +669,19 @@ final class MachineStore: ObservableObject {
     var allTags: [String] { list?.allTags ?? [] }
     @Published var syncing = false
     private var runningRefresh: Task<Void, Never>?
+    private var activeReloads = 0
     private var mutationVersion = 0
     private var supportsTagNoPush = true
     private var tagPushTask: Task<Void, Never>?
     private var tagPushPending = false
 
     func clearForLogout() {
+        mutationVersion += 1
+        runningRefresh?.cancel()
+        runningRefresh = nil
+        tagPushTask?.cancel()
+        tagPushTask = nil
+        tagPushPending = false
         cache?.clear()
         list = nil
         error = nil
@@ -673,16 +699,24 @@ final class MachineStore: ObservableObject {
         let task = Task { await reload() }
         runningRefresh = task
         await task.value
-        runningRefresh = nil
+        if runningRefresh == task {
+            runningRefresh = nil
+        }
     }
 
     private func reload() async {
+        activeReloads += 1
         loading = true
-        defer { loading = false }
+        defer {
+            activeReloads -= 1
+            loading = activeReloads > 0
+        }
         for _ in 0..<2 {
+            if Task.isCancelled { return }
             let version = mutationVersion
             do {
                 let loaded = try await MachineList.load()
+                if Task.isCancelled { return }
                 if mutationVersion != version { continue }
                 let syncedAt = Date()
                 list = loaded
@@ -693,6 +727,7 @@ final class MachineStore: ObservableObject {
                 loadState = .ready
                 cache?.save(loaded, savedAt: syncedAt)
             } catch {
+                if Task.isCancelled { return }
                 if mutationVersion != version { continue }
                 if case HearthCLI.Failure.loginExpired = error {
                     cache?.clear()
@@ -796,13 +831,16 @@ final class MachineStore: ObservableObject {
         tagPushPending = true
         guard tagPushTask == nil else { return }
         tagPushTask = Task { [weak self] in
-            while let self, self.tagPushPending {
+            while let self, !Task.isCancelled, self.tagPushPending {
                 self.tagPushPending = false
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if Task.isCancelled { break }
                 if self.tagPushPending { continue }
                 _ = try? await HearthCLI.run(["lib", "push"], timeout: 120)
             }
-            self?.tagPushTask = nil
+            if !Task.isCancelled {
+                self?.tagPushTask = nil
+            }
         }
     }
 

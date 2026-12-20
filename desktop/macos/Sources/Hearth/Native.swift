@@ -336,6 +336,7 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
     private func handleSessionBecameUnauthenticated() {
         postLoginRefreshTask?.cancel()
         postLoginRefreshTask = nil
+        machines?.clearForLogout()
 
         if let w = window, w.isVisible {
             let shouldAnimate = (windowMode == .console)

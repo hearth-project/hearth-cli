@@ -71,7 +71,7 @@ struct MenuBarLabel: View {
                 .accessibilityLabel("Hearth，设备已被撤销")
         } else if store.isOffline {
             Image(systemName: "flame.circle")
-                .accessibilityLabel("Hearth，离线，显示缓存状态")
+                .accessibilityLabel(store.list == nil ? "Hearth，离线，服务器不可达" : "Hearth，离线，显示缓存状态")
         } else if store.hasError {
             Image(systemName: "flame.fill")
                 .accessibilityLabel("Hearth，\(store.failingCount) 台机器异常")

@@ -286,8 +286,13 @@ struct LibraryPage: View {
                 if portal.isOffline || machines.isOffline {
                     StateBanner(
                         kind: .offline(lastSyncedAt: portal.updated ?? machines.lastSyncedAt),
-                        loading: portal.loading,
-                        retry: { Task { await portal.refresh() } }
+                        loading: portal.loading || machines.loading,
+                        retry: {
+                            Task {
+                                await machines.refresh()
+                                await portal.refresh()
+                            }
+                        }
                     )
                 } else if let e = portal.error {
                     StateBanner(
@@ -371,8 +376,9 @@ struct LibraryPage: View {
                     loading: portal.loading,
                     error: portal.isOffline ? machines.offlineDetailMessage : portal.error,
                     loadingTitle: "正在读取资源库…",
-                    errorTitle: portal.isOffline ? "当前处于离线状态" : "无法读取资源库",
-                    icon: portal.isOffline ? "wifi.slash" : "exclamationmark.triangle.fill",
+                    errorTitle: portal.isOffline ? "当前处于离线状态" : (portal.loadState == .deviceRevoked ? "设备已被撤销" : "无法读取资源库"),
+                    icon: portal.isOffline ? "wifi.slash" : (portal.loadState == .deviceRevoked ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill"),
+                    iconTint: portal.loadState == .deviceRevoked ? Theme.bad : Theme.warn,
                     retry: { Task { await portal.refresh() } }
                 )
             }

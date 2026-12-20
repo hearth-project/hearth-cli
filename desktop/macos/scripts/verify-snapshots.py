@@ -215,6 +215,8 @@ def verify_png(path: pathlib.Path, min_w: int, min_h: int, min_bytes: int) -> tu
         raise ValueError(f"dimensions {width}x{height} below minimum {min_w}x{min_h}")
     if color_type not in CHANNELS_BY_COLOR_TYPE:
         raise ValueError(f"unsupported PNG color_type {color_type}")
+    if interlace not in (0, 1):
+        raise ValueError(f"unsupported PNG interlace method {interlace}")
 
     try:
         raw = zlib.decompress(b"".join(idat_parts))

@@ -119,7 +119,9 @@ struct StateBanner: View {
         switch kind {
         case .offline(let syncedAt):
             if let syncedAt {
-                return "服务器不可达 · 显示的是 \(HearthDate.relative(syncedAt))的内容"
+                let relative = HearthDate.relative(syncedAt)
+                let prefix = relative.first?.isASCII == true ? " " : ""
+                return "服务器不可达 · 显示的是\(prefix)\(relative)的内容"
             }
             return "服务器不可达 · 当前显示的是缓存内容"
         case .refreshFailed(let message):
