@@ -67,7 +67,7 @@ func rootCommand() *cobra.Command {
 		chosen := os.Getenv("HEARTH_HOME") != "" || os.Getenv("HEARTH_USER") != ""
 		if workspace != "" {
 			home := client.WorkspaceHomeHere(workspace)
-			if client.WorkspaceOf(home) == "" {
+			if client.WorkspaceOf(home) == "" && cmd.Name() != "uninstall" {
 				var err error
 				if home, err = client.InitWorkspace(workspace); err != nil {
 					return err
@@ -90,7 +90,7 @@ func rootCommand() *cobra.Command {
 	}
 	root.AddCommand(initCmd(), serverCmd(), registerCmd(), loginCmd(), logoutCmd(), statusCmd(),
 		whoamiCmd(),
-		daemonCmd(), appCmd(), cpCmd(), xferCmd(), transferCmd(), deviceCmd(), setupCmd(), libCmd(), mcpCmd(), secretCmd(), passwdCmd(), recoverCmd(),
+		uninstallCmd(), daemonCmd(), appCmd(), cpCmd(), xferCmd(), transferCmd(), deviceCmd(), setupCmd(), libCmd(), mcpCmd(), secretCmd(), passwdCmd(), recoverCmd(),
 		mcpConfigCmd(), agentsCmd(),
 		teamCmd(), sourceCmd(), findCmd(), linkCmd(), unlinkCmd(), linksCmd(), updateCmd(), publishCmd(), docsCmd(), selfUpdateCmd(), configCmd(), machineCmd(), onboardCmd(), recoveryKeyCmd(), sshProxyCmd(), relayAgentCmd(), sshCmd(), sshExecCmd("exec"), sshForwardCmd(),
 		joinCmd(), leaveCmd(), runCmd())
@@ -843,7 +843,7 @@ func groupCommands(root *cobra.Command) {
 		{"start", "Start here:", []string{"setup", "status", "config"}},
 		{"machines", "Multi-machine control:", []string{"ssh", "exec", "forward", "cp", "transfer", "machine", "device", "join", "leave", "run"}},
 		{"library", "Skills and agents:", []string{"lib", "agents", "team", "mcp-config"}},
-		{"machine", "This machine's setup:", []string{"secret", "init", "daemon", "self-update"}},
+		{"machine", "This machine's setup:", []string{"secret", "init", "daemon", "self-update", "uninstall"}},
 		{"account", "Account:", []string{"login", "logout", "whoami", "passwd", "recover", "recovery-key"}},
 		{"server", "Server (admins):", []string{"server"}},
 	}

@@ -130,6 +130,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth daemon status`](#hearth-daemon-status) | Show whether the daemon is running |
 | [`hearth daemon rc`](#hearth-daemon-rc) | Enable, disable, or inspect managed ~/.bashrc and ~/.zshrc identity blocks |
 | [`hearth self-update`](#hearth-self-update) | Replace this binary (or online machines with --all/--tag/--machines) with the server's build |
+| [`hearth uninstall`](#hearth-uninstall) | Remove Hearth from this machine (stop daemon, revoke device, clean rc/skills/MCP, remove app and binary) |
 | [`hearth login`](#hearth-login) | Log in and register this machine as a device |
 | [`hearth logout`](#hearth-logout) | Revoke this device, clear its local login and clean temporary credentials |
 | [`hearth whoami`](#hearth-whoami) | Show the local identity and this workspace's hearth login |
@@ -1666,6 +1667,35 @@ Flags:
       --machines strings   update these machines concurrently (comma-separated or repeated)
       --server string      server URL (default: the one you are logged in to)
       --tag string         update all online machines with this tag
+```
+
+## hearth uninstall
+
+Removes what Hearth set up on this machine: stops the background daemon and sshd,
+revokes this device on the server, removes managed shell rc blocks and installer PATH
+lines, unrenders synced skills/agents and removes unmodified bundled hearth skills,
+removes synced MCP servers and the "hearth" MCP registration (Codex, DuCX, Claude Code,
+AGY), cleans SSH config/keys and temporary credentials, deletes Hearth state in
+HEARTH_HOME, removes the macOS menu bar app, unlinks verified installer symlinks, and
+deletes the installed hearth binary (non-install dev/temp/Cellar builds are left alone).
+
+Only files Hearth recorded as its own are touched; files you edited since rendering,
+modified or symlinked skills, unrelated MCP servers, backups in HEARTH_HOME/backup,
+your account data on the server, other machines and other accounts are left alone.
+
+Use --dry-run to inspect every change without modifying anything, or --keep-data to
+preserve HEARTH_HOME (local login, configuration, state, synced skills/MCP and backups)
+while stopping local services (daemon and active sshd) and removing the "hearth" MCP
+registration, unmodified bundled hearth skills, installer PATH entries, macOS menu bar
+app, verified installer symlinks and installed binary.
+
+```text
+hearth uninstall [flags]
+
+Flags:
+      --dry-run[=true|false]     show what would be removed without making any changes
+      --keep-data[=true|false]   keep local Hearth data and configuration in HEARTH_HOME
+  -y, --yes[=true|false]         uninstall without asking
 ```
 
 ## hearth login
