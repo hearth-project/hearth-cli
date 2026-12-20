@@ -70,6 +70,9 @@ func printStatus() error {
 		} else {
 			t.add("account", "not logged in on this machine")
 		}
+		if line := formatSetupProgressLine(st.Setup); line != "" {
+			t.add("setup", line)
+		}
 		t.print()
 		printNext(st.Next)
 		return nil
@@ -103,6 +106,9 @@ func printStatus() error {
 		t.add("device", cfg.DeviceName+" · "+valid)
 	}
 	t.add("sync", syncLine(home))
+	if line := formatSetupProgressLine(st.Setup); line != "" {
+		t.add("setup", line)
+	}
 	if e, err := engine(); err == nil {
 		if on := e.OnlineDevices(); len(on) > 0 {
 			var names []string

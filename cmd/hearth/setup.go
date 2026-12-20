@@ -39,6 +39,11 @@ func setupCmd() *cobra.Command {
 			out.line("version", version)
 			if server == "" {
 				if server = strings.TrimSpace(client.DefaultServer(home)); server == "" {
+					if prev := client.LoadSetupState(home); prev != nil && prev.Server != "" {
+						server = prev.Server
+					}
+				}
+				if server == "" {
 					return errors.New("which server? pass --server <url> (the address your admin gave you, as in the install command)")
 				}
 			}
@@ -72,18 +77,27 @@ func setupCmd() *cobra.Command {
 				return errors.New("a one-time install requires --email; copy the complete install command")
 			}
 			if email == "" && err == nil && !switchLogin && !create && invite == "" && sameServer(cfg.Server, server) {
-				if !isTTY() || yes {
-					return errors.New("a Hearth login already exists; pass --email <your email> to choose the account")
+				if prev := client.LoadSetupState(home); prev != nil && prev.Incomplete() && prev.Matches(server, cfg.Email) {
+					email = cfg.Email
+				} else {
+					if !isTTY() || yes {
+						return errors.New("a Hearth login already exists; pass --email <your email> to choose the account")
+					}
+					picked, pickErr := chooseSetupAccount(cfg.Email, orDefault(client.WorkspaceOf(home), home), askLine)
+					if pickErr != nil {
+						return pickErr
+					}
+					if picked == "" {
+						out.printLine("Next", "In your Hearth app, copy your own one-time install command from Machines. Paste and run it at the shell prompt in this directory. The existing login is unchanged.")
+						return nil
+					}
+					email = picked
 				}
-				picked, pickErr := chooseSetupAccount(cfg.Email, orDefault(client.WorkspaceOf(home), home), askLine)
-				if pickErr != nil {
-					return pickErr
+			}
+			if email == "" && !switchLogin {
+				if prev := client.LoadSetupState(home); prev != nil && prev.Incomplete() && prev.Email != "" && prev.Matches(server, "") {
+					email = prev.Email
 				}
-				if picked == "" {
-					out.printLine("Next", "In your Hearth app, copy your own one-time install command from Machines. Paste and run it at the shell prompt in this directory. The existing login is unchanged.")
-					return nil
-				}
-				email = picked
 			}
 			if email == "" {
 				// Same as login: the account comes from this machine's local
@@ -201,29 +215,80 @@ func setupCmd() *cobra.Command {
 					"  hearth init --move-login %s && cd %s && hearth daemon start", def.Email, ws, ws)
 			}
 
+			prevState := client.LoadSetupState(home)
+			resuming := prevState != nil && prevState.Incomplete() && prevState.Matches(server, email) && !switchLogin
+			var state *client.SetupState
+			if resuming {
+				state = prevState
+				msg := fmt.Sprintf("resuming from %s", state.ResumeStage())
+				if lastDone := state.LastCompletedStage(); lastDone != "" {
+					msg += fmt.Sprintf(" (last completed: %s)", lastDone)
+				}
+				out.fact("resume", msg)
+			} else {
+				state = &client.SetupState{
+					Server:    strings.TrimRight(server, "/"),
+					Email:     email,
+					Home:      home,
+					Workspace: client.WorkspaceOf(home),
+				}
+			}
+			syncStateMeta := func() {
+				state.Server = strings.TrimRight(server, "/")
+				state.Email = email
+				state.Home = home
+				state.Workspace = client.WorkspaceOf(home)
+				if cfg != nil && cfg.DeviceID != "" {
+					state.DeviceID = cfg.DeviceID
+				}
+			}
+			markDone := func(stage, note string) {
+				syncStateMeta()
+				_ = state.MarkDone(home, stage, note)
+			}
+			markDoneIfPending := func(stage, note string) {
+				if state.Done(stage) {
+					return
+				}
+				markDone(stage, note)
+			}
+			failStage := func(stage string, err error) error {
+				if err == nil {
+					return nil
+				}
+				if staging == "" {
+					syncStateMeta()
+					_ = state.MarkFailed(home, stage, err)
+				}
+				out.fact("stopped", fmt.Sprintf("stage %s failed; resume with: %s", stage, setupResumeCommand(client.WorkspaceOf(home), server)))
+				return err
+			}
+
 			switch {
 			case scan != nil && err == nil && sameServer(cfg.Server, server) && strings.EqualFold(cfg.Email, email):
 				name := orDefault(device, cfg.DeviceName)
 				cfg, err = scan.Login(home, server, name, installToken, aigateVaultPasswordPromptWithIO(email, cmd.InOrStdin(), cmd.ErrOrStderr()))
 				if err != nil {
-					return err
+					return failStage(client.SetupStageLogin, err)
 				}
 				out.line("login", "verified "+email+" with AIGate")
+				markDoneIfPending(client.SetupStageLogin, "verified with AIGate")
 			case err == nil && sameServer(cfg.Server, server) && strings.EqualFold(cfg.Email, email):
 				if installToken != "" {
 					if err := prepareServer(server, caCert, insecure); err != nil {
-						return err
+						return failStage(client.SetupStageLogin, err)
 					}
 					if err := verifySetupReuse(home, home, cfg, installToken); err != nil {
-						return err
+						return failStage(client.SetupStageLogin, err)
 					}
 				}
 				out.line("login", "using saved login for "+cfg.Email)
+				markDoneIfPending(client.SetupStageLogin, "using saved login")
 			case err == nil && !switchLogin:
 				return client.CheckSwitch(home, server, email)
 			case err == nil || errors.Is(err, client.ErrNotLoggedIn):
 				if err := prepareServer(server, caCert, insecure); err != nil {
-					return err
+					return failStage(client.SetupStageLogin, err)
 				}
 				if device == "" {
 					device, _ = os.Hostname()
@@ -231,29 +296,29 @@ func setupCmd() *cobra.Command {
 				if create || invite != "" {
 					switch mode := client.Registration(home, server); {
 					case mode == "closed":
-						return fmt.Errorf("%s does not accept new accounts; ask its admin", server)
+						return failStage(client.SetupStageLogin, fmt.Errorf("%s does not accept new accounts; ask its admin", server))
 					case mode == "invite" && invite == "":
-						return fmt.Errorf("%s needs an invite code for new accounts (ask its admin: hearth server invite); pass --invite", server)
+						return failStage(client.SetupStageLogin, fmt.Errorf("%s needs an invite code for new accounts (ask its admin: hearth server invite); pass --invite", server))
 					}
 				}
 				via := ""
 				if scan != nil {
 					cfg, err = scan.Login(home, server, device, installToken, aigateVaultPasswordPromptWithIO(email, cmd.InOrStdin(), cmd.ErrOrStderr()))
 					if err != nil {
-						return err
+						return failStage(client.SetupStageLogin, err)
 					}
 					via = " with AIGate"
 				} else if installToken != "" {
 					// A one-time install never falls back to a password prompt.
 					cfg, err = client.LoginWithInstallToken(home, server, email, installToken, device)
 					if err != nil {
-						return err
+						return failStage(client.SetupStageLogin, err)
 					}
 					via = " with the one-time install command (no password needed)"
 				} else {
 					pw, err := readPassword("Hearth password for "+email+": ", create || invite != "")
 					if err != nil {
-						return err
+						return failStage(client.SetupStageLogin, err)
 					}
 					if create || invite != "" {
 						// First machine of a new account: register, then log in.
@@ -264,7 +329,7 @@ func setupCmd() *cobra.Command {
 						case client.StatusOf(err) == 409:
 							out.line("account", "exists already; invite not used")
 						default:
-							return err
+							return failStage(client.SetupStageLogin, err)
 						}
 					}
 					cfg, err = client.Login(home, server, email, pw, device)
@@ -273,110 +338,165 @@ func setupCmd() *cobra.Command {
 						// No account with this password: on an open server that
 						// usually means a new user. Register them right here.
 						if cfg, err = registerOnSetup(home, server, email, pw, device); err != nil {
-							return err
+							return failStage(client.SetupStageLogin, err)
 						}
 					}
 					if err != nil {
-						return err
+						return failStage(client.SetupStageLogin, err)
 					}
 				}
 				out.line("login", "signed in"+via)
+				markDone(client.SetupStageLogin, "signed in"+via)
 				// Record the restore policy before prompting. If naming fails or is
 				// interrupted, retrying setup must not restore credentials by default.
 				if err := client.SetOnDemand(home, !full); err != nil {
-					return err
+					return failStage(client.SetupStageLogin, err)
 				}
 				// Its name first: a new machine with an offline machine's
 				// name (or this one before its disk was reset) continues
 				// that machine, workspace included.
 				continued, err = nameNewMachine(out, home, alias)
 				if err != nil {
-					return err
+					return failStage(client.SetupStageNamed, err)
 				}
+				markDone(client.SetupStageNamed, alias)
 				// Where this person works on this machine: proposed from their
 				// machines of the same kind, confirmed (or changed) by them.
 				home, err = chooseSetupWorkspace(out, home, cfg, continued, staging != "")
 				if err != nil {
-					return err
+					return failStage(client.SetupStageWorkspace, err)
 				}
 				staging = ""
 				if continued != nil {
 					// A surviving workspace may have kept its old restore policy.
 					if err := client.SetOnDemand(home, !full); err != nil {
-						return err
+						return failStage(client.SetupStageWorkspace, err)
 					}
 				}
+				markDone(client.SetupStageWorkspace, client.WorkspaceOf(home))
 				newLogin = true
 			default:
-				return err
+				return failStage(client.SetupStageLogin, err)
+			}
+
+			namedNow := newLogin
+			if !newLogin && resuming && !state.Done(client.SetupStageNamed) {
+				continued, err = nameNewMachine(out, home, alias)
+				if err != nil {
+					return failStage(client.SetupStageNamed, err)
+				}
+				markDone(client.SetupStageNamed, alias)
+				namedNow = true
+			}
+			if !newLogin && resuming && !state.Done(client.SetupStageWorkspace) {
+				home, err = chooseSetupWorkspace(out, home, cfg, continued, false)
+				if err != nil {
+					return failStage(client.SetupStageWorkspace, err)
+				}
+				markDone(client.SetupStageWorkspace, client.WorkspaceOf(home))
 			}
 
 			rememberServerURL(home, cfg.Server)
 			client.RememberSetupWorkspace(home, cfg)
+			// A login reused from an earlier setup already has its home in
+			// place; record that login and workspace are complete so a retry
+			// after a later failure resumes cleanly from the stopped stage.
+			markDoneIfPending(client.SetupStageLogin, "using saved login")
+			markDoneIfPending(client.SetupStageWorkspace, client.WorkspaceOf(home))
 
 			e, err := engine()
 			if err != nil {
-				return err
+				return failStage(client.SetupStageLogin, err)
 			}
 			// A new name for a machine that was logged in already.
-			if !newLogin && alias != "" {
+			if !namedNow && alias != "" {
 				if _, err := chooseSetupAlias(out, e, alias); err != nil {
-					return err
+					return failStage(client.SetupStageNamed, err)
 				}
+				markDone(client.SetupStageNamed, alias)
+			} else {
+				markDoneIfPending(client.SetupStageNamed, "already named")
 			}
-			var libErr error
-			// Default setup is intentionally lightweight: log in, assign the default
-			// machine name, enable SSH/relay, and start background sync without
-			// pulling credentials, auto-importing local files, or rendering agents
-			// until requested (`hearth agents pull <agent>` or `hearth setup --full`).
-			onDemand := client.OnDemand(home)
-			agentsNow := !onDemand || client.HasMachineAgents(home)
-			out.quiet(func() {
-				if !agentsNow {
-					// Record an explicit empty agent selection so skills/MCP stay
-					// on demand until the user pulls an agent or runs --full.
-					if err := client.SetMachineAgents(home, nil); err != nil {
-						fmt.Println("agents:", err)
-					}
-					return
-				}
-				if libErr = pullAndRenderThen(e, false, func() { chooseMachineAgents(e) }); libErr != nil {
-					chooseMachineAgents(e)
-				}
-				if _, err := client.EnsureUserConfig(home); err != nil {
-					fmt.Println("config:", err)
-				}
-			})
-			if libErr != nil {
-				out.warn("library", libErr)
-			}
-			if !onDemand || team != "" {
+
+			skipLibrary := resuming && state.Done(client.SetupStageLibrary) && !full && team == ""
+			if skipLibrary {
+				out.line("library", "already completed (skipped on resume)")
+			} else {
+				var libErr error
+				// Default setup is intentionally lightweight: log in, assign the default
+				// machine name, enable SSH/relay, and start background sync without
+				// pulling credentials, auto-importing local files, or rendering agents
+				// until requested (`hearth agents pull <agent>` or `hearth setup --full`).
+				onDemand := client.OnDemand(home)
+				agentsNow := !onDemand || client.HasMachineAgents(home)
 				out.quiet(func() {
-					setupTeam(out, e, team)
+					if !agentsNow {
+						// Record an explicit empty agent selection so skills/MCP stay
+						// on demand until the user pulls an agent or runs --full.
+						if err := client.SetMachineAgents(home, nil); err != nil {
+							fmt.Println("agents:", err)
+						}
+						return
+					}
+					if libErr = pullAndRenderThen(e, false, func() { chooseMachineAgents(e) }); libErr != nil {
+						chooseMachineAgents(e)
+					}
+					if _, err := client.EnsureUserConfig(home); err != nil {
+						fmt.Println("config:", err)
+					}
 				})
+				libNote := "synced"
+				if libErr != nil {
+					out.warn("library", libErr)
+					libNote = "warning: " + libErr.Error()
+				} else if !agentsNow {
+					libNote = "on demand"
+				}
+				if !onDemand || team != "" {
+					out.quiet(func() {
+						setupTeam(out, e, team)
+					})
+				}
+				out.quiet(func() {
+					if onDemand {
+						return // managed credentials are only written on demand or with --full
+					}
+					rs, err := e.RestoreSecretFiles(false)
+					for _, r := range rs {
+						fmt.Printf("secret %-24s %s %s\n", r.Name, r.Action, r.Path)
+					}
+					if err != nil {
+						out.warn("secrets", err)
+					}
+				})
+				// Only scan and upload local skills during an explicit --full setup;
+				// lightweight new-machine onboarding avoids pushing files automatically.
+				if !onDemand && !noImport {
+					out.quiet(func() { autoRecord(e, func(f string, a ...any) { fmt.Printf(f+"\n", a...) }) })
+				}
+				markDone(client.SetupStageLibrary, libNote)
 			}
-			out.quiet(func() {
-				if onDemand {
-					return // managed credentials are only written on demand or with --full
-				}
-				rs, err := e.RestoreSecretFiles(false)
-				for _, r := range rs {
-					fmt.Printf("secret %-24s %s %s\n", r.Name, r.Action, r.Path)
-				}
-				if err != nil {
-					out.warn("secrets", err)
-				}
-			})
-			out.quiet(func() {
-				if len(client.MachineAgents(home)) == 0 {
-					return // no agent set up here yet
-				}
-				if done, err := installSkillMCP(true); err != nil {
-					out.warn("mcp", err)
-				} else if len(done) > 0 {
-					fmt.Println("hearth MCP: registered with " + strings.Join(done, ", "))
-				}
-			})
+
+			if resuming && state.Done(client.SetupStageMCP) && !full {
+				out.line("mcp", "already completed (skipped on resume)")
+			} else {
+				mcpNote := "skipped"
+				out.quiet(func() {
+					if len(client.MachineAgents(home)) == 0 {
+						return // no agent set up here yet
+					}
+					if done, err := installSkillMCP(true); err != nil {
+						out.warn("mcp", err)
+						mcpNote = "warning: " + err.Error()
+					} else if len(done) > 0 {
+						fmt.Println("hearth MCP: registered with " + strings.Join(done, ", "))
+						mcpNote = "registered with " + strings.Join(done, ", ")
+					} else {
+						mcpNote = "already registered"
+					}
+				})
+				markDone(client.SetupStageMCP, mcpNote)
+			}
 
 			// What this machine has now, one line per kind.
 			if ma := client.MachineAgents(home); len(ma) > 0 {
@@ -385,70 +505,112 @@ func setupCmd() *cobra.Command {
 			} else {
 				out.line("library", "on demand (pull skills anytime: hearth agents pull <agent> or hearth setup --full)")
 			}
-			// Only scan and upload local skills during an explicit --full setup;
-			// lightweight new-machine onboarding avoids pushing files automatically.
-			if !onDemand && !noImport {
-				out.quiet(func() { autoRecord(e, func(f string, a ...any) { fmt.Printf(f+"\n", a...) }) })
-			}
+
 			if noDaemon {
 				out.line("sync", "off (--no-daemon)")
+				markDone(client.SetupStageDaemon, "off (--no-daemon)")
+			} else if resuming && state.Done(client.SetupStageDaemon) && client.DaemonPID(home) != 0 {
+				out.line("sync", "on, in the background (already running)")
 			} else {
 				var derr error
-				out.quiet(func() { derr = startDaemon() })
+				out.quiet(func() { derr = startSetupDaemon() })
 				if derr != nil {
-					return derr
+					return failStage(client.SetupStageDaemon, derr)
 				}
 				out.line("sync", "on, in the background")
+				markDone(client.SetupStageDaemon, "running")
 			}
-			// SSH from the user's other devices (Linux machines, on by default).
-			out.quiet(func() {
-				if _, err := e.PublishDeviceKey(); err != nil {
-					fmt.Println("ssh key:", err)
-				}
-			})
+
 			var sshAddress string
-			if client.SSHOn(home) {
-				var ss client.SSHStatus
-				var serr error
-				out.quiet(func() {
-					if _, err := client.EnsureIdentityRC(e.Home, e.Cfg.Email); err != nil {
-						fmt.Println("identity block:", err)
-					}
-					ss, serr = e.EnsureSSHD()
-				})
-				if serr != nil {
-					out.warn("ssh", fmt.Errorf("%v (hearth ssh status)", serr))
-				} else if ss.Running {
+			sshAlreadyDone := resuming && state.Done(client.SetupStageSSH)
+			if sshAlreadyDone {
+				if ss := client.SSHServerStatus(home); ss.Running {
 					sshAddress = fmt.Sprintf("%s:%d", ss.Address, ss.Port)
-					out.line("ssh", sshAddress)
+					out.line("ssh", sshAddress+" (already configured)")
+				} else if !client.SSHOn(home) {
+					out.line("ssh", "already completed (skipped on resume)")
+				} else {
+					sshAlreadyDone = false
 				}
 			}
-			// The user's apps on this machine (a Mac) list the other machines.
-			if n, path, err := writeSSHConfig(e, false); err == nil && n > 0 {
-				out.line("ssh config", fmt.Sprintf("%s in %s (ssh, VS Code, Cursor)", plural(n, "machine", "machines"), path))
-			}
-			// On a Mac the menu bar app comes with the command line: one setup,
-			// both installed. A server that has no app to hand out is not an error.
-			_, statErr := os.Stat(appDir())
-			if wantMenuBarApp(runtime.GOOS, noApp, os.Getenv("HEARTH_NO_APP"), statErr == nil) {
-				switch _, err := installMenuBar(e); {
-				case err == nil:
-					out.line("app", "Hearth.app in ~/Applications, the flame in the menu bar")
-				case errors.Is(err, errAppNotServed):
-					// nothing to install
-				default:
-					out.warn("app", fmt.Errorf("%v (retry: hearth app install)", err))
+			if !sshAlreadyDone {
+				// SSH from the user's other devices (Linux machines, on by default).
+				out.quiet(func() {
+					if _, err := e.PublishDeviceKey(); err != nil {
+						fmt.Println("ssh key:", err)
+					}
+				})
+				sshNote := "configured"
+				if client.SSHOn(home) {
+					var ss client.SSHStatus
+					var serr error
+					out.quiet(func() {
+						if _, err := client.EnsureIdentityRC(e.Home, e.Cfg.Email); err != nil {
+							fmt.Println("identity block:", err)
+						}
+						ss, serr = e.EnsureSSHD()
+					})
+					if serr != nil {
+						out.warn("ssh", fmt.Errorf("%v (hearth ssh status)", serr))
+						sshNote = "warning: " + serr.Error()
+					} else if ss.Running {
+						sshAddress = fmt.Sprintf("%s:%d", ss.Address, ss.Port)
+						out.line("ssh", sshAddress)
+						sshNote = sshAddress
+					}
 				}
-			}
-			out.quiet(func() {
-				if _, err := installSetupSkillTo(false, false); err != nil {
-					out.warn("skills", err)
+				// The user's apps on this machine (a Mac) list the other machines.
+				if n, path, err := writeSSHConfig(e, false); err == nil && n > 0 {
+					out.line("ssh config", fmt.Sprintf("%s in %s (ssh, VS Code, Cursor)", plural(n, "machine", "machines"), path))
 				}
-			})
+				markDone(client.SetupStageSSH, sshNote)
+			}
+
+			if resuming && state.Done(client.SetupStageApp) {
+				out.line("app", "already completed (skipped on resume)")
+			} else {
+				// On a Mac the menu bar app comes with the command line: one setup,
+				// both installed. A server that has no app to hand out is not an error.
+				appNote := "skipped"
+				_, statErr := os.Stat(appDir())
+				if wantMenuBarApp(runtime.GOOS, noApp, os.Getenv("HEARTH_NO_APP"), statErr == nil) {
+					switch _, err := installMenuBar(e); {
+					case err == nil:
+						out.line("app", "Hearth.app in ~/Applications, the flame in the menu bar")
+						appNote = "installed"
+					case errors.Is(err, errAppNotServed):
+						appNote = "not served"
+					default:
+						out.warn("app", fmt.Errorf("%v (retry: hearth app install)", err))
+						appNote = "warning: " + err.Error()
+					}
+				}
+				markDone(client.SetupStageApp, appNote)
+			}
+
+			if resuming && state.Done(client.SetupStageSkills) {
+				out.line("skills", "already completed (skipped on resume)")
+			} else {
+				skillsNote := "installed"
+				out.quiet(func() {
+					if _, err := installSetupSkillTo(false, false); err != nil {
+						out.warn("skills", err)
+						skillsNote = "warning: " + err.Error()
+					}
+				})
+				markDone(client.SetupStageSkills, skillsNote)
+			}
+
 			workspace := orDefault(client.WorkspaceOf(home), os.Getenv("HEARTH_WORKSPACE"))
 			if workspace == "" {
 				workspace, _ = os.UserHomeDir()
 			}
+			readyNote := "ready"
+			if len(out.warnings) > 0 {
+				readyNote = "finished with warnings"
+			}
+			syncStateMeta()
+			_ = state.MarkReady(home, readyNote)
 			printSetupSummary(out, e.Cfg.Email, thisAlias(e), workspace, sshAddress, noDaemon)
 			if ws := client.WorkspaceOf(home); ws != "" && len(client.WorkspacePeople(ws)) > 1 {
 				out.printLine("This shell", "export HEARTH_USER="+shellWord(e.Cfg.Email)+" HEARTH_HOME="+shellWord(home))
@@ -861,6 +1023,21 @@ func rememberServerURL(home, server string) {
 	_ = os.MkdirAll(home, 0o700)
 	_ = os.WriteFile(filepath.Join(home, "server-url"), []byte(s+"\n"), 0o600)
 }
+
+// setupResumeCommand returns the exact command to resume an incomplete setup.
+func setupResumeCommand(ws, server string) string {
+	cmd := "hearth setup"
+	if s := strings.TrimRight(strings.TrimSpace(server), "/"); s != "" {
+		cmd += " --server " + shellWord(s)
+	}
+	if ws != "" {
+		return "cd " + shellWord(ws) + " && " + cmd
+	}
+	return cmd
+}
+
+// startSetupDaemon starts the background sync daemon during setup (overridden in unit tests).
+var startSetupDaemon = startDaemon
 
 // startDaemonForHome starts the background sync daemon for home without writing
 // to stdout (overridden in unit tests).

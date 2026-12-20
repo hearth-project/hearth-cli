@@ -169,6 +169,7 @@ func MoveHome(from, ws string) (string, error) {
 	if _, err := InitWorkspaceHome(abs, target); err != nil {
 		return "", err
 	}
+	rehomeSetupState(target, abs)
 	rehomeRC(from, target)
 	return target, nil
 }

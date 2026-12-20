@@ -30,7 +30,7 @@ const (
 var decommissionFiles = []string{
 	"config.json", "vault.key", "state.json", "server-url", "ca.pem", "net.json",
 	"machine.json", "scope.json", "restore-mode.json", "auto-update.json",
-	"learn-snooze.json", "env", "agents.local.json", "lib-imported.json",
+	"setup.json", "learn-snooze.json", "env", "agents.local.json", "lib-imported.json",
 	"agent-homes.json", "agent-homes", "temp-credentials.json", "temp-credentials.lock",
 	"library", "library-base.bundle", "library-state.json", "library-error.json", "library.lock",
 	"share-state.json",

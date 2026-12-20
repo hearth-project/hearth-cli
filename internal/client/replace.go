@@ -171,7 +171,7 @@ func MoveHomeOver(from, ws, replaced string) (string, bool, error) {
 			continue // tools stay where their wrappers point (see MoveHome)
 		}
 		src, dst := filepath.Join(from, name), filepath.Join(target, name)
-		if name == "config.json" || name == "vault.key" {
+		if name == "config.json" || name == "vault.key" || name == SetupStateFile {
 			if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
 				return "", false, err
 			}
@@ -203,6 +203,7 @@ func MoveHomeOver(from, ws, replaced string) (string, bool, error) {
 	if _, err := InitWorkspaceHome(abs, target); err != nil {
 		return "", false, err
 	}
+	rehomeSetupState(target, abs)
 	rehomeRC(from, target)
 	return target, true, nil
 }
