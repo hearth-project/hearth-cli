@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 // The data `hearth machine list --json` prints (cmd/hearth/machine.go).
-struct MachineList: Decodable {
+struct MachineList: Codable {
     let server: String
     let email: String
     let machines: [Machine]
@@ -49,6 +49,13 @@ struct MachineList: Decodable {
         self.init(server: server, email: email, machines: rows)
     }
 
+    func encode(to encoder: Encoder) throws {
+        var data = encoder.container(keyedBy: CodingKeys.self)
+        try data.encode(server, forKey: .server)
+        try data.encode(email, forKey: .email)
+        try data.encode(machines, forKey: .machines)
+    }
+
     func updatingTags(for machineID: String, to tags: [String]) -> MachineList {
         let rows = machines.map { machine -> Machine in
             guard machine.id == machineID else { return machine }
@@ -89,7 +96,7 @@ enum MachineTag {
     }
 }
 
-struct Problem: Decodable, Hashable {
+struct Problem: Codable, Hashable {
     var code: String
     var level: String
     var tool: String?
@@ -99,7 +106,7 @@ struct Problem: Decodable, Hashable {
     var text: String
 }
 
-struct GPUMetric: Decodable, Hashable {
+struct GPUMetric: Codable, Hashable {
     var index: Int
     var name: String?
     var util_pct: Int
@@ -107,7 +114,7 @@ struct GPUMetric: Decodable, Hashable {
     var mem_total_mb: Int
 }
 
-struct MachineResources: Decodable, Hashable {
+struct MachineResources: Codable, Hashable {
     var cpu_cores: Int?
     var load1: Double?
     var mem_total_mb: Int64?
@@ -116,13 +123,13 @@ struct MachineResources: Decodable, Hashable {
     var gpus: [GPUMetric]?
 }
 
-struct ToolProbe: Decodable, Hashable {
+struct ToolProbe: Codable, Hashable {
     var installed: Bool
     var version: String?
     var path: String?
 }
 
-struct Machine: Decodable, Identifiable, Hashable {
+struct Machine: Codable, Identifiable, Hashable {
     var id: String
     var name: String
     var alias: String?
@@ -181,6 +188,93 @@ struct AppUpdateInfo: Decodable {
     var sha256: String?
 }
 
+enum StoreLoadState: Equatable {
+    case initial
+    case ready
+    case offline
+    case refreshFailed
+    case loginExpired
+    case deviceRevoked
+}
+
+enum HearthDate {
+    @MainActor static func shortTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = Snapshot.active ? TimeZone(secondsFromGMT: 0) : .current
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
+    }
+
+    static func relative(_ date: Date, reference: Date? = nil) -> String {
+        let nowDate = reference
+            ?? Snapshot.referenceUnix.map { Date(timeIntervalSince1970: TimeInterval($0)) }
+            ?? Date()
+        let seconds = max(0, Int(nowDate.timeIntervalSince(date)))
+        if seconds < 60 { return "刚刚同步" }
+        if seconds < 3600 { return "\(seconds / 60) 分钟前" }
+        if seconds < 86400 { return "\(seconds / 3600) 小时前" }
+        return "\(seconds / 86400) 天前"
+    }
+}
+
+/// Non-secret disk cache for the last successfully fetched machine list so
+/// offline launches and transient outages keep showing recent state.
+struct CachedMachineList: Codable {
+    var version: Int = 1
+    var savedAt: Date
+    var list: MachineList
+}
+
+struct MachineCache {
+    static let currentVersion = 1
+    let fileURL: URL
+
+    static func defaultURL(fileManager: FileManager = .default) -> URL {
+        let base = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Caches", isDirectory: true)
+        return base
+            .appendingPathComponent("Hearth", isDirectory: true)
+            .appendingPathComponent("machines-cache.json")
+    }
+
+    init(fileURL: URL = MachineCache.defaultURL()) {
+        self.fileURL = fileURL
+    }
+
+    func load() -> CachedMachineList? {
+        guard let data = try? Data(contentsOf: fileURL) else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let cached = try? decoder.decode(CachedMachineList.self, from: data),
+              cached.version == Self.currentVersion else {
+            return nil
+        }
+        return cached
+    }
+
+    @discardableResult
+    func save(_ list: MachineList, savedAt: Date) -> Bool {
+        let fm = FileManager.default
+        let dir = fileURL.deletingLastPathComponent()
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .secondsSince1970
+            let data = try encoder.encode(CachedMachineList(version: Self.currentVersion, savedAt: savedAt, list: list))
+            try data.write(to: fileURL, options: [.atomic])
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    func clear() {
+        try? FileManager.default.removeItem(at: fileURL)
+    }
+}
+
 /// The CLI the app talks to. A Finder-started app has a minimal PATH, so the
 /// usual install locations are tried first.
 enum HearthCLI {
@@ -193,21 +287,94 @@ enum HearthCLI {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    enum Failure: LocalizedError {
+    enum Failure: LocalizedError, Equatable {
         case notInstalled
         case tooOld
         case loginExpired
+        case deviceRevoked
+        case offline(String)
         case timedOut(Int)
         case failed(String)
+
+        var isOffline: Bool {
+            switch self {
+            case .offline, .timedOut: return true
+            default: return false
+            }
+        }
+
         var errorDescription: String? {
             switch self {
             case .notInstalled: return "没有找到 hearth 命令。先在终端安装并登录 Hearth。"
             case .tooOld: return "hearth 命令版本太旧。在终端运行 hearth self-update 后再刷新。"
             case .loginExpired: return "登录已过期或还没有登录，重新登录后才能查看机器。"
-            case .timedOut(let s): return "hearth 命令超过 \(s) 秒没有返回，已停止。"
+            case .deviceRevoked: return "这台设备已被撤销，请在本机重新运行 hearth setup。"
+            case .offline(let detail):
+                return detail.isEmpty ? "服务器不可达，请检查网络或代理后重试。" : "服务器不可达：\(detail)"
+            case .timedOut(let s): return "连接服务器超时（超过 \(s) 秒没有返回）。"
             case .failed(let s): return s
             }
         }
+    }
+
+    static func isOfflineMessage(_ msg: String) -> Bool {
+        let lower = msg.lowercased()
+        let markers = [
+            "not reachable",
+            "unreachable",
+            "connection refused",
+            "no such host",
+            "no route to host",
+            "network is down",
+            "network is unreachable",
+            "host is down",
+            "host is unreachable",
+            "i/o timeout",
+            "client.timeout",
+            "context deadline exceeded",
+            "tls handshake timeout",
+            "timed out",
+            "dial tcp",
+            "temporary failure in name resolution",
+            "nodename nor servname provided",
+            "connection reset by peer",
+            "cannot connect",
+            "unable to connect",
+            "network failure",
+            "software caused connection abort",
+            "can't assign requested address",
+            "连接服务器超时",
+            "连接超时",
+            "服务器不可达",
+        ]
+        if markers.contains(where: { lower.contains($0) }) {
+            return true
+        }
+        // Network disconnect mid-HTTP request (`Get "https://...": EOF`) without catching JSON parse errors.
+        if (lower.contains("get \"http") || lower.contains("post \"http") || lower.contains("delete \"http") || lower.contains("put \"http")),
+           lower.hasSuffix(": eof") || lower.contains(": eof\n") {
+            return true
+        }
+        return false
+    }
+
+    static func classifyError(stderr: String, exitCode: Int32) -> Failure {
+        var msg = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if msg.hasPrefix("error: ") { msg = String(msg.dropFirst(7)) }
+        let lower = msg.lowercased()
+        if lower.contains("unknown flag: --json") || lower.contains("unknown command") {
+            return .tooOld
+        }
+        if lower.contains("server: 410") || lower.contains("device revoked") || lower.contains("device removed") || lower.contains("device_removed") {
+            return .deviceRevoked
+        }
+        if lower.contains("server: 401") || lower.contains("not logged in") || lower.contains("unauthenticated") || lower.contains("login expired") {
+            return .loginExpired
+        }
+        if isOfflineMessage(msg) {
+            return .offline(msg)
+        }
+        return .failed(msg.isEmpty ? "hearth 退出码 \(exitCode)" : msg)
     }
 
     /// Runs `hearth <args>` and returns its standard output.
@@ -256,15 +423,8 @@ enum HearthCLI {
                     return
                 }
                 if p.terminationStatus != 0 {
-                    var msg = String(data: errData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    if msg.hasPrefix("error: ") { msg = String(msg.dropFirst(7)) }
-                    if msg.contains("unknown flag: --json") || msg.contains("unknown command") {
-                        cont.resume(throwing: Failure.tooOld)
-                    } else if msg.contains("server: 401") || msg.contains("not logged in") {
-                        cont.resume(throwing: Failure.loginExpired)
-                    } else {
-                        cont.resume(throwing: Failure.failed(msg.isEmpty ? "hearth 退出码 \(p.terminationStatus)" : msg))
-                    }
+                    let raw = String(data: errData, encoding: .utf8) ?? ""
+                    cont.resume(throwing: classifyError(stderr: raw, exitCode: p.terminationStatus))
                     return
                 }
                 cont.resume(returning: outData)
@@ -400,9 +560,12 @@ final class MachineStore: ObservableObject {
     @Published var error: String?
     @Published var loading = false
     @Published var updated: Date?
+    @Published var lastSyncedAt: Date?
+    @Published var loadState: StoreLoadState = .initial
     /// The login on this Mac is gone or expired: nothing is listed until it
     /// is renewed.
     @Published var loginExpired = false
+    private let cache: MachineCache?
     private var timer: Timer?
     /// The clock the 12-hour cutoff is measured against. Fixtures use the
     /// newest last_seen in the file so snapshots do not change with the date.
@@ -412,19 +575,56 @@ final class MachineStore: ObservableObject {
     /// console still lists them.
     static let staleAfter: TimeInterval = 12 * 3600
 
-    init(fixture: MachineList? = nil) {
+    init(fixture: MachineList? = nil, offlineSyncedAt: Date? = nil, cache: MachineCache? = nil) {
         if let f = fixture {
+            self.cache = nil
             list = f
             let newest = f.machines.map(\.last_seen).max() ?? 0
             let refDate = newest > 0 ? Date(timeIntervalSince1970: TimeInterval(newest)) : Date()
-            updated = refDate
             now = { refDate }
+            if let syncedAt = offlineSyncedAt {
+                lastSyncedAt = syncedAt
+                updated = syncedAt
+                loadState = .offline
+                error = HearthCLI.Failure.offline("dial tcp: lookup hearth.example.com: no such host").localizedDescription
+            } else {
+                lastSyncedAt = refDate
+                updated = refDate
+                loadState = .ready
+            }
             return
+        }
+        let diskCache = cache ?? MachineCache()
+        self.cache = diskCache
+        if let cached = diskCache.load() {
+            list = cached.list
+            lastSyncedAt = cached.savedAt
+            updated = cached.savedAt
         }
         Task { await refresh() }
         timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { await self?.refresh() }
         }
+    }
+
+    private init(offlineEmptyReference refDate: Date) {
+        self.cache = nil
+        list = nil
+        lastSyncedAt = nil
+        updated = nil
+        loadState = .offline
+        error = HearthCLI.Failure.offline("dial tcp: lookup hearth.example.com: no such host").localizedDescription
+        now = { refDate }
+    }
+
+    static func offlineEmptyFixture(referenceDate: Date) -> MachineStore {
+        MachineStore(offlineEmptyReference: referenceDate)
+    }
+
+    var isOffline: Bool { loadState == .offline }
+
+    var offlineDetailMessage: String {
+        "无法连接到 Hearth 服务器，请检查网络或代理设置后重试。"
     }
 
     /// Machines shown in the menu: online ones, this machine, and machines
@@ -446,7 +646,7 @@ final class MachineStore: ObservableObject {
     var failingCount: Int { list?.failingCount ?? 0 }
     var warningCount: Int { list?.warningCount ?? 0 }
     var hasError: Bool { failingCount > 0 }
-    var hasWarning: Bool { warningCount > 0 || error != nil || loginExpired }
+    var hasWarning: Bool { warningCount > 0 || error != nil || loginExpired || isOffline || loadState == .deviceRevoked }
     var allTags: [String] { list?.allTags ?? [] }
     @Published var syncing = false
     private var runningRefresh: Task<Void, Never>?
@@ -454,6 +654,16 @@ final class MachineStore: ObservableObject {
     private var supportsTagNoPush = true
     private var tagPushTask: Task<Void, Never>?
     private var tagPushPending = false
+
+    func clearForLogout() {
+        cache?.clear()
+        list = nil
+        error = nil
+        updated = nil
+        lastSyncedAt = nil
+        loginExpired = true
+        loadState = .loginExpired
+    }
 
     func refresh() async {
         if let runningRefresh {
@@ -474,19 +684,40 @@ final class MachineStore: ObservableObject {
             do {
                 let loaded = try await MachineList.load()
                 if mutationVersion != version { continue }
+                let syncedAt = Date()
                 list = loaded
                 error = nil
                 loginExpired = false
-                updated = Date()
+                lastSyncedAt = syncedAt
+                updated = syncedAt
+                loadState = .ready
+                cache?.save(loaded, savedAt: syncedAt)
             } catch {
                 if mutationVersion != version { continue }
                 if case HearthCLI.Failure.loginExpired = error {
-                    // Do not keep showing the last list as if it were current.
+                    cache?.clear()
                     loginExpired = true
                     list = nil
+                    lastSyncedAt = nil
+                    updated = nil
                     self.error = nil
+                    loadState = .loginExpired
+                } else if case HearthCLI.Failure.deviceRevoked = error {
+                    cache?.clear()
+                    loginExpired = false
+                    list = nil
+                    lastSyncedAt = nil
+                    updated = nil
+                    self.error = HearthCLI.Failure.deviceRevoked.localizedDescription
+                    loadState = .deviceRevoked
+                } else if let cliError = error as? HearthCLI.Failure, cliError.isOffline {
+                    loginExpired = false
+                    self.error = cliError.localizedDescription
+                    loadState = .offline
                 } else {
+                    loginExpired = false
                     self.error = error.localizedDescription
+                    loadState = .refreshFailed
                 }
             }
             return
@@ -548,7 +779,11 @@ final class MachineStore: ObservableObject {
         }
         mutationVersion += 1
         if let list {
-            self.list = list.updatingTags(for: m.id, to: cleaned)
+            let updatedList = list.updatingTags(for: m.id, to: cleaned)
+            self.list = updatedList
+            if let syncedAt = lastSyncedAt {
+                cache?.save(updatedList, savedAt: syncedAt)
+            }
         } else {
             await refresh()
         }
@@ -583,6 +818,8 @@ final class MachineStore: ObservableObject {
             syncError = error.localizedDescription
         }
         await refresh()
+        if isOffline { return (false, "服务器不可达，离线状态下将在恢复后自动重试") }
+        if loadState == .deviceRevoked { return (false, HearthCLI.Failure.deviceRevoked.localizedDescription) }
         if let syncError { return (false, "同步失败：" + syncError) }
         if loginExpired { return (false, "同步完成，登录已过期，请重新登录") }
         if let error { return (false, "同步完成，刷新失败：" + error) }

@@ -198,25 +198,77 @@ struct OverviewPage: View {
     var go: (NativePage) -> Void
     var goMachine: ((String?) -> Void)? = nil
 
+    private var trailingText: String? {
+        if machines.isOffline || portal.isOffline {
+            if let synced = machines.lastSyncedAt ?? portal.updated {
+                return "离线 · 上次同步 " + HearthDate.shortTime(synced)
+            }
+            return "离线"
+        }
+        return (portal.updated ?? machines.lastSyncedAt).map { "更新于 " + HearthDate.shortTime($0) }
+    }
+
     var body: some View {
-        PageScroll(title: "概览", trailing: portal.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) }) {
+        PageScroll(title: "概览", trailing: trailingText) {
             if let me = portal.me {
-                if let e = portal.error {
-                    InlineBanner(
-                        tone: .error,
-                        text: e,
-                        actionTitle: "重试",
-                        actionDisabled: portal.loading,
-                        action: { Task { await portal.refresh() } }
+                if machines.isOffline || portal.isOffline {
+                    StateBanner(
+                        kind: .offline(lastSyncedAt: machines.lastSyncedAt ?? portal.updated),
+                        loading: machines.loading || portal.loading,
+                        retry: {
+                            Task {
+                                await machines.refresh()
+                                await portal.refresh()
+                            }
+                        }
+                    )
+                } else if machines.loadState == .deviceRevoked || portal.loadState == .deviceRevoked {
+                    StateBanner(
+                        kind: .deviceRevoked,
+                        loading: machines.loading || portal.loading,
+                        retry: {
+                            Task {
+                                await machines.refresh()
+                                await portal.refresh()
+                            }
+                        }
+                    )
+                } else if let e = portal.error {
+                    StateBanner(
+                        kind: .refreshFailed(e),
+                        loading: portal.loading,
+                        retry: { Task { await portal.refresh() } }
                     )
                 }
                 loaded(me)
+            } else if portal.isOffline || (portal.error != nil && machines.isOffline) {
+                VStack(spacing: 12) {
+                    AsyncStateView(
+                        loading: portal.loading || machines.loading,
+                        error: machines.offlineDetailMessage,
+                        loadingTitle: "正在读取概览…",
+                        errorTitle: "当前处于离线状态",
+                        icon: "wifi.slash",
+                        retry: {
+                            Task {
+                                await machines.refresh()
+                                await portal.refresh()
+                            }
+                        }
+                    )
+                    if machines.list != nil {
+                        Button("查看已缓存的机器列表") { go(.machines) }
+                            .modifier(SecondaryButton())
+                    }
+                }
             } else {
                 AsyncStateView(
                     loading: portal.loading,
                     error: portal.error,
                     loadingTitle: "正在读取概览…",
-                    errorTitle: "无法读取概览数据",
+                    errorTitle: portal.loadState == .deviceRevoked ? "设备已被撤销" : "无法读取概览数据",
+                    icon: portal.loadState == .deviceRevoked ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill",
+                    iconTint: portal.loadState == .deviceRevoked ? Theme.bad : Theme.warn,
                     retry: { Task { await portal.refresh() } }
                 )
             }

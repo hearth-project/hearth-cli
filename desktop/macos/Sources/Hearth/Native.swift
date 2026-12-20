@@ -126,6 +126,7 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
         }
 
         machines.$loginExpired.dropFirst().receive(on: DispatchQueue.main).sink { _ in triggerEval() }.store(in: &cancellables)
+        machines.$loadState.dropFirst().receive(on: DispatchQueue.main).sink { _ in triggerEval() }.store(in: &cancellables)
         machines.$list.dropFirst().receive(on: DispatchQueue.main).sink { _ in triggerEval() }.store(in: &cancellables)
         machines.$loading.dropFirst().receive(on: DispatchQueue.main).sink { _ in triggerEval() }.store(in: &cancellables)
         portal.$loginExpired.dropFirst().receive(on: DispatchQueue.main).sink { _ in triggerEval() }.store(in: &cancellables)
@@ -257,7 +258,8 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
         guard let machines else { return }
 
         let expired = isCurrentlyExpired()
-        let loggedIn = !expired && (machines.list != nil || portal.me != nil)
+        let machinesConfirmed = machines.list != nil && (machines.loadState == .ready || machines.loadState == .offline)
+        let loggedIn = !expired && (machinesConfirmed || portal.me != nil)
 
         // Ignore stale pre-login expired results while a fresh post-login refresh is settling.
         if expired && Date() < suppressUnauthUntil {
@@ -346,10 +348,7 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
 
     private func clearAuthenticatedStores() {
         if let machines {
-            machines.list = nil
-            machines.error = nil
-            machines.updated = nil
-            machines.loginExpired = true
+            machines.clearForLogout()
         }
         portal.me = nil
         portal.library = nil
@@ -361,6 +360,7 @@ final class NativeController: NSObject, ObservableObject, NSWindowDelegate {
         portal.error = nil
         portal.updated = nil
         portal.loginExpired = true
+        portal.loadState = .loginExpired
 
         admin.overview = nil
         admin.users = []

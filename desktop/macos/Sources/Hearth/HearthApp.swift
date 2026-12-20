@@ -66,6 +66,12 @@ struct MenuBarLabel: View {
         if store.loginExpired {
             Image(systemName: "flame.circle.fill")
                 .accessibilityLabel("Hearth，登录已过期，请重新登录")
+        } else if store.loadState == .deviceRevoked {
+            Image(systemName: "flame.circle.fill")
+                .accessibilityLabel("Hearth，设备已被撤销")
+        } else if store.isOffline {
+            Image(systemName: "flame.circle")
+                .accessibilityLabel("Hearth，离线，显示缓存状态")
         } else if store.hasError {
             Image(systemName: "flame.fill")
                 .accessibilityLabel("Hearth，\(store.failingCount) 台机器异常")

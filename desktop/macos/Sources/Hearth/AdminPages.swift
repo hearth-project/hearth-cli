@@ -61,7 +61,7 @@ struct AdminDashboardPage: View {
         AdminPageFrame(
             store: store,
             title: "管理概览",
-            trailing: store.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) },
+            trailing: store.updated.map { "更新于 " + HearthDate.shortTime($0) },
             requiresOverview: true
         ) {
             if let o = store.overview {
