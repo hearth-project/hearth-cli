@@ -1,19 +1,26 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
 	"github.com/hearth-project/hearth-cli/internal/client"
+	"github.com/hearth-project/hearth-cli/internal/library"
+	"github.com/hearth-project/hearth-cli/skills"
 )
 
 const installerPathMarker = "# added by the hearth installer"
@@ -41,12 +48,29 @@ type uninstallEnv struct {
 	hearthHome     func() string
 	goos           string
 	symlinkDirs    func(userHome string) []string
+	installDirs    func(userHome, binDir string) []string
 	executablePath func() (string, error)
 	binDirEnv      func() string
 	installedApps  func() []string
 	removeApps     func() ([]string, error)
+	lookAgentCLI   func(string) (string, error)
+	agyRoot        func() string
+	skillTargets   func() map[string]string
 	stdinIsTTY     func() bool
 	ask            func(string) (string, bool)
+}
+
+func defaultApprovedInstallDirs(userHome, binDir string) []string {
+	dirs := []string{
+		filepath.Join(userHome, ".local", "bin"),
+		filepath.Join(userHome, "bin"),
+		"/usr/local/bin",
+		"/opt/homebrew/bin",
+	}
+	if binDir != "" {
+		dirs = append(dirs, binDir)
+	}
+	return dirs
 }
 
 func defaultUninstallEnv() uninstallEnv {
@@ -61,10 +85,14 @@ func defaultUninstallEnv() uninstallEnv {
 				filepath.Join(userHome, "bin"),
 			}
 		},
+		installDirs:    defaultApprovedInstallDirs,
 		executablePath: os.Executable,
 		binDirEnv:      func() string { return os.Getenv("HEARTH_BIN_DIR") },
 		installedApps:  installedAppDirs,
 		removeApps:     func() ([]string, error) { return removeMenuBarApp() },
+		lookAgentCLI:   client.LookAgentCLI,
+		agyRoot:        library.AGYRoot,
+		skillTargets:   skillTargets,
 		stdinIsTTY:     func() bool { return term.IsTerminal(int(os.Stdin.Fd())) },
 		ask:            askLine,
 	}
@@ -77,15 +105,19 @@ func uninstallCmd() *cobra.Command {
 		Short: "Remove Hearth from this machine (stop daemon, revoke device, clean rc/skills/MCP, remove app and binary)",
 		Long: "Removes what Hearth set up on this machine: stops the background daemon and sshd,\n" +
 			"revokes this device on the server, removes managed shell rc blocks and installer PATH\n" +
-			"lines, unrenders skills/agents, removes Hearth MCP registrations, SSH config/keys and\n" +
-			"temporary credentials, deletes Hearth state in HEARTH_HOME, removes the macOS menu bar\n" +
-			"app, unlinks verified installer symlinks, and deletes the hearth binary.\n\n" +
+			"lines, unrenders synced skills/agents and removes unmodified bundled hearth skills,\n" +
+			"removes synced MCP servers and the \"hearth\" MCP registration (Codex, DuCX, Claude Code,\n" +
+			"AGY), cleans SSH config/keys and temporary credentials, deletes Hearth state in\n" +
+			"HEARTH_HOME, removes the macOS menu bar app, unlinks verified installer symlinks, and\n" +
+			"deletes the installed hearth binary (non-install dev/temp/Cellar builds are left alone).\n\n" +
 			"Only files Hearth recorded as its own are touched; files you edited since rendering,\n" +
-			"backups in HEARTH_HOME/backup, your account data on the server, other machines and\n" +
-			"other accounts are left alone.\n\n" +
+			"modified or symlinked skills, unrelated MCP servers, backups in HEARTH_HOME/backup,\n" +
+			"your account data on the server, other machines and other accounts are left alone.\n\n" +
 			"Use --dry-run to inspect every change without modifying anything, or --keep-data to\n" +
-			"preserve HEARTH_HOME (local login, configuration, state and backups) while stopping\n" +
-			"local services and removing the app, installer PATH entries, symlinks and binary.",
+			"preserve HEARTH_HOME (local login, configuration, state, synced skills/MCP and backups)\n" +
+			"while stopping local services (daemon and active sshd) and removing the \"hearth\" MCP\n" +
+			"registration, unmodified bundled hearth skills, installer PATH entries, macOS menu bar\n" +
+			"app, verified installer symlinks and installed binary.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runUninstallWithEnv(cmd, opts, defaultUninstallEnv())
@@ -95,10 +127,6 @@ func uninstallCmd() *cobra.Command {
 	c.Flags().BoolVar(&opts.DryRun, "dry-run", false, "show what would be removed without making any changes")
 	c.Flags().BoolVar(&opts.KeepData, "keep-data", false, "keep local Hearth data and configuration in HEARTH_HOME")
 	return c
-}
-
-func runUninstall(cmd *cobra.Command, yes bool) error {
-	return runUninstallWithEnv(cmd, uninstallOptions{Yes: yes}, defaultUninstallEnv())
 }
 
 func runUninstallWithEnv(cmd *cobra.Command, opts uninstallOptions, env uninstallEnv) error {
@@ -118,6 +146,12 @@ func runUninstallWithEnv(cmd *cobra.Command, opts uninstallOptions, env uninstal
 
 	if opts.DryRun {
 		return runUninstallDryRun(out, home, userHome, cfg, cfgErr, opts, env)
+	}
+
+	// Gate non-TTY refusal before printing any destructive-action banner.
+	if !opts.Yes && !env.stdinIsTTY() {
+		_, err := confirmUninstallWithOptions(false, opts.KeepData, home, env.ask, false)
+		return err
 	}
 
 	if opts.KeepData {
@@ -161,7 +195,38 @@ func runUninstallWithEnv(cmd *cobra.Command, opts uninstallOptions, env uninstal
 		addWarn("local/remote cleanup: "+uerr.Error(), uerr)
 	}
 
-	// Step 2: Remove installer PATH lines from shell rc files safely.
+	// Step 2: Remove the "hearth" MCP server registration (Codex, DuCX, Claude, AGY).
+	mcpActions, mcpWarns, mcpErrs := cleanHearthMCPRegistrations(userHome, env.agyRoot(), env.lookAgentCLI, false)
+	for _, line := range mcpActions {
+		fmt.Fprintln(out, line)
+	}
+	for i, w := range mcpWarns {
+		var e error
+		if i < len(mcpErrs) {
+			e = mcpErrs[i]
+		}
+		fmt.Fprintln(out, "warning: "+w)
+		addWarn(w, e)
+	}
+
+	// Step 3: Remove unmodified bundled hearth skills from installed agents.
+	skillActions, skillNotes, skillWarns, skillErrs := cleanBundledHearthSkills(env.skillTargets(), false)
+	for _, line := range skillActions {
+		fmt.Fprintln(out, line)
+	}
+	for _, note := range skillNotes {
+		fmt.Fprintln(out, note)
+	}
+	for i, w := range skillWarns {
+		var e error
+		if i < len(skillErrs) {
+			e = skillErrs[i]
+		}
+		fmt.Fprintln(out, "warning: "+w)
+		addWarn(w, e)
+	}
+
+	// Step 4: Remove installer PATH lines from shell rc files safely.
 	rcCleaned, rcWarns, rcErrs := cleanInstallerPathLines(userHome, false)
 	for _, p := range rcCleaned {
 		fmt.Fprintln(out, "removed installer PATH line from "+p)
@@ -175,7 +240,7 @@ func runUninstallWithEnv(cmd *cobra.Command, opts uninstallOptions, env uninstal
 		addWarn(w, e)
 	}
 
-	// Step 3: On macOS, invoke the canonical menu bar app uninstall path.
+	// Step 5: On macOS, invoke the canonical menu bar app uninstall path.
 	if env.goos == "darwin" {
 		apps := env.installedApps()
 		if len(apps) > 0 {
@@ -192,7 +257,14 @@ func runUninstallWithEnv(cmd *cobra.Command, opts uninstallOptions, env uninstal
 	}
 
 	// Resolve binary targets and verified installer symlinks before unlinking.
-	bins, expectedBinPaths, binWarns := discoverHearthBinaries(userHome, env.binDirEnv(), env.executablePath)
+	installDirsFn := env.installDirs
+	if installDirsFn == nil {
+		installDirsFn = defaultApprovedInstallDirs
+	}
+	bins, expectedBinPaths, binNotes, binWarns := discoverHearthBinaries(userHome, env.binDirEnv(), env.executablePath, installDirsFn)
+	for _, note := range binNotes {
+		fmt.Fprintln(out, note)
+	}
 	for _, w := range binWarns {
 		fmt.Fprintln(out, "warning: "+w)
 		addWarn(w, nil)
@@ -203,7 +275,7 @@ func runUninstallWithEnv(cmd *cobra.Command, opts uninstallOptions, env uninstal
 		addWarn(w, nil)
 	}
 
-	// Step 4: Remove verified installer symlinks.
+	// Step 6: Remove verified installer symlinks.
 	for _, ln := range links {
 		if err := removeVerifiedSymlink(ln); err != nil {
 			msg := fmt.Sprintf("could not remove symlink %s: %v (remove manually if needed)", ln.path, err)
@@ -214,7 +286,7 @@ func runUninstallWithEnv(cmd *cobra.Command, opts uninstallOptions, env uninstal
 		fmt.Fprintf(out, "removed symlink %s -> %s\n", ln.path, ln.target)
 	}
 
-	// Step 5 (last step): Remove the installed hearth binary itself safely.
+	// Step 7 (last step): Remove the installed hearth binary itself safely.
 	for _, b := range bins {
 		if err := removeVerifiedBinary(b); err != nil {
 			msg := fmt.Sprintf("could not remove binary %s: %v (remove manually if needed)", b.path, err)
@@ -255,6 +327,9 @@ func runUninstallDryRun(out io.Writer, home, userHome string, cfg *client.Config
 	}
 
 	if opts.KeepData {
+		if client.SSHDActive(home) {
+			fmt.Fprintln(out, "would stop hearth sshd and remove its authorized_keys block")
+		}
 		fmt.Fprintf(out, "would keep local Hearth data and configuration in %s\n", home)
 	} else {
 		switch {
@@ -274,6 +349,25 @@ func runUninstallDryRun(out io.Writer, home, userHome string, cfg *client.Config
 		}
 	}
 
+	mcpActions, mcpWarns, _ := cleanHearthMCPRegistrations(userHome, env.agyRoot(), env.lookAgentCLI, true)
+	for _, line := range mcpActions {
+		fmt.Fprintln(out, line)
+	}
+	for _, w := range mcpWarns {
+		fmt.Fprintln(out, "warning: "+w)
+	}
+
+	skillActions, skillNotes, skillWarns, _ := cleanBundledHearthSkills(env.skillTargets(), true)
+	for _, line := range skillActions {
+		fmt.Fprintln(out, line)
+	}
+	for _, note := range skillNotes {
+		fmt.Fprintln(out, note)
+	}
+	for _, w := range skillWarns {
+		fmt.Fprintln(out, "warning: "+w)
+	}
+
 	rcCleaned, rcWarns, _ := cleanInstallerPathLines(userHome, true)
 	for _, p := range rcCleaned {
 		fmt.Fprintln(out, "would remove installer PATH line from "+p)
@@ -288,7 +382,14 @@ func runUninstallDryRun(out io.Writer, home, userHome string, cfg *client.Config
 		}
 	}
 
-	bins, expectedBinPaths, binWarns := discoverHearthBinaries(userHome, env.binDirEnv(), env.executablePath)
+	installDirsFn := env.installDirs
+	if installDirsFn == nil {
+		installDirsFn = defaultApprovedInstallDirs
+	}
+	bins, expectedBinPaths, binNotes, binWarns := discoverHearthBinaries(userHome, env.binDirEnv(), env.executablePath, installDirsFn)
+	for _, note := range binNotes {
+		fmt.Fprintln(out, note)
+	}
 	for _, w := range binWarns {
 		fmt.Fprintln(out, "warning: "+w)
 	}
@@ -324,7 +425,7 @@ func confirmUninstallWithOptions(yes, keepData bool, home string, ask func(strin
 	}
 	if !tty {
 		if keepData {
-			return false, errors.New("uninstalling removes the hearth app, PATH entries, symlinks, and binary; re-run with --yes to confirm")
+			return false, errors.New("uninstalling removes the hearth MCP server, bundled skills, app, PATH entries, symlinks, and binary; re-run with --yes to confirm")
 		}
 		return false, errors.New("uninstalling removes hearth's files and revokes this device; re-run with --yes to confirm")
 	}
@@ -362,6 +463,217 @@ func hasPathTraversal(p string) bool {
 		}
 	}
 	return false
+}
+
+// cleanHearthMCPRegistrations removes the "hearth" MCP server registration
+// created by installSkillMCP (Codex, DuCX, Claude Code, and AGY's mcp_config.json)
+// without touching unrelated MCP servers.
+func cleanHearthMCPRegistrations(userHome, agyRoot string, lookAgentCLI func(string) (string, error), dryRun bool) (actions []string, warnings []string, errs []error) {
+	if lookAgentCLI != nil {
+		cliAgents := []struct {
+			name   string
+			remove []string
+		}{
+			{"codex", []string{"mcp", "remove", "hearth"}},
+			{"ducx", []string{"mcp", "remove", "hearth"}},
+			{"claude", []string{"mcp", "remove", "hearth", "--scope", "user"}},
+		}
+		for _, a := range cliAgents {
+			bin, err := lookAgentCLI(a.name)
+			if err != nil {
+				continue
+			}
+			if !agentHasHearthMCP(bin) {
+				continue
+			}
+			if dryRun {
+				actions = append(actions, fmt.Sprintf("would remove MCP server \"hearth\" from %s", a.name))
+				continue
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			out, rerr := exec.CommandContext(ctx, bin, a.remove...).CombinedOutput()
+			cancel()
+			if rerr != nil {
+				detail := strings.TrimSpace(string(out))
+				msg := fmt.Sprintf("could not remove MCP server \"hearth\" from %s: %v", a.name, rerr)
+				if detail != "" {
+					msg += " (" + detail + ")"
+				}
+				warnings = append(warnings, msg)
+				errs = append(errs, fmt.Errorf("remove %s MCP server hearth: %w", a.name, rerr))
+				continue
+			}
+			actions = append(actions, fmt.Sprintf("removed MCP server \"hearth\" from %s", a.name))
+		}
+	}
+
+	if strings.TrimSpace(agyRoot) != "" {
+		path := filepath.Join(agyRoot, "mcp_config.json")
+		act, warn, err := cleanAGYHearthMCP(path, userHome, agyRoot, dryRun)
+		if act != "" {
+			actions = append(actions, act)
+		}
+		if warn != "" {
+			warnings = append(warnings, warn)
+			errs = append(errs, err)
+		}
+	}
+	return actions, warnings, errs
+}
+
+func agentHasHearthMCP(bin string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, bin, "mcp", "get", "hearth").Run() == nil
+}
+
+func cleanAGYHearthMCP(path, userHome, agyRoot string, dryRun bool) (action, warn string, err error) {
+	allowedRoots := []string{userHome, agyRoot}
+	target, perm, ok, warn, err := resolveSafePathInRoots(path, allowedRoots)
+	if warn != "" || !ok {
+		return "", warn, err
+	}
+	raw, rerr := readRegularNoFollow(target)
+	if errors.Is(rerr, os.ErrNotExist) {
+		return "", "", nil
+	}
+	if rerr != nil {
+		return "", fmt.Sprintf("could not read %s: %v", path, rerr), fmt.Errorf("read %s: %w", path, rerr)
+	}
+	if strings.TrimSpace(string(raw)) == "" {
+		return "", "", nil
+	}
+	var doc map[string]any
+	if jerr := json.Unmarshal(raw, &doc); jerr != nil {
+		return "", fmt.Sprintf("skipped %s: invalid JSON (%v)", path, jerr), nil
+	}
+	servers, ok := doc["mcpServers"].(map[string]any)
+	if !ok {
+		return "", "", nil
+	}
+	if _, exists := servers["hearth"]; !exists {
+		return "", "", nil
+	}
+	if dryRun {
+		return fmt.Sprintf("would remove MCP server \"hearth\" from agy (%s)", path), "", nil
+	}
+	delete(servers, "hearth")
+	doc["mcpServers"] = servers
+	b, merr := json.MarshalIndent(doc, "", "  ")
+	if merr != nil {
+		return "", fmt.Sprintf("could not encode %s: %v", path, merr), merr
+	}
+	if werr := atomicWriteRegularFile(target, append(b, '\n'), perm); werr != nil {
+		return "", fmt.Sprintf("could not update %s: %v", path, werr), fmt.Errorf("update %s: %w", path, werr)
+	}
+	return fmt.Sprintf("removed MCP server \"hearth\" from agy (%s)", path), "", nil
+}
+
+// cleanBundledHearthSkills removes unmodified bundled hearth skills (and
+// retired bundled skills like hearth-setup) from installed coding agents.
+// Symlinked directories, symlinked SKILL.md files, and user-modified copies
+// are never deleted.
+func cleanBundledHearthSkills(targets map[string]string, dryRun bool) (actions, notes, warnings []string, errs []error) {
+	if len(targets) == 0 {
+		return nil, nil, nil, nil
+	}
+	agents := make([]string, 0, len(targets))
+	for a := range targets {
+		agents = append(agents, a)
+	}
+	sort.Strings(agents)
+
+	type skillSpec struct {
+		name         string
+		exactContent string // non-empty for current bundled skills
+	}
+	var specs []skillSpec
+	for _, sk := range skills.All() {
+		specs = append(specs, skillSpec{
+			name:         sk.Name,
+			exactContent: sk.Content + "\n" + skills.Marker + "\n",
+		})
+	}
+	for _, name := range skills.Retired {
+		specs = append(specs, skillSpec{name: name})
+	}
+
+	for _, agent := range agents {
+		skillsRoot := targets[agent]
+		if strings.TrimSpace(skillsRoot) == "" {
+			continue
+		}
+		for _, sp := range specs {
+			dir := filepath.Join(skillsRoot, sp.name)
+			fiDir, err := os.Lstat(dir)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				w := fmt.Sprintf("could not inspect skill directory %s: %v", dir, err)
+				warnings = append(warnings, w)
+				errs = append(errs, err)
+				continue
+			}
+			if fiDir.Mode()&os.ModeSymlink != 0 || !fiDir.IsDir() {
+				notes = append(notes, fmt.Sprintf("kept skill %s (symlink or non-directory, left alone)", dir))
+				continue
+			}
+			p := filepath.Join(dir, "SKILL.md")
+			fiFile, err := os.Lstat(p)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				w := fmt.Sprintf("could not inspect skill file %s: %v", p, err)
+				warnings = append(warnings, w)
+				errs = append(errs, err)
+				continue
+			}
+			if fiFile.Mode()&os.ModeSymlink != 0 || !fiFile.Mode().IsRegular() {
+				notes = append(notes, fmt.Sprintf("kept skill %s (symlink or non-regular file, left alone)", p))
+				continue
+			}
+			cur, err := readRegularNoFollow(p)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				w := fmt.Sprintf("could not read skill %s: %v", p, err)
+				warnings = append(warnings, w)
+				errs = append(errs, err)
+				continue
+			}
+			if !skills.Bundled(cur) || (sp.exactContent != "" && string(cur) != sp.exactContent) {
+				notes = append(notes, fmt.Sprintf("kept skill %s (modified or not installed by hearth)", p))
+				continue
+			}
+			if dryRun {
+				actions = append(actions, "would remove bundled skill "+p)
+				continue
+			}
+			// Re-verify non-symlink regular file before unlinking.
+			curInfo, lerr := os.Lstat(p)
+			if errors.Is(lerr, os.ErrNotExist) {
+				continue
+			}
+			if lerr != nil || curInfo.Mode()&os.ModeSymlink != 0 || !curInfo.Mode().IsRegular() {
+				w := fmt.Sprintf("refusing to remove skill %s: file changed before removal", p)
+				warnings = append(warnings, w)
+				errs = append(errs, errors.New(w))
+				continue
+			}
+			if rerr := os.Remove(p); rerr != nil {
+				w := fmt.Sprintf("could not remove bundled skill %s: %v", p, rerr)
+				warnings = append(warnings, w)
+				errs = append(errs, fmt.Errorf("remove skill %s: %w", p, rerr))
+				continue
+			}
+			_ = os.Remove(dir) // only removes dir if now empty
+			actions = append(actions, "removed bundled skill "+p)
+		}
+	}
+	return actions, notes, warnings, errs
 }
 
 // isInstallerPathLine reports whether line is a PATH line written by install.sh.
@@ -410,13 +722,9 @@ func stripInstallerPathLines(content string) (string, bool) {
 // rc files without corrupting surrounding lines, permissions, or symlinks.
 // Symlinks pointing outside userHome are refused to prevent symlink-swap attacks.
 func cleanInstallerPathLines(userHome string, dryRun bool) (cleaned []string, warnings []string, errs []error) {
-	resolvedHome := filepath.Clean(userHome)
-	if rh, err := filepath.EvalSymlinks(userHome); err == nil {
-		resolvedHome = filepath.Clean(rh)
-	}
 	for _, name := range installerRCNames {
 		rc := filepath.Join(userHome, name)
-		target, perm, ok, warn, err := resolveSafeRCPath(rc, resolvedHome)
+		target, perm, ok, warn, err := resolveSafePathInRoots(rc, []string{userHome})
 		if warn != "" {
 			warnings = append(warnings, warn)
 			errs = append(errs, err)
@@ -454,35 +762,46 @@ func cleanInstallerPathLines(userHome string, dryRun bool) (cleaned []string, wa
 	return cleaned, warnings, errs
 }
 
-func resolveSafeRCPath(rc, resolvedHome string) (target string, perm os.FileMode, ok bool, warn string, err error) {
-	fi, lerr := os.Lstat(rc)
+func resolveSafePathInRoots(path string, roots []string) (target string, perm os.FileMode, ok bool, warn string, err error) {
+	fi, lerr := os.Lstat(path)
 	if errors.Is(lerr, os.ErrNotExist) {
 		return "", 0, false, "", nil
 	}
 	if lerr != nil {
-		return "", 0, false, fmt.Sprintf("could not inspect %s: %v", rc, lerr), lerr
+		return "", 0, false, fmt.Sprintf("could not inspect %s: %v", path, lerr), lerr
 	}
 	if fi.Mode()&os.ModeSymlink == 0 {
 		if !fi.Mode().IsRegular() {
-			return "", 0, false, fmt.Sprintf("skipped %s: not a regular file", rc), nil
+			return "", 0, false, fmt.Sprintf("skipped %s: not a regular file", path), nil
 		}
-		return rc, fi.Mode().Perm(), true, "", nil
+		return path, fi.Mode().Perm(), true, "", nil
 	}
-	resolved, rerr := filepath.EvalSymlinks(rc)
+	resolved, rerr := filepath.EvalSymlinks(path)
 	if rerr != nil {
-		return "", 0, false, fmt.Sprintf("skipped %s: dangling or unreadable symlink (%v)", rc, rerr), nil
+		return "", 0, false, fmt.Sprintf("skipped %s: dangling or unreadable symlink (%v)", path, rerr), nil
 	}
 	resolved = filepath.Clean(resolved)
-	rel, relErr := filepath.Rel(resolvedHome, resolved)
-	if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", 0, false, fmt.Sprintf("skipped %s: symlink target %s is outside home directory", rc, resolved), nil
+	insideAllowed := false
+	for _, root := range roots {
+		if strings.TrimSpace(root) == "" {
+			continue
+		}
+		resolvedRoot := canonicalizePath(root)
+		rel, relErr := filepath.Rel(resolvedRoot, resolved)
+		if relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+			insideAllowed = true
+			break
+		}
+	}
+	if !insideAllowed {
+		return "", 0, false, fmt.Sprintf("skipped %s: symlink target %s is outside home directory", path, resolved), nil
 	}
 	tfi, terr := os.Lstat(resolved)
 	if terr != nil {
-		return "", 0, false, fmt.Sprintf("could not inspect %s target: %v", rc, terr), terr
+		return "", 0, false, fmt.Sprintf("could not inspect %s target: %v", path, terr), terr
 	}
 	if !tfi.Mode().IsRegular() {
-		return "", 0, false, fmt.Sprintf("skipped %s: symlink target is not a regular file", rc), nil
+		return "", 0, false, fmt.Sprintf("skipped %s: symlink target is not a regular file", path), nil
 	}
 	return resolved, tfi.Mode().Perm(), true, "", nil
 }
@@ -555,34 +874,59 @@ type verifiedSymlink struct {
 }
 
 // discoverHearthBinaries identifies the installed hearth regular binary files
-// to remove (~/.local/bin/hearth, validated $HEARTH_BIN_DIR/hearth, and the
-// resolved os.Executable() when named "hearth"). Symlinks at candidate binary
-// locations are never followed to delete arbitrary targets.
-func discoverHearthBinaries(userHome, binDirEnv string, execFn func() (string, error)) (bins []binaryTarget, expected []string, warnings []string) {
+// to remove (~/.local/bin/hearth, validated non-root $HEARTH_BIN_DIR/hearth,
+// and os.Executable() only when it resides in an approved install directory).
+// Dev builds (./hearth), go-build cache binaries, os.TempDir() binaries,
+// Homebrew Cellar paths, and other non-install paths are skipped with an
+// informational note. Symlinks at candidate binary locations are never
+// followed to delete arbitrary targets.
+func discoverHearthBinaries(userHome, binDirEnv string, execFn func() (string, error), installDirsFn func(userHome, binDir string) []string) (bins []binaryTarget, expected, notes, warnings []string) {
 	var candidates []string
 	defaultBin := filepath.Join(userHome, ".local", "bin", "hearth")
 	candidates = append(candidates, defaultBin)
 	expected = append(expected, canonicalizePath(defaultBin))
 
+	validatedBinDir := ""
 	if strings.TrimSpace(binDirEnv) != "" {
-		if !filepath.IsAbs(binDirEnv) || hasPathTraversal(binDirEnv) {
+		cleanBinDir := filepath.Clean(binDirEnv)
+		if !filepath.IsAbs(binDirEnv) || hasPathTraversal(binDirEnv) || filepath.Dir(cleanBinDir) == cleanBinDir {
 			warnings = append(warnings, fmt.Sprintf("ignored invalid HEARTH_BIN_DIR %q", binDirEnv))
 		} else {
-			p := filepath.Join(filepath.Clean(binDirEnv), "hearth")
+			validatedBinDir = cleanBinDir
+			p := filepath.Join(validatedBinDir, "hearth")
 			candidates = append(candidates, p)
 			expected = append(expected, canonicalizePath(p))
 		}
 	}
 
+	if installDirsFn == nil {
+		installDirsFn = defaultApprovedInstallDirs
+	}
+	approvedDirs := map[string]bool{}
+	for _, d := range installDirsFn(userHome, validatedBinDir) {
+		if strings.TrimSpace(d) == "" {
+			continue
+		}
+		cleanDir := filepath.Clean(d)
+		if !filepath.IsAbs(cleanDir) || filepath.Dir(cleanDir) == cleanDir {
+			continue
+		}
+		approvedDirs[canonicalizePath(cleanDir)] = true
+	}
+
 	if execFn != nil {
 		if exe, err := execFn(); err == nil && strings.TrimSpace(exe) != "" {
-			if resolved, err := filepath.EvalSymlinks(exe); err == nil {
-				resolved = filepath.Clean(resolved)
-				if filepath.Base(resolved) == "hearth" {
+			resolved := filepath.Clean(exe)
+			if r, rerr := filepath.EvalSymlinks(exe); rerr == nil {
+				resolved = filepath.Clean(r)
+			}
+			if filepath.Base(resolved) == "hearth" {
+				dir := canonicalizePath(filepath.Dir(resolved))
+				if approvedDirs[dir] {
 					candidates = append(candidates, resolved)
+				} else {
+					notes = append(notes, fmt.Sprintf("skipped binary %s (outside standard Hearth install directories; remove manually if desired)", resolved))
 				}
-			} else if filepath.Base(exe) == "hearth" {
-				candidates = append(candidates, filepath.Clean(exe))
 			}
 		}
 	}
@@ -626,7 +970,7 @@ func discoverHearthBinaries(userHome, binDirEnv string, execFn func() (string, e
 		seen[canon] = true
 		bins = append(bins, binaryTarget{path: clean, canonical: canon, info: fi})
 	}
-	return bins, expected, warnings
+	return bins, expected, notes, warnings
 }
 
 // findVerifiedInstallerSymlinks checks common PATH dirs for a "hearth" symlink

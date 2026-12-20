@@ -1,6 +1,7 @@
 package client
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -142,8 +143,16 @@ func installRCMode(rc, script string, appendIfMissing bool) (bool, error) {
 }
 
 func uninstallRC(rc, script string) (bool, error) {
-	old, err := os.ReadFile(rc)
-	if os.IsNotExist(err) {
+	h, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(h) == "" {
+		return false, errors.New("cannot determine home directory")
+	}
+	target, perm, ok, err := resolveSafeUserFile(rc, h)
+	if err != nil || !ok {
+		return false, err
+	}
+	old, err := readRegularNoFollow(target)
+	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
@@ -153,8 +162,14 @@ func uninstallRC(rc, script string) (bool, error) {
 	if next == string(old) {
 		return false, nil
 	}
-	fi, _ := os.Stat(rc)
-	return true, writeFileAtomic(rc, []byte(next), fi.Mode().Perm())
+	cur, err := os.Lstat(target)
+	if err != nil {
+		return false, err
+	}
+	if !cur.Mode().IsRegular() {
+		return false, fmt.Errorf("refusing to edit %s: file changed before write", rc)
+	}
+	return true, writeFileAtomic(target, []byte(next), perm)
 }
 
 // On an account several people share, everyone's lines end up in the same
@@ -333,15 +348,19 @@ func identityBody(home, email string) string {
 func removeIdentityRC(home string) ([]string, error) {
 	script := identityScript(home)
 	var changed []string
+	var errs []error
 	for _, rc := range rcFiles() {
-		if c, err := uninstallRC(rc, script); err != nil {
-			return changed, err
-		} else if c {
+		c, err := uninstallRC(rc, script)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if c {
 			changed = append(changed, rc)
 		}
 	}
 	_ = os.Remove(script)
-	return changed, nil
+	return changed, errors.Join(errs...)
 }
 
 // EnsureIdentityRC installs or updates the identity script and rc block for a

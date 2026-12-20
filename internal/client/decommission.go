@@ -41,7 +41,8 @@ var decommissionFiles = []string{
 	"render.json", "mcp-state.json", "memory", "shell", "shell-off-here", "shell-state.json",
 	"ssh", "site", "site-state.json", "recipe-approved.json", "recipe-done.json",
 	"daemon-status.json", "daemon.pid", "daemon.log", "daemon.lock",
-	"identity-vault-enrolled", "link-updates.json", "team-repos", "failed-app-update",
+	"identity-vault-enrolled", "link-updates.json", "team-repos",
+	"failed-app-update", "failed-daemon-update", "transfers.json",
 }
 
 // UninstallOptions controls how UninstallWithOptions cleans up local Hearth state.
@@ -52,19 +53,51 @@ type UninstallOptions struct {
 }
 
 // ValidateUninstallHome verifies that home and the user's HOME directory are
-// safe targets for uninstall/decommission. It guards against empty HOME,
-// relative paths, path traversal (".."), filesystem roots, $HOME itself,
-// symlinks resolving to those protected locations, and shared-workspace homes
-// owned by another host.
+// safe targets for uninstall/decommission. It guards against empty or invalid
+// HOME, relative paths, path traversal (".."), filesystem roots, $HOME itself
+// or any strict ancestor of $HOME, symlinks resolving to those protected
+// locations, and shared-workspace homes owned by another host.
 func ValidateUninstallHome(home string) error {
 	userHome, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(userHome) == "" || !filepath.IsAbs(userHome) {
+	if err != nil {
 		return errors.New("cannot determine home directory: $HOME is empty or invalid")
+	}
+	if err := validateUserHomePath(userHome); err != nil {
+		return err
 	}
 	if err := validateHomePath(home, userHome); err != nil {
 		return err
 	}
 	return checkHomeRemovable(filepath.Clean(home))
+}
+
+func validateUserHomePath(userHome string) error {
+	if strings.TrimSpace(userHome) == "" || !filepath.IsAbs(userHome) {
+		return errors.New("cannot determine home directory: $HOME is empty or invalid")
+	}
+	for _, seg := range strings.Split(filepath.ToSlash(userHome), "/") {
+		if seg == ".." {
+			return fmt.Errorf("invalid home directory %q: path traversal is not allowed", userHome)
+		}
+	}
+	cleanUser := filepath.Clean(userHome)
+	if filepath.Dir(cleanUser) == cleanUser {
+		return fmt.Errorf("invalid home directory %q: cannot target filesystem root", userHome)
+	}
+	return nil
+}
+
+func isSameOrAncestor(dir, target string) bool {
+	dir = filepath.Clean(dir)
+	target = filepath.Clean(target)
+	if dir == target {
+		return true
+	}
+	rel, err := filepath.Rel(dir, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func validateHomePath(home, userHome string) error {
@@ -83,9 +116,12 @@ func validateHomePath(home, userHome string) error {
 	if filepath.Dir(cleanHome) == cleanHome {
 		return fmt.Errorf("refusing to uninstall %q: cannot target filesystem root", home)
 	}
-	cleanUser := filepath.Clean(userHome)
-	if cleanUser != "" && cleanHome == cleanUser {
-		return fmt.Errorf("refusing to uninstall %q: cannot target user home directory", home)
+	cleanUser := ""
+	if strings.TrimSpace(userHome) != "" {
+		cleanUser = filepath.Clean(userHome)
+		if isSameOrAncestor(cleanHome, cleanUser) {
+			return fmt.Errorf("refusing to uninstall %q: cannot target user home directory or its ancestor", home)
+		}
 	}
 	if resolvedHome, err := filepath.EvalSymlinks(cleanHome); err == nil {
 		resolvedHome = filepath.Clean(resolvedHome)
@@ -97,12 +133,22 @@ func validateHomePath(home, userHome string) error {
 			if ru, err := filepath.EvalSymlinks(cleanUser); err == nil {
 				resolvedUser = filepath.Clean(ru)
 			}
-			if resolvedHome == resolvedUser {
-				return fmt.Errorf("refusing to uninstall %q: resolves to user home directory", home)
+			if isSameOrAncestor(resolvedHome, resolvedUser) {
+				return fmt.Errorf("refusing to uninstall %q: resolves to user home directory or its ancestor", home)
 			}
 		}
 	}
 	return nil
+}
+
+// SSHDActive reports whether Hearth's managed sshd for home is currently active
+// without modifying any files on disk.
+func SSHDActive(home string) bool {
+	if !fileExists(sshStatePath(home)) {
+		return false
+	}
+	s := loadSSHState(home)
+	return s.Joint || (!s.External && alive(s.PID))
 }
 
 // Decommission undoes what hearth set up on this machine after it was
@@ -179,7 +225,7 @@ func PlanDecommission(home string) ([]string, error) {
 	userHome, _ := os.UserHomeDir()
 	var lines []string
 
-	if s := loadSSHState(home); s.Joint || (!s.External && alive(s.PID)) {
+	if SSHDActive(home) {
 		lines = append(lines, "would stop hearth sshd and remove its authorized_keys block")
 	} else if p, err := authorizedKeysPath(); err == nil {
 		if b, err := os.ReadFile(p); err == nil {
@@ -260,6 +306,22 @@ func PlanDecommission(home string) ([]string, error) {
 	return lines, nil
 }
 
+func readRegularNoFollow(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	return io.ReadAll(f)
+}
+
 func stripSSHConfig() error {
 	h, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(h) == "" {
@@ -270,24 +332,12 @@ func stripSSHConfig() error {
 	if err != nil || !ok {
 		return err
 	}
-	f, err := os.OpenFile(target, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	b, err := readRegularNoFollow(target)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
 		return err
-	}
-	fi, statErr := f.Stat()
-	b, readErr := io.ReadAll(f)
-	f.Close()
-	if statErr != nil {
-		return statErr
-	}
-	if !fi.Mode().IsRegular() {
-		return nil
-	}
-	if readErr != nil {
-		return readErr
 	}
 	text := string(b)
 	i := strings.Index(text, SSHConfigBegin)
@@ -379,14 +429,12 @@ func UninstallWithOptions(home string, opts UninstallOptions) ([]string, error) 
 	}
 
 	if opts.KeepData {
-		if fileExists(sshStatePath(home)) {
-			if s := loadSSHState(home); s.Joint || (!s.External && alive(s.PID)) {
-				if err := StopSSHD(home); err != nil {
-					errs = append(errs, fmt.Errorf("stop hearth sshd: %w", err))
-					status = append(status, "stop hearth sshd: "+err.Error())
-				} else {
-					status = append(status, "stopped hearth sshd")
-				}
+		if SSHDActive(home) {
+			if err := StopSSHD(home); err != nil {
+				errs = append(errs, fmt.Errorf("stop hearth sshd: %w", err))
+				status = append(status, "stop hearth sshd: "+err.Error())
+			} else {
+				status = append(status, "stopped hearth sshd")
 			}
 		}
 		status = append(status, "kept local Hearth data and configuration in "+home)

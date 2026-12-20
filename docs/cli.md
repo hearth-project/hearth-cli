@@ -1673,17 +1673,21 @@ Flags:
 
 Removes what Hearth set up on this machine: stops the background daemon and sshd,
 revokes this device on the server, removes managed shell rc blocks and installer PATH
-lines, unrenders skills/agents, removes Hearth MCP registrations, SSH config/keys and
-temporary credentials, deletes Hearth state in HEARTH_HOME, removes the macOS menu bar
-app, unlinks verified installer symlinks, and deletes the hearth binary.
+lines, unrenders synced skills/agents and removes unmodified bundled hearth skills,
+removes synced MCP servers and the "hearth" MCP registration (Codex, DuCX, Claude Code,
+AGY), cleans SSH config/keys and temporary credentials, deletes Hearth state in
+HEARTH_HOME, removes the macOS menu bar app, unlinks verified installer symlinks, and
+deletes the installed hearth binary (non-install dev/temp/Cellar builds are left alone).
 
 Only files Hearth recorded as its own are touched; files you edited since rendering,
-backups in HEARTH_HOME/backup, your account data on the server, other machines and
-other accounts are left alone.
+modified or symlinked skills, unrelated MCP servers, backups in HEARTH_HOME/backup,
+your account data on the server, other machines and other accounts are left alone.
 
 Use --dry-run to inspect every change without modifying anything, or --keep-data to
-preserve HEARTH_HOME (local login, configuration, state and backups) while stopping
-local services and removing the app, installer PATH entries, symlinks and binary.
+preserve HEARTH_HOME (local login, configuration, state, synced skills/MCP and backups)
+while stopping local services (daemon and active sshd) and removing the "hearth" MCP
+registration, unmodified bundled hearth skills, installer PATH entries, macOS menu bar
+app, verified installer symlinks and installed binary.
 
 ```text
 hearth uninstall [flags]

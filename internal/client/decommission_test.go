@@ -177,7 +177,8 @@ func TestValidateUninstallHomeGuards(t *testing.T) {
 	user := t.TempDir()
 	t.Setenv("HOME", user)
 
-	// Path traversal, relative path, root, empty, and $HOME itself must all be refused.
+	// Path traversal, relative path, root, empty, $HOME itself, and strict
+	// ancestors of $HOME must all be refused.
 	bad := []string{
 		"",
 		"   ",
@@ -185,6 +186,7 @@ func TestValidateUninstallHomeGuards(t *testing.T) {
 		user + "/a/../.hearth",
 		"/",
 		user,
+		filepath.Dir(user),
 	}
 	for _, h := range bad {
 		if err := ValidateUninstallHome(h); err == nil {
@@ -192,13 +194,18 @@ func TestValidateUninstallHomeGuards(t *testing.T) {
 		}
 	}
 
-	// Symlink resolving to userHome must also be refused.
-	linkToHome := filepath.Join(t.TempDir(), "hearth-link")
-	if err := os.Symlink(user, linkToHome); err != nil {
-		t.Fatal(err)
-	}
-	if err := ValidateUninstallHome(linkToHome); err == nil {
-		t.Errorf("ValidateUninstallHome(symlink->HOME) = nil, want error")
+	// Symlink resolving to userHome or an ancestor of userHome must be refused.
+	for name, target := range map[string]string{
+		"symlink->HOME":          user,
+		"symlink->HOME-ancestor": filepath.Dir(user),
+	} {
+		link := filepath.Join(t.TempDir(), name)
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		if err := ValidateUninstallHome(link); err == nil {
+			t.Errorf("ValidateUninstallHome(%s) = nil, want error", name)
+		}
 	}
 
 	// Valid Hearth home passes.
@@ -206,10 +213,12 @@ func TestValidateUninstallHomeGuards(t *testing.T) {
 		t.Errorf("ValidateUninstallHome(valid) = %v", err)
 	}
 
-	// Empty HOME must be refused.
-	t.Setenv("HOME", "")
-	if err := ValidateUninstallHome(filepath.Join(user, ".hearth")); err == nil {
-		t.Errorf("ValidateUninstallHome with empty HOME = nil, want error")
+	// Empty, root, or traversal HOME must be refused.
+	for _, badHome := range []string{"", "/", user + "/../" + filepath.Base(user)} {
+		t.Setenv("HOME", badHome)
+		if err := ValidateUninstallHome(filepath.Join(user, ".hearth")); err == nil {
+			t.Errorf("ValidateUninstallHome with HOME=%q = nil, want error", badHome)
+		}
 	}
 }
 
@@ -359,6 +368,94 @@ func TestStripSSHConfigSymlinkSafety(t *testing.T) {
 		}
 		if b, _ := os.ReadFile(victim); string(b) != orig {
 			t.Errorf("outside file was modified: %q", string(b))
+		}
+	})
+}
+
+func TestDecommissionRemovesDaemonUpdateAndTransfers(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	home := filepath.Join(user, ".hearth")
+	t.Setenv("HEARTH_HOME", home)
+	if err := os.MkdirAll(filepath.Join(home, "backup"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"failed-daemon-update", "transfers.json", "backup/keep.txt"} {
+		if err := os.WriteFile(filepath.Join(home, f), []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Decommission(home); err != nil {
+		t.Fatalf("Decommission: %v", err)
+	}
+	for _, f := range []string{"failed-daemon-update", "transfers.json"} {
+		if _, err := os.Stat(filepath.Join(home, f)); !os.IsNotExist(err) {
+			t.Errorf("%s not removed by Decommission", f)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(home, "backup", "keep.txt")); err != nil {
+		t.Errorf("backup/keep.txt removed: %v", err)
+	}
+}
+
+func TestUninstallRCSymlinkSafety(t *testing.T) {
+	t.Run("preserves in-home symlink and mode", func(t *testing.T) {
+		user := t.TempDir()
+		t.Setenv("HOME", user)
+		home := filepath.Join(user, ".hearth")
+		script := identityScript(home)
+
+		dotfiles := filepath.Join(user, "dotfiles")
+		if err := os.MkdirAll(dotfiles, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(dotfiles, "zshrc")
+		content := "export KEEP=1\n" + rcBlock(script) + "export AFTER=2\n"
+		if err := os.WriteFile(target, []byte(content), 0o640); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(user, ".zshrc")
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+
+		changed, err := uninstallRC(link, script)
+		if err != nil || !changed {
+			t.Fatalf("uninstallRC: changed=%v err=%v", changed, err)
+		}
+		if fi, err := os.Lstat(link); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("symlink not preserved: err=%v fi=%v", err, fi)
+		}
+		if fi, err := os.Stat(target); err != nil || fi.Mode().Perm() != 0o640 {
+			t.Errorf("target perm = %v (err=%v), want 0640", fi.Mode().Perm(), err)
+		}
+		if b, _ := os.ReadFile(target); string(b) != "export KEEP=1\nexport AFTER=2\n" {
+			t.Errorf("target = %q", string(b))
+		}
+	})
+
+	t.Run("rejects out-of-home symlink", func(t *testing.T) {
+		user := t.TempDir()
+		outside := t.TempDir()
+		t.Setenv("HOME", user)
+		home := filepath.Join(user, ".hearth")
+		script := identityScript(home)
+
+		victim := filepath.Join(outside, "zshrc")
+		orig := "export KEEP=1\n" + rcBlock(script)
+		if err := os.WriteFile(victim, []byte(orig), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(user, ".zshrc")
+		if err := os.Symlink(victim, link); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := uninstallRC(link, script); err == nil {
+			t.Fatal("expected error for out-of-home symlink")
+		}
+		if b, _ := os.ReadFile(victim); string(b) != orig {
+			t.Errorf("victim modified: %q", string(b))
 		}
 	})
 }

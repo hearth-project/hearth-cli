@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/hearth-project/hearth-cli/skills"
 )
 
 func TestConfirmUninstall(t *testing.T) {
@@ -72,6 +76,8 @@ func newUninstallFixture(t *testing.T) *testUninstallFixture {
 	t.Setenv("HEARTH_BIN_DIR", "")
 	t.Setenv("CODEX_HOME", filepath.Join(userHome, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(userHome, ".claude"))
+	t.Setenv("AGY_HOME", filepath.Join(userHome, ".gemini", "antigravity"))
+	t.Setenv("HEARTH_COMATE_HOME", userHome)
 
 	// Isolate macOS system app path so real /Applications is never touched.
 	origSys := systemApplicationsDir
@@ -139,6 +145,7 @@ func newUninstallFixture(t *testing.T) *testUninstallFixture {
 		hearthHome:     func() string { return hearthHome },
 		goos:           "darwin",
 		symlinkDirs:    func(string) []string { return []string{symlinkDirA, symlinkDirB, symlinkDirC} },
+		installDirs:    defaultApprovedInstallDirs,
 		executablePath: func() (string, error) { return validLink, nil },
 		binDirEnv:      func() string { return "" },
 		installedApps:  func() []string { return installedAppDirs() },
@@ -152,8 +159,11 @@ func newUninstallFixture(t *testing.T) *testUninstallFixture {
 			}
 			return removed, nil
 		},
-		stdinIsTTY: func() bool { return false },
-		ask:        func(string) (string, bool) { return "", false },
+		lookAgentCLI: func(string) (string, error) { return "", exec.ErrNotFound },
+		agyRoot:      func() string { return filepath.Join(userHome, ".gemini", "antigravity") },
+		skillTargets: func() map[string]string { return nil },
+		stdinIsTTY:   func() bool { return false },
+		ask:          func(string) (string, bool) { return "", false },
 	}
 
 	return &testUninstallFixture{
@@ -195,7 +205,9 @@ func TestUninstallNonTTYRefusedWithoutYes(t *testing.T) {
 	if !strings.Contains(err.Error(), "--yes") {
 		t.Errorf("error should mention --yes: %v", err)
 	}
-	assertNoANSI(t, buf.String())
+	if buf.Len() != 0 {
+		t.Errorf("non-TTY refusal must not print banner to stdout; got: %q", buf.String())
+	}
 	assertNoANSI(t, err.Error())
 
 	// Nothing should have been removed.
@@ -509,7 +521,7 @@ func TestBinarySymlinkSwapProtectionAndPermissionWarning(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		bins, _, warns := discoverHearthBinaries(userHome, "", func() (string, error) { return "/tmp/hearth.test", nil })
+		bins, _, _, warns := discoverHearthBinaries(userHome, "", func() (string, error) { return "/tmp/hearth.test", nil }, defaultApprovedInstallDirs)
 		if len(bins) != 0 {
 			t.Fatalf("expected 0 regular binaries, got %+v", bins)
 		}
@@ -604,6 +616,9 @@ func TestUninstallMacOSMenuBarCanonicalPath(t *testing.T) {
 	env.symlinkDirs = func(string) []string { return nil }
 	env.executablePath = func() (string, error) { return "/tmp/hearth.test", nil }
 	env.userHome = func() (string, error) { return userHome, nil }
+	env.lookAgentCLI = func(string) (string, error) { return "", exec.ErrNotFound }
+	env.agyRoot = func() string { return filepath.Join(userHome, ".gemini", "antigravity") }
+	env.skillTargets = func() map[string]string { return nil }
 
 	var buf bytes.Buffer
 	cmd := &cobra.Command{}
@@ -640,5 +655,358 @@ func TestUninstallRootCommandWiringAndFlags(t *testing.T) {
 	}
 	if f := cmd.Flags().ShorthandLookup("y"); f == nil || f.Name != "yes" {
 		t.Errorf("missing -y shorthand for --yes")
+	}
+}
+
+func TestDiscoverHearthBinariesInstallDirGuard(t *testing.T) {
+	userHome := t.TempDir()
+	makeBin := func(p string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("skips non-install executables with note", func(t *testing.T) {
+		devRepoBin := makeBin(filepath.Join(t.TempDir(), "repo", "hearth"))
+		goBuildBin := makeBin(filepath.Join(t.TempDir(), "go-build12345", "b001", "exe", "hearth"))
+		cellarBin := makeBin(filepath.Join(t.TempDir(), "opt", "homebrew", "Cellar", "hearth", "1.0.0", "bin", "hearth"))
+		tempBin := makeBin(filepath.Join(os.TempDir(), "hearth-test-tmp-bin-"+t.Name(), "hearth"))
+		t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(tempBin)) })
+
+		// Also create a symlink pointing to Cellar to ensure Homebrew installs are untouched.
+		brewDir := filepath.Join(t.TempDir(), "homebrew-bin")
+		if err := os.MkdirAll(brewDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		brewLink := filepath.Join(brewDir, "hearth")
+		if err := os.Symlink(cellarBin, brewLink); err != nil {
+			t.Fatal(err)
+		}
+
+		for name, exe := range map[string]string{
+			"repo dev build":  devRepoBin,
+			"go-build cache":  goBuildBin,
+			"temp dir build":  tempBin,
+			"homebrew cellar": brewLink,
+		} {
+			t.Run(name, func(t *testing.T) {
+				bins, _, notes, warns := discoverHearthBinaries(userHome, "", func() (string, error) { return exe, nil }, defaultApprovedInstallDirs)
+				if len(bins) != 0 {
+					t.Fatalf("expected 0 binaries for %s, got %+v", name, bins)
+				}
+				if len(warns) != 0 {
+					t.Fatalf("unexpected warnings for %s: %v", name, warns)
+				}
+				if len(notes) != 1 || !strings.Contains(notes[0], "outside standard Hearth install directories") {
+					t.Fatalf("expected informational skip note for %s, got %v", name, notes)
+				}
+			})
+		}
+	})
+
+	t.Run("rejects root HEARTH_BIN_DIR", func(t *testing.T) {
+		bins, _, _, warns := discoverHearthBinaries(userHome, "/", func() (string, error) { return "/tmp/hearth.test", nil }, defaultApprovedInstallDirs)
+		if len(bins) != 0 {
+			t.Fatalf("expected 0 binaries, got %+v", bins)
+		}
+		if len(warns) != 1 || !strings.Contains(warns[0], "ignored invalid HEARTH_BIN_DIR") {
+			t.Fatalf("expected invalid HEARTH_BIN_DIR warning, got %v", warns)
+		}
+	})
+
+	t.Run("includes executable in approved install dir", func(t *testing.T) {
+		customBinDir := filepath.Join(t.TempDir(), "custom-bin")
+		customBin := makeBin(filepath.Join(customBinDir, "hearth"))
+		bins, _, notes, warns := discoverHearthBinaries(userHome, customBinDir, func() (string, error) { return customBin, nil }, defaultApprovedInstallDirs)
+		if len(warns) != 0 || len(notes) != 0 {
+			t.Fatalf("unexpected notes=%v warns=%v", notes, warns)
+		}
+		if len(bins) != 1 || canonicalizePath(bins[0].path) != canonicalizePath(customBin) {
+			t.Fatalf("bins = %+v, want %s", bins, customBin)
+		}
+	})
+}
+
+func TestUninstallMCPAndBundledSkillsCleanup(t *testing.T) {
+	f := newUninstallFixture(t)
+
+	// Fake agent CLI shims (codex, ducx, claude) logging every invocation.
+	shimDir := t.TempDir()
+	mcpLog := filepath.Join(shimDir, "mcp.log")
+	writeShim := func(name string) string {
+		p := filepath.Join(shimDir, name)
+		script := "#!/bin/sh\n" +
+			"echo \"" + name + " $*\" >> \"" + mcpLog + "\"\n" +
+			"if [ \"$1\" = \"mcp\" ] && [ \"$2\" = \"get\" ] && [ \"$3\" = \"hearth\" ]; then exit 0; fi\n" +
+			"exit 0\n"
+		if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	shims := map[string]string{
+		"codex":  writeShim("codex"),
+		"ducx":   writeShim("ducx"),
+		"claude": writeShim("claude"),
+	}
+	f.env.lookAgentCLI = func(name string) (string, error) {
+		if p, ok := shims[name]; ok {
+			return p, nil
+		}
+		return "", exec.ErrNotFound
+	}
+
+	// AGY mcp_config.json with both hearth and an unrelated server.
+	agyDir := filepath.Join(f.userHome, ".gemini", "antigravity")
+	if err := os.MkdirAll(agyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agyCfg := filepath.Join(agyDir, "mcp_config.json")
+	agyOrig := "{\n  \"mcpServers\": {\n    \"github\": {\n      \"command\": \"npx\"\n    },\n    \"hearth\": {\n      \"command\": \"/usr/local/bin/hearth\",\n      \"args\": [\"mcp\"]\n    }\n  },\n  \"theme\": \"dark\"\n}\n"
+	if err := os.WriteFile(agyCfg, []byte(agyOrig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.env.agyRoot = func() string { return agyDir }
+
+	// Agent skill targets covering every safety case.
+	codexSkills := filepath.Join(f.userHome, ".codex", "skills")
+	claudeSkills := filepath.Join(f.userHome, ".claude", "skills")
+	agySkills := filepath.Join(agyDir, "skills")
+	comateSkills := filepath.Join(f.userHome, ".comate", "skills")
+	writeFile := func(p, content string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Unmodified bundled hearth skill + retired hearth-setup + unrelated skill in codex.
+	bundledContent := skills.Hearth + "\n" + skills.Marker + "\n"
+	codexHearth := filepath.Join(codexSkills, "hearth", "SKILL.md")
+	codexRetired := filepath.Join(codexSkills, "hearth-setup", "SKILL.md")
+	codexOther := filepath.Join(codexSkills, "my-skill", "SKILL.md")
+	writeFile(codexHearth, bundledContent)
+	writeFile(codexRetired, "# Hearth setup\n"+skills.Marker+"\n")
+	writeFile(codexOther, "# My own skill\n")
+
+	// 2. User-modified hearth skill in claude (body edited while marker remains).
+	claudeModified := filepath.Join(claudeSkills, "hearth", "SKILL.md")
+	writeFile(claudeModified, "# My customized hearth skill\n"+skills.Marker+"\n")
+
+	// 3. Symlinked hearth skill directory in agy.
+	externalSkillDir := filepath.Join(t.TempDir(), "external-hearth")
+	writeFile(filepath.Join(externalSkillDir, "SKILL.md"), bundledContent)
+	if err := os.MkdirAll(agySkills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	agySymlinkDir := filepath.Join(agySkills, "hearth")
+	if err := os.Symlink(externalSkillDir, agySymlinkDir); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Symlinked SKILL.md file in comate.
+	externalSkillFile := filepath.Join(t.TempDir(), "external-SKILL.md")
+	writeFile(externalSkillFile, bundledContent)
+	comateHearthDir := filepath.Join(comateSkills, "hearth")
+	if err := os.MkdirAll(comateHearthDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	comateSymlinkFile := filepath.Join(comateHearthDir, "SKILL.md")
+	if err := os.Symlink(externalSkillFile, comateSymlinkFile); err != nil {
+		t.Fatal(err)
+	}
+
+	f.env.skillTargets = func() map[string]string {
+		return map[string]string{
+			"codex":  codexSkills,
+			"claude": claudeSkills,
+			"agy":    agySkills,
+			"comate": comateSkills,
+		}
+	}
+
+	// Step A: Dry-run reports MCP and bundled skill removals without mutating anything.
+	var dryBuf bytes.Buffer
+	dryCmd := &cobra.Command{}
+	dryCmd.SetOut(&dryBuf)
+	if err := runUninstallWithEnv(dryCmd, uninstallOptions{DryRun: true}, f.env); err != nil {
+		t.Fatalf("dry-run failed: %v", err)
+	}
+	dryOut := dryBuf.String()
+	for _, want := range []string{
+		`would remove MCP server "hearth" from codex`,
+		`would remove MCP server "hearth" from ducx`,
+		`would remove MCP server "hearth" from claude`,
+		`would remove MCP server "hearth" from agy (` + agyCfg + `)`,
+		"would remove bundled skill " + codexHearth,
+		"would remove bundled skill " + codexRetired,
+		"kept skill " + claudeModified,
+		"kept skill " + agySymlinkDir,
+		"kept skill " + comateSymlinkFile,
+	} {
+		if !strings.Contains(dryOut, want) {
+			t.Errorf("dry-run missing %q;\ngot:\n%s", want, dryOut)
+		}
+	}
+	// Verify dry-run never ran `mcp remove` and never modified AGY config or skills.
+	if b, _ := os.ReadFile(mcpLog); strings.Contains(string(b), "remove") {
+		t.Errorf("dry-run invoked mcp remove: %s", string(b))
+	}
+	if b, _ := os.ReadFile(agyCfg); string(b) != agyOrig {
+		t.Errorf("dry-run modified agy mcp_config.json")
+	}
+	if _, err := os.Stat(codexHearth); err != nil {
+		t.Errorf("dry-run removed bundled skill: %v", err)
+	}
+
+	// Step B: Actual uninstall removes only hearth MCP registrations and unmodified bundled skills.
+	_ = os.Remove(mcpLog)
+	var runBuf bytes.Buffer
+	runCmd := &cobra.Command{}
+	runCmd.SetOut(&runBuf)
+	if err := runUninstallWithEnv(runCmd, uninstallOptions{Yes: true}, f.env); err != nil {
+		t.Fatalf("uninstall failed: %v\n%s", err, runBuf.String())
+	}
+
+	// Check CLI MCP remove calls.
+	logBytes, err := os.ReadFile(mcpLog)
+	if err != nil {
+		t.Fatalf("read mcp log: %v", err)
+	}
+	logStr := string(logBytes)
+	for _, want := range []string{
+		"codex mcp remove hearth",
+		"ducx mcp remove hearth",
+		"claude mcp remove hearth --scope user",
+	} {
+		if !strings.Contains(logStr, want) {
+			t.Errorf("mcp log missing %q;\ngot:\n%s", want, logStr)
+		}
+	}
+
+	// Check AGY mcp_config.json: hearth removed, github & theme & perm preserved.
+	var doc map[string]any
+	agyAfter, err := os.ReadFile(agyCfg)
+	if err != nil {
+		t.Fatalf("read agy config: %v", err)
+	}
+	if err := json.Unmarshal(agyAfter, &doc); err != nil {
+		t.Fatalf("parse updated agy config: %v", err)
+	}
+	servers, _ := doc["mcpServers"].(map[string]any)
+	if _, hasHearth := servers["hearth"]; hasHearth {
+		t.Errorf("hearth still present in agy mcp_config.json: %s", string(agyAfter))
+	}
+	if _, hasGitHub := servers["github"]; !hasGitHub {
+		t.Errorf("unrelated github server removed from agy mcp_config.json: %s", string(agyAfter))
+	}
+	if doc["theme"] != "dark" {
+		t.Errorf("unrelated top-level field lost: %v", doc)
+	}
+	if fi, err := os.Stat(agyCfg); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("agy mcp_config.json perm = %v (err=%v), want 0600", fi.Mode().Perm(), err)
+	}
+
+	// Check skills: unmodified bundled + retired removed; modified, symlinked, and unrelated kept!
+	for _, gone := range []string{codexHearth, filepath.Dir(codexHearth), codexRetired, filepath.Dir(codexRetired)} {
+		if _, err := os.Lstat(gone); !os.IsNotExist(err) {
+			t.Errorf("%s should be removed: %v", gone, err)
+		}
+	}
+	for _, kept := range []string{
+		codexOther,
+		claudeModified,
+		agySymlinkDir,
+		filepath.Join(externalSkillDir, "SKILL.md"),
+		comateSymlinkFile,
+		externalSkillFile,
+	} {
+		if _, err := os.Lstat(kept); err != nil {
+			t.Errorf("protected skill path %s was removed: %v", kept, err)
+		}
+	}
+}
+
+func TestUninstallSymlinkedZshrcIdentityAndPathLine(t *testing.T) {
+	f := newUninstallFixture(t)
+
+	// Replace ~/.zshrc with an in-home symlink containing BOTH an identity RC
+	// block AND an installer PATH line.
+	_ = os.Remove(f.rcZsh)
+	dotfiles := filepath.Join(f.userHome, "dotfiles")
+	if err := os.MkdirAll(dotfiles, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(f.hearthHome, "shell", "identity.sh")
+	idBlock := "# >>> hearth env " + script + " (managed by hearth; disable with `hearth daemon rc off`) >>>\n" +
+		"[ -f '" + script + "' ] && . '" + script + "'\n" +
+		"# <<< hearth env " + script + " <<<\n"
+	pathLine := "case \":$PATH:\" in *\":$HOME/.local/bin:\"*) ;; *) export PATH=\"$HOME/.local/bin:$PATH\" ;; esac  # added by the hearth installer\n"
+	dotZsh := filepath.Join(dotfiles, "zshrc")
+	if err := os.WriteFile(dotZsh, []byte("export BEFORE=1\n"+idBlock+"\n"+pathLine+"export AFTER=2\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(dotZsh, f.rcZsh); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+	if err := runUninstallWithEnv(cmd, uninstallOptions{Yes: true}, f.env); err != nil {
+		t.Fatalf("uninstall failed: %v\n%s", err, buf.String())
+	}
+
+	// Symlink preserved, permissions preserved, both Hearth additions removed, user lines kept.
+	if fi, err := os.Lstat(f.rcZsh); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("~/.zshrc symlink not preserved: err=%v fi=%v", err, fi)
+	}
+	if fi, err := os.Stat(dotZsh); err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("dotfiles/zshrc perm = %v (err=%v), want 0640", fi.Mode().Perm(), err)
+	}
+	b, err := os.ReadFile(dotZsh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b); got != "export BEFORE=1\nexport AFTER=2\n" {
+		t.Errorf("dotfiles/zshrc = %q, want %q", got, "export BEFORE=1\nexport AFTER=2\n")
+	}
+}
+
+func TestUninstallDryRunKeepDataReportsActiveSSHD(t *testing.T) {
+	f := newUninstallFixture(t)
+	sshStatePath := filepath.Join(f.hearthHome, "ssh", "state.json")
+	if err := os.MkdirAll(filepath.Dir(sshStatePath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(sshStatePath, []byte(`{"joint":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	cmd := &cobra.Command{}
+	cmd.SetOut(&buf)
+	if err := runUninstallWithEnv(cmd, uninstallOptions{DryRun: true, KeepData: true}, f.env); err != nil {
+		t.Fatalf("dry-run keep-data failed: %v", err)
+	}
+	out := buf.String()
+	for _, want := range []string{
+		"would stop hearth sshd and remove its authorized_keys block",
+		"would keep local Hearth data and configuration in " + f.hearthHome,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry-run keep-data output missing %q;\ngot:\n%s", want, out)
+		}
+	}
+	if b, err := os.ReadFile(sshStatePath); err != nil || string(b) != `{"joint":true}` {
+		t.Errorf("dry-run mutated ssh state: err=%v content=%q", err, string(b))
 	}
 }
