@@ -158,16 +158,13 @@ struct MySettingsPage: View {
                 accessibilityTitle: "常驻筛选"
             )
             Spacer()
-            Menu {
+            MenuPill(title: "快速选择", systemImage: "wand.and.stars") {
                 Button("最常用 5 个") { set(Set(skills.prefix(5).map(\.name))) }
                 Button("最常用 10 个") { set(Set(skills.prefix(10).map(\.name))) }
                 Divider()
                 Button("全部常驻") { set(Set(skills.map(\.name))) }
                 Button("全部取消") { set([]) }
-            } label: {
-                Label("快速选择", systemImage: "wand.and.stars")
             }
-            .menuStyle(.borderlessButton).fixedSize()
         }
         .controlSize(.small)
     }

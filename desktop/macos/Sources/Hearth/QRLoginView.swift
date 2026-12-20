@@ -35,6 +35,8 @@ public enum QRLoginPhase: Equatable {
     case idle
     case loading
     case qrReady(authorizeURL: URL, expiresAt: Date)
+    /// Phone scanned the QR code and is awaiting confirmation on mobile.
+    case qrScanned(expiresAt: Date, accountHint: String?, message: String?)
     case needPassword(email: String, errorMessage: String?, retriesLeft: Int?)
     case confirmVaultReset(email: String, errorMessage: String?)
     case passwordForm(errorMessage: String?, retriesLeft: Int?)
@@ -141,6 +143,7 @@ public final class QRLoginController: ObservableObject {
     private init(
         previewPhase: QRLoginPhase,
         mode: QRLoginMode,
+        authorizeURL: String? = nil,
         qrURL: String?,
         remainingSeconds: Int,
         submitting: Bool = false,
@@ -152,8 +155,10 @@ public final class QRLoginController: ObservableObject {
         self.remainingSeconds = remainingSeconds
         self.submittingPassword = submitting
         self.isResettingVault = resetting
+        if let auth = authorizeURL ?? qrURL {
+            self.authorizeURL = URL(string: auth)
+        }
         if let qrURL {
-            self.authorizeURL = URL(string: qrURL)
             self.qrImage = QRCodeGenerator.makeImage(from: qrURL)
         }
     }
@@ -323,7 +328,13 @@ public final class QRLoginController: ObservableObject {
     public func suspendIfSafe() {
         guard !isPreview else { return }
         if submittingPassword || isResettingVault || awaitingBrowserCallback { return }
-        if case .succeeded = phase { return }
+        switch phase {
+        case .qrScanned, .succeeded:
+            // Keep polling alive if MenuBarExtra popover briefly loses focus while user taps Confirm on phone.
+            return
+        default:
+            break
+        }
         teardownProcess()
         authorizeURL = nil
         remainingSeconds = 0
@@ -344,25 +355,49 @@ public final class QRLoginController: ObservableObject {
 
     public static func previewQR(
         url: String = "https://aigate.example.com/oauth2/authorize?client_id=hearth-desktop&state=preview-8f2a9c4d1e7b&redirect_uri=http%3A%2F%2F127.0.0.1%3A41820%2Fcallback",
+        qrURL: String = "https://hearth.example.com/q/8f2a9c4d",
         remainingSeconds: Int = 278
     ) -> QRLoginController {
         let parsed = URL(string: url) ?? URL(string: "https://aigate.example.com/oauth2/authorize")!
         return QRLoginController(
             previewPhase: .qrReady(authorizeURL: parsed, expiresAt: Date().addingTimeInterval(TimeInterval(remainingSeconds))),
             mode: .qr,
-            qrURL: url,
+            authorizeURL: url,
+            qrURL: qrURL,
+            remainingSeconds: remainingSeconds
+        )
+    }
+
+    public static func previewScanned(
+        url: String = "https://aigate.example.com/oauth2/authorize?client_id=hearth-desktop&state=preview-scanned-9c4d1e7b",
+        qrURL: String = "https://hearth.example.com/q/8f2a9c4d",
+        accountHint: String? = nil,
+        message: String? = nil,
+        remainingSeconds: Int = 240
+    ) -> QRLoginController {
+        QRLoginController(
+            previewPhase: .qrScanned(
+                expiresAt: Date().addingTimeInterval(TimeInterval(remainingSeconds)),
+                accountHint: accountHint,
+                message: message
+            ),
+            mode: .qr,
+            authorizeURL: url,
+            qrURL: qrURL,
             remainingSeconds: remainingSeconds
         )
     }
 
     public static func previewExpired(
         url: String = "https://aigate.example.com/oauth2/authorize?client_id=hearth-desktop&state=preview-expired-9c4d1e7b",
+        qrURL: String = "https://hearth.example.com/q/8f2a9c4d",
         message: String = "二维码已过期"
     ) -> QRLoginController {
         QRLoginController(
             previewPhase: .expired(message: message),
             mode: .qr,
-            qrURL: url,
+            authorizeURL: url,
+            qrURL: qrURL,
             remainingSeconds: 0
         )
     }
@@ -422,6 +457,7 @@ public final class QRLoginController: ObservableObject {
 
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: bin)
+        proc.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
         proc.arguments = arguments
         proc.environment = Actions.silentLoginEnvironment(forBinary: bin)
 
@@ -552,8 +588,10 @@ public final class QRLoginController: ObservableObject {
         let type: String?
         let event: String?
         let authorize_url: String?
+        let qr_url: String?
         let expires_in: Int?
         let email: String?
+        let display_name: String?
         let message: String?
         let retries_left: Int?
         let server: String?
@@ -574,18 +612,41 @@ public final class QRLoginController: ObservableObject {
 
         switch event.kind {
         case "qr":
-            guard let rawURL = event.authorize_url?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawURL.isEmpty,
-                  let url = URL(string: rawURL) else {
+            guard let rawAuthURL = event.authorize_url?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !rawAuthURL.isEmpty,
+                  let url = URL(string: rawAuthURL) else {
                 return
             }
+            let trimmedQR = event.qr_url?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let qrPayload = (trimmedQR?.isEmpty == false) ? trimmedQR! : rawAuthURL
             let expiresIn = max(1, event.expires_in ?? 300)
             let expiresAt = Date().addingTimeInterval(TimeInterval(expiresIn))
             authorizeURL = url
-            qrImage = QRCodeGenerator.makeImage(from: rawURL)
+            qrImage = QRCodeGenerator.makeImage(from: qrPayload)
             remainingSeconds = expiresIn
             phase = .qrReady(authorizeURL: url, expiresAt: expiresAt)
             startCountdown(until: expiresAt, sessionID: id)
+
+        case "scanned", "qr_scanned":
+            let expiresAt: Date
+            if let expiresIn = event.expires_in, expiresIn > 0 {
+                expiresAt = Date().addingTimeInterval(TimeInterval(expiresIn))
+                remainingSeconds = expiresIn
+                startCountdown(until: expiresAt, sessionID: id)
+            } else if case .qrReady(_, let existing) = phase {
+                expiresAt = existing
+            } else if case .qrScanned(let existing, _, _) = phase {
+                expiresAt = existing
+            } else {
+                let fallback = max(1, remainingSeconds > 0 ? remainingSeconds : 180)
+                expiresAt = Date().addingTimeInterval(TimeInterval(fallback))
+                remainingSeconds = fallback
+                startCountdown(until: expiresAt, sessionID: id)
+            }
+            let accountHint = cleanMessage(event.email) ?? cleanMessage(event.display_name)
+            let message = cleanMessage(event.message)
+            phase = .qrScanned(expiresAt: expiresAt, accountHint: accountHint, message: message)
+            Toasts.announce("已扫码，请在手机完成确认")
 
         case "need_password":
             awaitingBrowserCallback = false
@@ -657,7 +718,7 @@ public final class QRLoginController: ObservableObject {
             let msg = cleanMessage(event.message) ?? defaultErrorMessage(for: code)
             if mode == .password {
                 phase = .passwordForm(errorMessage: msg, retriesLeft: nil)
-            } else if code == "expired" {
+            } else if code == "expired" || code == "cancelled" || code == "canceled" || code == "rejected" {
                 phase = .expired(message: msg)
             } else {
                 phase = .error(code: code, message: msg)
@@ -696,6 +757,11 @@ public final class QRLoginController: ObservableObject {
             isResettingVault = false
             let msg = cleanStderr(stderr) ?? "重置加密库已中断，请刷新二维码重试"
             phase = .error(code: "auth", message: msg)
+        case .qrScanned:
+            submittingPassword = false
+            isResettingVault = false
+            let msg = cleanStderr(stderr) ?? "手机确认已中断，请重新扫码"
+            phase = .error(code: "process", message: msg)
         case .idle, .loading, .qrReady:
             submittingPassword = false
             isResettingVault = false
@@ -709,7 +775,10 @@ public final class QRLoginController: ObservableObject {
         countdownTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.sessionID == id else { return }
-                guard case .qrReady = self.phase else {
+                switch self.phase {
+                case .qrReady, .qrScanned:
+                    break
+                default:
                     self.countdownTimer?.invalidate()
                     self.countdownTimer = nil
                     return
@@ -749,6 +818,7 @@ public final class QRLoginController: ObservableObject {
     private func defaultErrorMessage(for code: String) -> String {
         switch code {
         case "expired": return "二维码已过期"
+        case "cancelled", "canceled", "rejected": return "已在手机端取消登录"
         case "network": return "网络连接异常"
         case "auth": return "认证失败，请重试"
         default: return "登录出错，请重试"
@@ -852,7 +922,7 @@ public struct QRLoginView: View {
         ZStack(alignment: .topTrailing) {
             VStack(spacing: 0) {
                 switch controller.phase {
-                case .idle, .loading, .qrReady, .expired, .error:
+                case .idle, .loading, .qrReady, .qrScanned, .expired, .error:
                     qrSection
                         .transition(.opacity)
                 case .needPassword(let accountEmail, let errorMessage, let retriesLeft):
@@ -917,7 +987,7 @@ public struct QRLoginView: View {
 
     private var phaseTransitionKey: String {
         switch controller.phase {
-        case .idle, .loading, .qrReady, .expired, .error: return "qr"
+        case .idle, .loading, .qrReady, .qrScanned, .expired, .error: return "qr"
         case .needPassword: return "vault"
         case .confirmVaultReset: return "vault-reset"
         case .passwordForm: return "password"
@@ -953,11 +1023,19 @@ public struct QRLoginView: View {
             qrStatusLine
                 .frame(height: 36)
 
-            SubtleLinkButton(
-                title: "在浏览器打开",
-                disabled: !canOpenInBrowser
-            ) {
-                controller.openAuthorizeURLInBrowser()
+            if case .qrScanned = controller.phase {
+                SubtleLinkButton(title: "↺ 重新扫码") {
+                    controller.refreshQR()
+                }
+                .accessibilityLabel("重新扫码")
+                .help("若在手机端取消了登录，点击刷新新的二维码")
+            } else {
+                SubtleLinkButton(
+                    title: "在浏览器打开",
+                    disabled: !canOpenInBrowser
+                ) {
+                    controller.openAuthorizeURLInBrowser()
+                }
             }
         }
     }
@@ -988,6 +1066,13 @@ public struct QRLoginView: View {
                 } else {
                     qrLoadingSkeleton
                 }
+            case .qrScanned(_, let accountHint, let message):
+                dimmedQRBackdrop
+                QRScannedOverlay(
+                    accountHint: accountHint,
+                    subtitle: message ?? "请在手机完成确认"
+                )
+                .transition(.opacity.combined(with: .scale(scale: 0.96)))
             case .expired(let message):
                 dimmedQRBackdrop
                 qrRefreshOverlay(message: message, isExpired: true)
@@ -1127,11 +1212,39 @@ public struct QRLoginView: View {
                             .monospacedDigit()
                     }
                     .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Theme.warn)
+                    .foregroundStyle(Theme.warnText)
                     .transition(.opacity)
                 } else {
                     Text(" ")
                         .font(.system(size: 11.5))
+                }
+            case .qrScanned:
+                if controller.remainingSeconds > 0 && controller.remainingSeconds <= 60 {
+                    HStack(spacing: 4) {
+                        Image(systemName: "clock")
+                            .font(.system(size: 10.5, weight: .medium))
+                        Text("请在 \(controller.remainingSeconds) 秒内于手机确认")
+                            .monospacedDigit()
+                    }
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(Theme.warnText)
+                    .transition(.opacity)
+                } else {
+                    HStack(spacing: 6) {
+                        if !Snapshot.active {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .scaleEffect(0.85)
+                        } else {
+                            Image(systemName: "iphone.radiowaves.left.and.right")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Theme.okText)
+                        }
+                        Text("等待手机端确认…")
+                    }
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .transition(.opacity)
                 }
             case .expired, .error:
                 Text("刷新后请使用如流重新扫码")
@@ -1549,6 +1662,88 @@ public struct QRLoginView: View {
 }
 
 // MARK: - Bespoke Minimal Controls
+
+private struct QRScannedOverlay: View {
+    var accountHint: String?
+    var subtitle: String
+
+    @State private var pulsing = false
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var animatePulse: Bool { !reduceMotion && !Snapshot.active }
+
+    var body: some View {
+        ZStack {
+            if !reduceTransparency && !Snapshot.active {
+                Rectangle().fill(.ultraThinMaterial)
+            }
+            Rectangle()
+                .fill(
+                    colorScheme == .dark
+                        ? Color(red: 0.13, green: 0.135, blue: 0.145).opacity(reduceTransparency || Snapshot.active ? 0.94 : 0.85)
+                        : Color.white.opacity(reduceTransparency || Snapshot.active ? 0.94 : 0.82)
+                )
+
+            VStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(Theme.ok.opacity(animatePulse ? (pulsing ? 0.0 : 0.28) : 0.16))
+                        .frame(width: 44, height: 44)
+                        .scaleEffect(animatePulse ? (pulsing ? 1.48 : 1.0) : 1.24)
+
+                    Circle()
+                        .fill(Theme.ok.opacity(0.14))
+                        .frame(width: 52, height: 52)
+
+                    Circle()
+                        .fill(Theme.ok)
+                        .frame(width: 42, height: 42)
+                        .overlay(
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 19, weight: .bold))
+                                .foregroundStyle(.white)
+                        )
+                        .shadow(color: Theme.ok.opacity(0.30), radius: 8, y: 3)
+                }
+                .frame(width: 64, height: 64)
+                .onAppear {
+                    guard animatePulse else { return }
+                    withAnimation(.easeOut(duration: 1.65).repeatForever(autoreverses: false)) {
+                        pulsing = true
+                    }
+                }
+                .onDisappear { pulsing = false }
+
+                VStack(spacing: 4) {
+                    Text("已扫码")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.95) : Color.black.opacity(0.88))
+
+                    Text(subtitle)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(colorScheme == .dark ? Color.white.opacity(0.72) : Color.black.opacity(0.62))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 14)
+
+                    if let accountHint, !accountHint.isEmpty {
+                        Text(accountHint)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.okText)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .padding(.top, 1)
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("已扫码，\(subtitle)")
+    }
+}
 
 private struct RefreshPillButton: View {
     let title: String

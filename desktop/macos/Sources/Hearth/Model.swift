@@ -218,9 +218,11 @@ enum HearthCLI {
             DispatchQueue.global(qos: .userInitiated).async {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: bin)
+                p.currentDirectoryURL = FileManager.default.homeDirectoryForCurrentUser
                 p.arguments = args
                 var env = ProcessInfo.processInfo.environment
                 if probeRoutes { env["HEARTH_PROBE_SSH_ROUTES"] = "1" }
+                env["HEARTH_NO_WORKSPACE_DISCOVERY"] = "1"
                 env["PATH"] = (env["PATH"] ?? "/usr/bin:/bin") + ":" + (bin as NSString).deletingLastPathComponent
                 env["NO_COLOR"] = "1"
                 p.environment = env

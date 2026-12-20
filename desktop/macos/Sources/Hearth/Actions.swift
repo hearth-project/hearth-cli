@@ -28,6 +28,7 @@ enum Actions {
         if !currentPath.split(separator: ":").contains(Substring(binDir)) {
             env["PATH"] = currentPath + ":" + binDir
         }
+        env["HEARTH_NO_WORKSPACE_DISCOVERY"] = "1"
         env["NO_COLOR"] = "1"
         return env
     }

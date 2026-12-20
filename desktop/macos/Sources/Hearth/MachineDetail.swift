@@ -167,13 +167,12 @@ struct MachineDetail: View {
                     Button("移除机器…", role: .destructive, action: remove)
                         .modifier(SecondaryButton())
                 }
-                Menu {
+                OverflowMenuButton(accessibilityLabel: "更多机器操作", size: 28) {
                     Button("复制机器名") { copy(machine.host, message: "已复制机器名") }
                     if !machine.isThis && machine.online {
                         Button("复制 SSH 命令") { copy("ssh " + machine.host, message: "已复制 SSH 命令") }
                     }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("更多操作")
+                }
             }
         }
         .padding(.trailing, 24)

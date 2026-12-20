@@ -208,13 +208,22 @@ struct AdminUsersPage: View {
                 Text("配额 " + AdminFmt.quota(u.quota_bytes) + (u.quota_source == "default" ? "（默认）" : ""))
                     .font(.system(size: 10)).foregroundStyle(.tertiary)
             }
-            Menu {
+            OverflowMenuButton(accessibilityLabel: "用户 \(u.email) 操作", size: 28) {
                 Button("查看设备…") { devicesOf = u }
                 Divider()
                 Menu("配额") {
-                    Button("使用默认") { quota(u, -1) }
-                    Button("不限") { quota(u, 0) }
-                    ForEach([5, 10, 50, 100], id: \.self) { g in Button("\(g) GiB") { quota(u, Int64(g) << 30) } }
+                    Picker("", selection: Binding<Int64>(
+                        get: { u.quota_source == "default" ? -1 : (u.quota_bytes ?? 0) },
+                        set: { quota(u, $0) }
+                    )) {
+                        Text("使用默认").tag(Int64(-1))
+                        Text("不限").tag(Int64(0))
+                        ForEach([5, 10, 50, 100], id: \.self) { g in
+                            Text("\(g) GiB").tag(Int64(g) << 30)
+                        }
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
                 }
                 Button(u.admin == true ? "取消管理员" : "设为管理员") {
                     Task { await store.call("POST", path + "/admin", ["admin": u.admin != true], done: "已更新 \(u.email)") }
@@ -225,10 +234,7 @@ struct AdminUsersPage: View {
                 Button("下线全部设备…") { pendingRevoke = u }
                 Divider()
                 Button("删除用户…", role: .destructive) { pendingDelete = u }
-            } label: {
-                Image(systemName: "ellipsis.circle").font(.system(size: 15)).foregroundStyle(.secondary)
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 24)
         }
         .padding(.vertical, 4)
     }
