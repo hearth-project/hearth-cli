@@ -2,6 +2,31 @@
 
 ## Unreleased
 
+## 0.3.0 — 2026-12-20
+
+### Passwordless EAC / Ruliu QR Login & Multi-Device Vault
+
+- **Direct EAC OAuth2.0 / OIDC & ApiGo authentication**: Added direct EAC OAuth2.0/OIDC login (`aigate.env`, HTTP bootstrap callback on `--bootstrap-addr`) with ApiGo compatibility and AIGate QR account provisioning.
+- **Short QR relay URL, scanned state & mobile callback**: Added short QR relay URLs (`/v1/auth/aigate/go/{id}`), real-time `scanned` state feedback, and a dark-mode-aware mobile completion card.
+- **Native macOS QR login & silent stdio protocol**: Added a minimalist native macOS QR login card powered by the silent `hearth login --ui-stdio` JSON protocol, with `server-url`/`ca.pem` fallback and refactored login-to-console window lifecycle management.
+- **Multi-device E2EE vault auto-enrollment & recovery**: Automatically pre-enrolls legacy password accounts into the AIGate identity vault in the background daemon, retries master password unlock seamlessly, and supports a forgotten-password vault reset flow (`RESET-VAULT`) with inline macOS UI fallback.
+
+### macOS Menu Bar App
+
+- **Redesigned popover & unified controls**: Redesigned the high-contrast Light/Dark menu bar popover with compact machine cards, hover SSH actions, action-first drawers, and unified `DropdownControls` across console pages, alongside Ember theme, accessibility, hit-testing, and deep-linking polish.
+- **Offline mode & deterministic CI snapshot gate**: Added first-class offline mode backed by an atomic non-secret persistent cache and non-blocking stale banners, verified by 55 deterministic Light/Dark CI snapshots (`verify-snapshots.py`).
+- **Duplicate bundle deduplication & macOS TCC hardening**: Prevented duplicate `Hearth.app` entries in Spotlight and LaunchServices (`lsregister -u`, `.metadata_never_index`, rollback backup) and eliminated macOS TCC permission prompts (`Process.currentDirectoryURL = $HOME`, `HEARTH_NO_WORKSPACE_DISCOVERY=1`, configurable codesign identity, and Go `darwin` protected-folder/symlink guards).
+
+### Install, Setup & Uninstall Flows
+
+- **Hardened install & first-use flows**: Added macOS zsh PATH persistence (`~/.zshrc`/`~/.zprofile`) with deduplication, shared-workspace account confirmation with passwordless one-time setup, non-TTY piped identity selection, and `hearth device revoke --yes` safety confirmation.
+- **Resumable setup tracking**: Persisted setup progress in `setup.json` with stage checks and surfaced incomplete setups in `hearth onboard status` and `hearth status`.
+- **Unified `hearth uninstall`**: Added `hearth uninstall` (`--yes`, `--dry-run`, `--keep-data`) for safe, thorough cleanup of PATH entries, MCP registrations, skills, `Hearth.app`, and binaries.
+
+### Lifecycle & Maintenance
+
+- **Offline device expiration & polish**: Automatically expire offline devices after 24 hours, fixed macOS machine tags editing and menu scrolling with updated documentation, and updated Go dependencies.
+
 ## 0.2.1 — 2026-12-12
 
 ### CLI, Setup & Updates
