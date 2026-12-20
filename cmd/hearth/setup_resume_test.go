@@ -404,3 +404,336 @@ func TestOnboardStatusNotLoggedInWithFailedLoginSetup(t *testing.T) {
 		t.Fatalf("hearth status missing setup line when not logged in:\n%s", statusOut)
 	}
 }
+
+func TestSetupResumeCommandQuotingAndSharedWorkspace(t *testing.T) {
+	cases := []struct {
+		name   string
+		ws     string
+		server string
+		email  string
+		want   string
+	}{
+		{
+			name: "empty server and workspace",
+			want: "hearth setup",
+		},
+		{
+			name:   "trailing slash trimmed",
+			server: "https://hearth.example.com/",
+			want:   "hearth setup --server https://hearth.example.com",
+		},
+		{
+			name:   "workspace with spaces",
+			ws:     "/work/my project",
+			server: "https://hearth.example.com",
+			want:   "cd '/work/my project' && hearth setup --server https://hearth.example.com",
+		},
+		{
+			name:   "workspace with single quote",
+			ws:     "/work/bob's dir",
+			server: "https://hearth.example.com",
+			want:   `cd '/work/bob'\''s dir' && hearth setup --server https://hearth.example.com`,
+		},
+		{
+			name:   "metacharacters in server and email",
+			ws:     "/work/team$1",
+			server: "https://h.example.com/?a=1&b=2",
+			email:  "a$b@example.com",
+			want:   "cd '/work/team$1' && hearth setup --server 'https://h.example.com/?a=1&b=2' --email 'a$b@example.com'",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := setupResumeCommand(tc.ws, tc.server, tc.email); got != tc.want {
+				t.Fatalf("setupResumeCommand(%q, %q, %q) = %q, want %q", tc.ws, tc.server, tc.email, got, tc.want)
+			}
+		})
+	}
+
+	// Shared multi-user workspace home includes --email; single-user workspace omits it.
+	ws := t.TempDir()
+	singleHome := filepath.Join(ws, ".hearth")
+	if got := setupResumeCommandForHome(singleHome, ws, "https://h.example.com", "alice@example.com"); got != "cd "+shellWord(ws)+" && hearth setup --server https://h.example.com" {
+		t.Fatalf("single-user workspace cmd = %q", got)
+	}
+	sharedHome := filepath.Join(ws, ".hearth", "users", "sam@example.com")
+	wantShared := "cd " + shellWord(ws) + " && hearth setup --server https://h.example.com --email sam@example.com"
+	if got := setupResumeCommandForHome(sharedHome, ws, "https://h.example.com", "sam@example.com"); got != wantShared {
+		t.Fatalf("shared-user workspace cmd = %q, want %q", got, wantShared)
+	}
+}
+
+func TestSetupSwitchAndDifferentServerDoNotResumeStaleState(t *testing.T) {
+	_, home := isolateSetupEnv(t)
+
+	srv1, err := server.New(server.Config{DataDir: t.TempDir(), Registration: "open", AuthPerMin: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts1 := httptest.NewServer(srv1)
+	defer ts1.Close()
+
+	srv2, err := server.New(server.Config{DataDir: t.TempDir(), Registration: "open", AuthPerMin: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts2 := httptest.NewServer(srv2)
+	defer ts2.Close()
+
+	const pass = "correct-horse-battery-staple"
+	if _, err := client.Register(home, ts1.URL, "alice@example.com", []byte(pass), ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg1, err := client.Login(home, ts1.URL, "alice@example.com", []byte(pass), "host-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed an incomplete setup.json from srv1 with post-login stages marked done.
+	stale := &client.SetupState{Server: ts1.URL, Email: "alice@example.com", DeviceID: cfg1.DeviceID, Home: home}
+	for _, s := range []string{client.SetupStageLogin, client.SetupStageNamed, client.SetupStageWorkspace, client.SetupStageLibrary, client.SetupStageMCP, client.SetupStageSSH} {
+		if err := stale.MarkDone(home, s, "srv1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := stale.MarkFailed(home, client.SetupStageDaemon, errors.New("srv1 daemon failed")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register bob on srv2 and run `hearth setup --switch` against srv2.
+	if _, err := client.Register(home, ts2.URL, "bob@example.com", []byte(pass), ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HEARTH_PASSWORD", pass)
+	prevStartDaemon := startSetupDaemon
+	t.Cleanup(func() { startSetupDaemon = prevStartDaemon })
+	startSetupDaemon = func() error { return nil }
+
+	out, err := captureStdout(t, func() error {
+		cmd := setupCmd()
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		cmd.SetArgs([]string{"--server", ts2.URL, "--email", "bob@example.com", "--switch", "--no-app"})
+		return cmd.Execute()
+	})
+	if err != nil {
+		t.Fatalf("switch setup failed: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "resuming from") {
+		t.Fatalf("switch setup should not resume stale srv1 state:\n%s", out)
+	}
+	cfg2, err := client.LoadConfig(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := client.LoadSetupState(home)
+	if st == nil || !st.IsComplete() || st.Server != ts2.URL || st.Email != "bob@example.com" || st.DeviceID != cfg2.DeviceID {
+		t.Fatalf("unexpected setup.json after --switch: %+v (cfg2=%+v)", st, cfg2)
+	}
+	// Post-login SSH stage must have been executed fresh (not kept from srv1).
+	if sshStage, ok := st.Stage(client.SetupStageSSH); !ok || sshStage.Note == "srv1" {
+		t.Fatalf("ssh stage reused stale srv1 state: %+v", sshStage)
+	}
+}
+
+func TestSetupAfterLogoutAndOrphanedSetupState(t *testing.T) {
+	_, home := isolateSetupEnv(t)
+
+	srv, err := server.New(server.Config{DataDir: t.TempDir(), Registration: "open", AuthPerMin: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	const email = "dana@example.com"
+	const pass = "correct-horse-battery-staple"
+	if _, err := client.Register(home, ts.URL, email, []byte(pass), ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HEARTH_PASSWORD", pass)
+
+	prevStartDaemon := startSetupDaemon
+	t.Cleanup(func() { startSetupDaemon = prevStartDaemon })
+	daemonFail := true
+	startSetupDaemon = func() error {
+		if daemonFail {
+			return errors.New("daemon down")
+		}
+		return nil
+	}
+
+	// Run 1 fails at daemon, leaving incomplete setup.json with DeviceID set.
+	if _, err := captureStdout(t, func() error {
+		cmd := setupCmd()
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		cmd.SetArgs([]string{"--server", ts.URL, "--email", email, "--no-app"})
+		return cmd.Execute()
+	}); err == nil {
+		t.Fatal("expected run 1 to fail at daemon")
+	}
+	st1 := client.LoadSetupState(home)
+	if st1 == nil || st1.DeviceID == "" {
+		t.Fatalf("expected setup.json with DeviceID after run 1, got %+v", st1)
+	}
+	oldDeviceID := st1.DeviceID
+
+	// Logout must remove setup.json.
+	if _, err := client.Logout(home); err != nil {
+		t.Fatalf("Logout: %v", err)
+	}
+	if client.LoadSetupState(home) != nil {
+		t.Fatal("Logout left stale setup.json behind")
+	}
+
+	// Even if an orphaned post-login setup.json (with oldDeviceID and ssh done)
+	// were left on disk after logout, onboard status must ignore it and a fresh
+	// setup must NOT resume or skip post-login stages.
+	orphan := &client.SetupState{Server: ts.URL, Email: email, DeviceID: oldDeviceID, Home: home}
+	for _, s := range []string{client.SetupStageLogin, client.SetupStageNamed, client.SetupStageWorkspace, client.SetupStageLibrary, client.SetupStageMCP, client.SetupStageSSH} {
+		if err := orphan.MarkDone(home, s, "stale-old-device"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := orphan.MarkFailed(home, client.SetupStageDaemon, errors.New("stale error")); err != nil {
+		t.Fatal(err)
+	}
+
+	rawJSON := runOnboardStatusCmd(t, "--json")
+	var ob onboardStatus
+	if err := json.Unmarshal([]byte(rawJSON), &ob); err != nil {
+		t.Fatal(err)
+	}
+	if ob.Setup != nil {
+		t.Fatalf("expected onboard status to ignore orphaned post-login setup.json when logged out, got %+v", ob.Setup)
+	}
+
+	daemonFail = false
+	out, err := captureStdout(t, func() error {
+		cmd := setupCmd()
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		cmd.SetArgs([]string{"--server", ts.URL, "--email", email, "--no-app"})
+		return cmd.Execute()
+	})
+	if err != nil {
+		t.Fatalf("fresh setup after logout failed: %v\n%s", err, out)
+	}
+	if strings.Contains(out, "resuming from") {
+		t.Fatalf("fresh setup after logout should not resume orphaned old device state:\n%s", out)
+	}
+	cfgNew, err := client.LoadConfig(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgNew.DeviceID == oldDeviceID {
+		t.Fatalf("expected new device after logout, still got %q", oldDeviceID)
+	}
+	stNew := client.LoadSetupState(home)
+	if stNew == nil || !stNew.IsComplete() || stNew.DeviceID != cfgNew.DeviceID {
+		t.Fatalf("unexpected setup.json after fresh setup: %+v", stNew)
+	}
+	if sshStage, ok := stNew.Stage(client.SetupStageSSH); !ok || sshStage.Note == "stale-old-device" {
+		t.Fatalf("ssh stage skipped using stale old-device progress: %+v", sshStage)
+	}
+}
+
+func TestOnboardStatusIgnoresMismatchedDeviceOrServerSetupJSON(t *testing.T) {
+	_, home := isolateSetupEnv(t)
+
+	srv, err := server.New(server.Config{DataDir: t.TempDir(), Registration: "open", AuthPerMin: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	const email = "erin@example.com"
+	const pass = "correct-horse-battery-staple"
+	if _, err := client.Register(home, ts.URL, email, []byte(pass), ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := client.Login(home, ts.URL, email, []byte(pass), "erin-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		state *client.SetupState
+	}{
+		{
+			name:  "mismatched device id",
+			state: &client.SetupState{Server: ts.URL, Email: email, DeviceID: "other-device-id", Home: home},
+		},
+		{
+			name:  "mismatched server",
+			state: &client.SetupState{Server: "https://other.example.com", Email: email, DeviceID: cfg.DeviceID, Home: home},
+		},
+		{
+			name:  "mismatched email",
+			state: &client.SetupState{Server: ts.URL, Email: "other@example.com", DeviceID: cfg.DeviceID, Home: home},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.state.MarkFailed(home, client.SetupStageDaemon, errors.New("old failure")); err != nil {
+				t.Fatal(err)
+			}
+			raw := runOnboardStatusCmd(t, "--json")
+			var st onboardStatus
+			if err := json.Unmarshal([]byte(raw), &st); err != nil {
+				t.Fatal(err)
+			}
+			if st.Setup != nil {
+				t.Fatalf("%s: expected st.Setup nil, got %+v", tc.name, st.Setup)
+			}
+			for _, n := range st.Next {
+				if n.ID == "setup-resume" {
+					t.Fatalf("%s: unexpected setup-resume step: %+v", tc.name, st.Next)
+				}
+			}
+		})
+	}
+}
+
+func TestVerifySetupReuseFailurePreservesReadySetupState(t *testing.T) {
+	_, home := isolateSetupEnv(t)
+
+	srv, err := server.New(server.Config{DataDir: t.TempDir(), Registration: "open", AuthPerMin: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	defer ts.Close()
+
+	const email = "frank@example.com"
+	const pass = "correct-horse-battery-staple"
+	if _, err := client.Register(home, ts.URL, email, []byte(pass), ""); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := client.Login(home, ts.URL, email, []byte(pass), "frank-host")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ready := &client.SetupState{Server: ts.URL, Email: email, DeviceID: cfg.DeviceID, Home: home}
+	if err := ready.MarkDone(home, client.SetupStageLogin, "signed in"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ready.MarkReady(home, "ready"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Pass an invalid/expired --token: verifySetupReuse fails before mutating local state.
+	_, err = captureStdout(t, func() error {
+		cmd := setupCmd()
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		cmd.SetArgs([]string{"--server", ts.URL, "--email", email, "--token", "invalid-token", "--no-app"})
+		return cmd.Execute()
+	})
+	if err == nil {
+		t.Fatal("expected verifySetupReuse error for invalid token")
+	}
+
+	after := client.LoadSetupState(home)
+	if after == nil || !after.IsComplete() || after.Incomplete() || !after.Ready || after.FailedStage != "" {
+		t.Fatalf("ready setup.json was overwritten on verifySetupReuse failure: %+v", after)
+	}
+}

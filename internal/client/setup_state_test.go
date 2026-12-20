@@ -271,3 +271,83 @@ func TestSetupStateFollowsMoveHomeOver(t *testing.T) {
 		t.Fatalf("expected active setup.json to win over stale replaced setup.json, got %+v", got)
 	}
 }
+
+func TestSetupStateMarkFailedClearsReady(t *testing.T) {
+	home := filepath.Join(t.TempDir(), ".hearth")
+	st := &SetupState{Server: "https://s", Email: "alice@example.com", DeviceID: "dev-1", Home: home}
+	if err := st.MarkDone(home, SetupStageLogin, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkReady(home, "ready"); err != nil {
+		t.Fatal(err)
+	}
+	if !st.IsComplete() || st.Incomplete() {
+		t.Fatalf("expected complete after MarkReady: %+v", st)
+	}
+
+	if err := st.MarkFailed(home, SetupStageDaemon, errors.New("daemon crashed")); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := LoadSetupState(home)
+	if reloaded == nil {
+		t.Fatal("LoadSetupState returned nil")
+	}
+	if reloaded.IsComplete() || !reloaded.Incomplete() || reloaded.Ready || reloaded.CompletedAt != 0 {
+		t.Fatalf("expected incomplete after MarkFailed on ready state, got %+v", reloaded)
+	}
+	if _, ok := reloaded.Stage(SetupStageReady); ok {
+		t.Fatalf("expected ready stage removed from Stages, got %+v", reloaded.Stages)
+	}
+	if reloaded.FailedStage != SetupStageDaemon || reloaded.ResumeStage() != SetupStageDaemon {
+		t.Fatalf("failed/resume = (%q, %q), want daemon", reloaded.FailedStage, reloaded.ResumeStage())
+	}
+}
+
+func TestOwnStateIgnoresPreLoginSetupJSON(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	def := DefaultHome()
+	if err := SaveConfig(def, &Config{Server: "https://s", Email: "alice@example.com", DeviceID: "dev-1"}); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := filepath.Join(t.TempDir(), "work")
+	if err := os.MkdirAll(ws, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wsHome, err := InitWorkspace(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A failed pre-login setup attempt writes setup.json without config.json.
+	preLogin := &SetupState{Server: "https://s", Email: "alice@example.com", Home: wsHome, Workspace: ws}
+	if err := preLogin.MarkFailed(wsHome, SetupStageLogin, errors.New("wrong password")); err != nil {
+		t.Fatal(err)
+	}
+	if got := OwnState(wsHome); got != "" {
+		t.Fatalf("OwnState with pre-login setup.json = %q, want empty", got)
+	}
+	if _, ok := MovableLogin(wsHome); !ok {
+		t.Fatal("MovableLogin blocked by pre-login setup.json")
+	}
+	if _, err := MoveHome(def, ws); err != nil {
+		t.Fatalf("MoveHome blocked by pre-login setup.json: %v", err)
+	}
+
+	// A post-login setup.json (even if config.json is absent) still counts as own state.
+	ws2 := filepath.Join(t.TempDir(), "work2")
+	if err := os.MkdirAll(ws2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wsHome2, err := InitWorkspace(ws2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postLogin := &SetupState{Server: "https://s", Email: "alice@example.com", DeviceID: "dev-2", Home: wsHome2, Workspace: ws2}
+	if err := postLogin.MarkDone(wsHome2, SetupStageLogin, "signed in"); err != nil {
+		t.Fatal(err)
+	}
+	if got := OwnState(wsHome2); got != SetupStateFile {
+		t.Fatalf("OwnState with post-login setup.json = %q, want %q", got, SetupStateFile)
+	}
+}

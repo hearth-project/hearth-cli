@@ -306,9 +306,23 @@ func attachSetupProgress(st *onboardStatus, home string) {
 	if ss == nil || !ss.Incomplete() {
 		return
 	}
+	if st.LoggedIn {
+		if !ss.Matches(st.Server, st.Email) {
+			return
+		}
+		cfg, err := client.LoadConfig(home)
+		if err != nil || cfg == nil {
+			return
+		}
+		if ss.DeviceID != "" && ss.DeviceID != cfg.DeviceID {
+			return
+		}
+	} else if ss.DeviceID != "" || ss.Done(client.SetupStageLogin) {
+		return
+	}
 	srv := orDefault(st.Server, orDefault(ss.Server, client.DefaultServer(home)))
 	ws := orDefault(st.Workspace, ss.Workspace)
-	resumeCmd := setupResumeCommand(ws, srv)
+	resumeCmd := setupResumeCommandForHome(home, ws, srv, orDefault(st.Email, ss.Email))
 	st.Setup = &setupProgress{
 		Incomplete:         true,
 		LastCompletedStage: ss.LastCompletedStage(),

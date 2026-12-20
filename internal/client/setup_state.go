@@ -158,7 +158,7 @@ func (s *SetupState) Done(stage string) bool {
 
 // IsComplete reports whether setup finished and reached ready.
 func (s *SetupState) IsComplete() bool {
-	if s == nil {
+	if s == nil || s.FailedStage != "" {
 		return false
 	}
 	return s.Ready || s.CompletedAt > 0 || s.Done(SetupStageReady)
@@ -280,6 +280,9 @@ func (s *SetupState) MarkFailed(home, stage string, err error) error {
 		msg = strings.TrimSpace(err.Error())
 	}
 	now := time.Now().Unix()
+	s.Stages = slices.DeleteFunc(s.Stages, func(st SetupStageState) bool {
+		return st.Name == SetupStageReady
+	})
 	s.upsertStage(SetupStageState{
 		Name:      stage,
 		Status:    SetupStatusFailed,

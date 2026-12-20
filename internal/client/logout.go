@@ -44,6 +44,9 @@ func Logout(home string) ([]string, error) {
 		errs = append(errs, err)
 	}
 	_ = removeLoginFile(home, identityVaultMarkerFile)
+	if err := removeLoginFile(home, SetupStateFile); err != nil {
+		errs = append(errs, err)
+	}
 	if cfg != nil {
 		if err := forgetKeychain(cfg.KeychainID); err != nil {
 			return status, errors.Join(append(errs, err)...)

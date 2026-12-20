@@ -29,11 +29,15 @@ func TestLogoutRevocationAndCleanup(t *testing.T) {
 	if _, err := m.UseCredentials([]string{"file"}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
+	st := &SetupState{Server: m.Cfg.Server, Email: m.Cfg.Email, DeviceID: m.Cfg.DeviceID, Home: m.Home}
+	if err := st.MarkDone(m.Home, SetupStageLogin, "signed in"); err != nil {
+		t.Fatal(err)
+	}
 	status, err := Logout(m.Home)
 	if err != nil || !strings.Contains(strings.Join(status, " "), "revoked") {
 		t.Fatal(status, err)
 	}
-	for _, f := range []string{p, filepath.Join(m.Home, "config.json"), filepath.Join(m.Home, "vault.key")} {
+	for _, f := range []string{p, filepath.Join(m.Home, "config.json"), filepath.Join(m.Home, "vault.key"), SetupStatePath(m.Home)} {
 		if _, err := os.Stat(f); !os.IsNotExist(err) {
 			t.Fatal("remains", f)
 		}

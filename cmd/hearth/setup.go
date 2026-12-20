@@ -77,7 +77,7 @@ func setupCmd() *cobra.Command {
 				return errors.New("a one-time install requires --email; copy the complete install command")
 			}
 			if email == "" && err == nil && !switchLogin && !create && invite == "" && sameServer(cfg.Server, server) {
-				if prev := client.LoadSetupState(home); prev != nil && prev.Incomplete() && prev.Matches(server, cfg.Email) {
+				if prev := client.LoadSetupState(home); setupStateResumable(prev, cfg, err, server, cfg.Email, switchLogin) {
 					email = cfg.Email
 				} else {
 					if !isTTY() || yes {
@@ -95,7 +95,7 @@ func setupCmd() *cobra.Command {
 				}
 			}
 			if email == "" && !switchLogin {
-				if prev := client.LoadSetupState(home); prev != nil && prev.Incomplete() && prev.Email != "" && prev.Matches(server, "") {
+				if prev := client.LoadSetupState(home); prev != nil && prev.Email != "" && setupStateResumable(prev, cfg, err, server, prev.Email, switchLogin) {
 					email = prev.Email
 				}
 			}
@@ -216,7 +216,7 @@ func setupCmd() *cobra.Command {
 			}
 
 			prevState := client.LoadSetupState(home)
-			resuming := prevState != nil && prevState.Incomplete() && prevState.Matches(server, email) && !switchLogin
+			resuming := setupStateResumable(prevState, cfg, err, server, email, switchLogin)
 			var state *client.SetupState
 			if resuming {
 				state = prevState
@@ -260,7 +260,7 @@ func setupCmd() *cobra.Command {
 					syncStateMeta()
 					_ = state.MarkFailed(home, stage, err)
 				}
-				out.fact("stopped", fmt.Sprintf("stage %s failed; resume with: %s", stage, setupResumeCommand(client.WorkspaceOf(home), server)))
+				out.fact("stopped", fmt.Sprintf("stage %s failed; resume with: %s", stage, setupResumeCommandForHome(home, client.WorkspaceOf(home), server, email)))
 				return err
 			}
 
@@ -276,9 +276,15 @@ func setupCmd() *cobra.Command {
 			case err == nil && sameServer(cfg.Server, server) && strings.EqualFold(cfg.Email, email):
 				if installToken != "" {
 					if err := prepareServer(server, caCert, insecure); err != nil {
+						if prevState == nil || prevState.IsComplete() {
+							return err
+						}
 						return failStage(client.SetupStageLogin, err)
 					}
 					if err := verifySetupReuse(home, home, cfg, installToken); err != nil {
+						if prevState == nil || prevState.IsComplete() {
+							return err
+						}
 						return failStage(client.SetupStageLogin, err)
 					}
 				}
@@ -287,6 +293,15 @@ func setupCmd() *cobra.Command {
 			case err == nil && !switchLogin:
 				return client.CheckSwitch(home, server, email)
 			case err == nil || errors.Is(err, client.ErrNotLoggedIn):
+				// Fresh login creates a new device identity: never carry over
+				// post-login resume state from an earlier device.
+				resuming = false
+				state = &client.SetupState{
+					Server:    strings.TrimRight(server, "/"),
+					Email:     email,
+					Home:      home,
+					Workspace: client.WorkspaceOf(home),
+				}
 				if err := prepareServer(server, caCert, insecure); err != nil {
 					return failStage(client.SetupStageLogin, err)
 				}
@@ -392,6 +407,12 @@ func setupCmd() *cobra.Command {
 				home, err = chooseSetupWorkspace(out, home, cfg, continued, false)
 				if err != nil {
 					return failStage(client.SetupStageWorkspace, err)
+				}
+				if continued != nil {
+					// A surviving workspace may have kept its old restore policy.
+					if err := client.SetOnDemand(home, !full); err != nil {
+						return failStage(client.SetupStageWorkspace, err)
+					}
 				}
 				markDone(client.SetupStageWorkspace, client.WorkspaceOf(home))
 			}
@@ -1024,16 +1045,56 @@ func rememberServerURL(home, server string) {
 	_ = os.WriteFile(filepath.Join(home, "server-url"), []byte(s+"\n"), 0o600)
 }
 
+// setupStateResumable reports whether prev is a valid incomplete setup receipt
+// for the active home and login state (same device when logged in, or pre-login
+// failure when not yet logged in).
+func setupStateResumable(prev *client.SetupState, cfg *client.Config, cfgErr error, server, email string, switchLogin bool) bool {
+	if prev == nil || !prev.Incomplete() || switchLogin || !prev.Matches(server, email) {
+		return false
+	}
+	if cfgErr == nil && cfg != nil {
+		return prev.DeviceID == "" || prev.DeviceID == cfg.DeviceID
+	}
+	return errors.Is(cfgErr, client.ErrNotLoggedIn) && !prev.Done(client.SetupStageLogin) && prev.DeviceID == ""
+}
+
+// isSharedWorkspaceHome reports whether home belongs to a multi-user shared
+// workspace where resuming needs --email to select this person's home.
+func isSharedWorkspaceHome(ws, home string) bool {
+	if ws == "" || home == "" {
+		return false
+	}
+	usersDir := filepath.Clean(filepath.Join(ws, ".hearth", "users"))
+	cleanHome := filepath.Clean(home)
+	if strings.HasPrefix(cleanHome, usersDir+string(filepath.Separator)) {
+		return true
+	}
+	return len(client.WorkspacePeople(ws)) > 1
+}
+
 // setupResumeCommand returns the exact command to resume an incomplete setup.
-func setupResumeCommand(ws, server string) string {
+// When email is non-empty (such as in a multi-user shared workspace), --email
+// is included so the command targets that user's home.
+func setupResumeCommand(ws, server, email string) string {
 	cmd := "hearth setup"
 	if s := strings.TrimRight(strings.TrimSpace(server), "/"); s != "" {
 		cmd += " --server " + shellWord(s)
+	}
+	if e := strings.TrimSpace(email); e != "" {
+		cmd += " --email " + shellWord(e)
 	}
 	if ws != "" {
 		return "cd " + shellWord(ws) + " && " + cmd
 	}
 	return cmd
+}
+
+func setupResumeCommandForHome(home, ws, server, email string) string {
+	targetEmail := ""
+	if isSharedWorkspaceHome(ws, home) {
+		targetEmail = email
+	}
+	return setupResumeCommand(ws, server, targetEmail)
 }
 
 // startSetupDaemon starts the background sync daemon during setup (overridden in unit tests).
