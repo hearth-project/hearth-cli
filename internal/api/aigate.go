@@ -24,6 +24,7 @@ type AIGateStartResponse struct {
 	NeedLoopback bool   `json:"need_loopback,omitempty"`
 	State        string `json:"state,omitempty"`
 	AuthorizeURL string `json:"authorize_url,omitempty"`
+	QRURL        string `json:"qr_url,omitempty"`
 	ExpiresIn    int    `json:"expires_in,omitempty"`
 }
 
@@ -40,6 +41,6 @@ type AIGatePollRequest struct {
 }
 
 type AIGatePollResponse struct {
-	Status string `json:"status"` // "pending" | "ready"
+	Status string `json:"status"` // "pending" | "scanned" | "ready"
 	Email  string `json:"email,omitempty"`
 }

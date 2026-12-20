@@ -108,6 +108,9 @@ func verifyLocalWorkspaceLogin(home string) (WorkspaceLogin, bool) {
 // LocalWorkspaceLogins returns verified workspace logins belonging to this host
 // across all accounts recorded in setup hints or shell rc markers.
 func LocalWorkspaceLogins() []WorkspaceLogin {
+	if paths.WorkspaceDiscoveryDisabled() {
+		return nil
+	}
 	candidates := map[string]bool{}
 	if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
 		root := filepath.Join(cacheDir, "hearth", "setup-workspaces")
@@ -122,9 +125,12 @@ func LocalWorkspaceLogins() []WorkspaceLogin {
 					if !f.Type().IsRegular() || len(f.Name()) != 64 {
 						continue
 					}
-					if b, err := os.ReadFile(filepath.Join(bdir, f.Name())); err == nil && filepath.IsAbs(strings.TrimSpace(string(b))) {
-						for _, h := range workspaceCandidateHomes(strings.TrimSpace(string(b))) {
-							candidates[h] = true
+					if b, err := os.ReadFile(filepath.Join(bdir, f.Name())); err == nil {
+						ws := strings.TrimSpace(string(b))
+						if filepath.IsAbs(ws) && !paths.ResolvesToTCCProtectedPath(ws) {
+							for _, h := range workspaceCandidateHomes(ws) {
+								candidates[h] = true
+							}
 						}
 					}
 				}
@@ -132,8 +138,11 @@ func LocalWorkspaceLogins() []WorkspaceLogin {
 		}
 	}
 	for _, h := range rcIdentityHomes() {
+		if paths.ResolvesToTCCProtectedPath(h) {
+			continue
+		}
 		candidates[h] = true
-		if ws := WorkspaceOf(h); filepath.IsAbs(ws) {
+		if ws := WorkspaceOf(h); filepath.IsAbs(ws) && !paths.ResolvesToTCCProtectedPath(ws) {
 			for _, ch := range workspaceCandidateHomes(ws) {
 				candidates[ch] = true
 			}
@@ -141,6 +150,9 @@ func LocalWorkspaceLogins() []WorkspaceLogin {
 	}
 	var matches []WorkspaceLogin
 	for home := range candidates {
+		if paths.ResolvesToTCCProtectedPath(home) {
+			continue
+		}
 		if m, ok := verifyLocalWorkspaceLogin(home); ok {
 			matches = append(matches, m)
 		}

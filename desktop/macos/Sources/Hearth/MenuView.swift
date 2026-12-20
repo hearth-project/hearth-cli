@@ -1,7 +1,7 @@
 import SwiftUI
 import os
 
-/// Calm, clean menu bar dropdown: machines at a glance, one-click sync,
+/// Calm, high-density menu bar dropdown: machines at a glance, one-click SSH & sync,
 /// quick add-machine command, and direct entry to the Hearth console.
 struct MenuView: View {
     @ObservedObject var store: MachineStore
@@ -16,13 +16,16 @@ struct MenuView: View {
     @State private var copying = false
     @State private var confirmUpdate = false
     @State private var installError: String?
-    @State private var aboutOpen = false
     @State private var checkingUpdate = false
-    @State private var aboutMenu = SideMenu()
+    @State private var hiddenHover = false
     @State private var menuWindow = MenuWindowAnchor.Reference()
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State var listHeight: CGFloat = 0
+
+    private static let outerPadding: CGFloat = 14
+    private static let popoverWidth: CGFloat = 356
 
     var body: some View {
         Group {
@@ -64,9 +67,9 @@ struct MenuView: View {
     private var authenticatedBody: some View {
         VStack(spacing: 0) {
             header
+            Rectangle().fill(Theme.popoverHairline).frame(height: 1)
             updateStatus
             content.overlay(alignment: .bottom) { noteView }
-            Divider().opacity(0.5)
             if let copyError {
                 InlineBanner(
                     tone: .error,
@@ -76,12 +79,13 @@ struct MenuView: View {
                     action: copyInstallCommand,
                     dismiss: { self.copyError = nil }
                 )
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
+                .padding(.horizontal, Self.outerPadding)
+                .padding(.bottom, 8)
             }
+            Rectangle().fill(Theme.popoverHairline).frame(height: 1)
             footer
         }
-        .frame(width: 384)
+        .frame(width: Self.popoverWidth)
     }
 
     @ViewBuilder private var updateStatus: some View {
@@ -91,12 +95,12 @@ struct MenuView: View {
                 icon: "arrow.down.circle.fill",
                 text: "正在更新 Hearth，完成后会自动重新打开…"
             )
-            .padding(.horizontal, 10).padding(.bottom, 8)
+            .padding(.horizontal, Self.outerPadding).padding(.top, 8)
         } else if confirmUpdate && updates.info?.available == true {
             VStack(alignment: .leading, spacing: 6) {
-                Text("更新到 \(updates.latestVersion)？").font(.headline)
-                Text("下载并校验后，Hearth 会自动重新打开。").font(.callout).foregroundStyle(.secondary)
-                HStack {
+                Text("更新到 \(updates.latestVersion)？").font(.system(size: 12.5, weight: .semibold))
+                Text("下载并校验后，Hearth 会自动重新打开。").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                HStack(spacing: 8) {
                     Button("稍后") { confirmUpdate = false }
                         .modifier(SecondaryButton())
                         .controlSize(.small)
@@ -113,15 +117,16 @@ struct MenuView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .cardSurface(radius: 9)
-            .padding(.horizontal, 10).padding(.bottom, 8)
+            .background(Theme.popoverCard, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Theme.popoverHairline))
+            .padding(.horizontal, Self.outerPadding).padding(.top, 8)
         } else if let installError {
             InlineBanner(
                 tone: .error,
                 text: "更新失败：" + installError,
                 dismiss: { self.installError = nil }
             )
-            .padding(.horizontal, 10).padding(.bottom, 8)
+            .padding(.horizontal, Self.outerPadding).padding(.top, 8)
         }
     }
 
@@ -153,60 +158,109 @@ struct MenuView: View {
 
     private var maxListHeight: CGFloat {
         let screen = (menuWindow.tracker?.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        return max(160, min(560, screen - 260))
+        return max(160, min(520, screen - 220))
     }
 
-    private var headerBadgeTone: BannerTone? {
-        if store.hasError || store.error != nil { return .error }
-        if store.warningCount > 0 { return .warning }
-        return nil
+    private var syncHelpText: String {
+        if let err = store.error { return err }
+        if let updated = store.updated {
+            return "同步与刷新 · 更新于 " + updated.formatted(date: .omitted, time: .shortened)
+        }
+        return "同步与刷新"
     }
 
     private var header: some View {
         HStack(spacing: 10) {
-            AppTile(size: 36, alertTone: headerBadgeTone)
+            AppTile(size: 28)
+
             VStack(alignment: .leading, spacing: 1.5) {
-                Text("Hearth").font(.title3.weight(.semibold))
-                HStack(spacing: 5) {
-                    if let tone = headerBadgeTone {
-                        Image(systemName: tone == .error ? "xmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(tone.tint)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Hearth")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .layoutPriority(1)
+                    if let email = store.list?.email, !email.isEmpty {
+                        Text(email)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-                    Text(summary)
-                        .font(.callout)
-                        .foregroundStyle(headerBadgeTone == .error ? Theme.bad : (headerBadgeTone == .warning ? Theme.warn : Color.secondary))
-                        .lineLimit(1)
                 }
+                headerStatusText
+                    .font(.system(size: 11.5))
+                    .lineLimit(1)
             }
-            Spacer()
+
+            Spacer(minLength: 6)
+
             if store.error != nil && store.list != nil {
                 Button("重试") { Task { await store.refresh() } }
-                    .modifier(SecondaryButton())
-                    .controlSize(.small)
+                    .buttonStyle(QuietMiniPillButtonStyle())
                     .disabled(store.loading)
             }
-            aboutRow
+
+            HStack(spacing: 3) {
+                HeaderIconButton(
+                    systemImage: store.error == nil ? "arrow.triangle.2.circlepath" : "exclamationmark.arrow.circlepath",
+                    loading: store.syncing || store.loading,
+                    accessibilityLabel: "同步与刷新",
+                    helpText: syncHelpText,
+                    action: triggerSync
+                )
+                .disabled(store.syncing || store.loading || store.loginExpired)
+
+                OverflowMenuButton(
+                    accessibilityLabel: "更多操作",
+                    helpText: "关于 Hearth、更新与退出",
+                    badgeDot: updates.info?.available == true ? Theme.accent : nil,
+                    size: 28
+                ) {
+                    Button(updateTitle, action: checkForUpdates)
+                        .disabled(updates.updating || checkingUpdate)
+                    Button("关于 Hearth \(updates.currentVersion)", action: Actions.showAbout)
+                    Button("GitHub 开源", action: Actions.openGitHub)
+                    Divider()
+                    Button("退出 Hearth") { NSApp.terminate(nil) }
+                }
+            }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 14)
+        .padding(.horizontal, Self.outerPadding)
+        .padding(.vertical, 11)
         .help(store.list.map { "\($0.email) · \($0.server)" } ?? "")
     }
 
-    private var summary: String {
-        if store.loginExpired { return "登录已过期" }
-        guard store.list != nil else { return store.error == nil ? "正在读取机器…" : "读取失败" }
-        if store.error != nil, let updated = store.updated {
-            return "刷新失败 · 上次 " + updated.formatted(date: .omitted, time: .shortened)
+    private var headerStatusText: Text {
+        if store.loginExpired {
+            return Text("登录已过期").foregroundColor(Theme.warnText)
         }
-        if store.machines.isEmpty { return "没有在线的机器" }
-        var parts = ["\(store.onlineCount) 台在线"]
+        guard store.list != nil else {
+            return Text(store.error == nil ? "正在读取机器…" : "读取失败")
+                .foregroundColor(store.error == nil ? .secondary : Theme.badText)
+        }
+        if store.error != nil, let updated = store.updated {
+            return Text("刷新失败 · 上次 \(updated.formatted(date: .omitted, time: .shortened))")
+                .foregroundColor(Theme.badText)
+        }
+        if store.machines.isEmpty {
+            return Text("暂无在线机器").foregroundColor(.secondary)
+        }
+        var out = Text("\(store.onlineCount) 台在线").foregroundColor(.secondary)
         let bad = store.failingCount
         let warn = store.warningCount
-        if bad > 0 { parts.append("\(bad) 台异常") }
-        if warn > 0 { parts.append("\(warn) 台待处理") }
-        if bad == 0 && warn == 0 { parts.append("状态正常") }
-        return parts.joined(separator: " · ")
+        if bad > 0 {
+            out = out
+                + Text(" · ").foregroundColor(.secondary)
+                + Text("\(bad) 异常").foregroundColor(Theme.badText).fontWeight(.medium)
+        }
+        if warn > 0 {
+            out = out
+                + Text(" · ").foregroundColor(.secondary)
+                + Text("\(warn) 待处理").foregroundColor(Theme.warnText).fontWeight(.medium)
+        }
+        if bad == 0 && warn == 0 {
+            out = out + Text(" · 全部正常").foregroundColor(.secondary)
+        }
+        return out
     }
 
     private var groups: [(title: String, machines: [Machine])] {
@@ -228,15 +282,18 @@ struct MenuView: View {
         } else if store.list == nil {
             AsyncStateView(loading: true, error: nil, loadingTitle: "正在读取机器…", compact: true)
         } else if store.machines.isEmpty {
-            VStack {
+            VStack(spacing: 10) {
                 Text(store.hiddenCount > 0 ? "最近 12 小时没有在线的机器" : "还没有机器")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
                 if store.hiddenCount > 0 { hiddenMachines }
             }
-                .font(.system(size: 12)).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity).padding(28)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, Self.outerPadding)
+            .padding(.vertical, 24)
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 11) {
+                VStack(alignment: .leading, spacing: 10) {
                     ForEach(groups, id: \.title) { g in
                         section(g.title, g.machines)
                     }
@@ -244,9 +301,9 @@ struct MenuView: View {
                         hiddenMachines
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.top, 2)
-                .padding(.bottom, 12)
+                .padding(.horizontal, Self.outerPadding)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
                 .background(GeometryReader { g in
                     Color.clear.preference(key: ListHeight.self, value: g.size.height)
                 })
@@ -259,16 +316,43 @@ struct MenuView: View {
     }
 
     private var hiddenMachines: some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        return Button {
             menuWindow.tracker?.window?.orderOut(nil)
             openConsole(.machines, nil)
         } label: {
-            Text("查看 \(store.hiddenCount) 台长期离线的机器")
-                .font(.caption.weight(.medium))
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Theme.idle)
+                    .frame(width: 6, height: 6)
+                    .accessibilityHidden(true)
+                Text("\(store.hiddenCount) 台长期离线")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 6)
+                HStack(spacing: 2.5) {
+                    Text("查看")
+                    Image(systemName: "arrow.up.forward")
+                        .font(.system(size: 9, weight: .semibold))
+                }
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(Theme.accentText)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                shape.fill(
+                    hiddenHover
+                        ? Color.primary.opacity(colorScheme == .dark ? 0.085 : 0.055)
+                        : Theme.surfaceMuted
+                )
+            )
+            .overlay(shape.strokeBorder(Theme.popoverHairline, lineWidth: 1))
+            .contentShape(shape)
         }
         .buttonStyle(.plain)
-        .frame(maxWidth: .infinity)
+        .onHover { hiddenHover = $0 }
+        .accessibilityLabel("查看 \(store.hiddenCount) 台长期离线的机器")
     }
 
     private var noteView: some View {
@@ -289,7 +373,7 @@ struct MenuView: View {
                                 RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.regularMaterial)
                             }
                         }
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.popoverHairline))
                         .shadow(color: .black.opacity(reduceTransparency ? 0.06 : 0.12), radius: 4, y: 1)
                 }
                 .buttonStyle(.plain)
@@ -303,37 +387,28 @@ struct MenuView: View {
     }
 
     private func section(_ title: String, _ ms: [Machine]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
-                Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
-                Text("\(ms.count)").font(.system(size: 11)).foregroundStyle(.tertiary)
+                Text(title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                Text("\(ms.count)")
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(.tertiary)
                 Spacer()
-                let bad = ms.filter(\.failing).count
-                let warn = ms.filter(\.warning).count
-                if bad > 0 || warn > 0 {
-                    let target = ms.first(where: \.failing)?.id ?? ms.first(where: \.warning)?.id
-                    Button {
-                        menuWindow.tracker?.window?.orderOut(nil)
-                        openConsole(.machines, target)
-                    } label: {
-                        HStack(spacing: 6) {
-                            if bad > 0 {
-                                Text("\(bad) 台异常").foregroundStyle(Theme.bad)
-                            }
-                            if warn > 0 {
-                                Text("\(warn) 台待处理").foregroundStyle(Theme.warn)
-                            }
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                    }
-                    .buttonStyle(.plain)
-                    .help("在控制台查看待处理机器")
-                }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 2)
+
             VStack(spacing: 0) {
                 ForEach(Array(ms.enumerated()), id: \.element.id) { i, m in
-                    if i > 0 { Divider().padding(.leading, 46).opacity(0.6) }
+                    if i > 0 {
+                        Rectangle()
+                            .fill(Theme.popoverHairline)
+                            .frame(height: 1)
+                            .padding(.leading, MachineRow.contentLeadingInset)
+                    }
                     MachineRow(
                         m: m,
                         open: expanded == m.id,
@@ -354,81 +429,40 @@ struct MenuView: View {
                     )
                 }
             }
-            .background(Theme.card)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+            .background(Theme.popoverCard)
+            .clipShape(cardShape)
+            .overlay(cardShape.strokeBorder(Theme.popoverHairline, lineWidth: 1))
+            .shadow(
+                color: .black.opacity(reduceTransparency || colorScheme == .dark ? 0 : 0.035),
+                radius: 2,
+                y: 0.5
+            )
         }
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
-            Button {
+        HStack(spacing: 8) {
+            FooterNeutralPillButton(
+                title: "复制接入命令",
+                systemImage: "plus",
+                loading: copying,
+                helpText: "复制命令，在新机器的终端运行",
+                action: copyInstallCommand
+            )
+            .disabled(copying || store.loginExpired)
+
+            Spacer(minLength: 6)
+
+            FooterAccentCapsuleButton(
+                title: "打开控制台",
+                systemImage: "macwindow"
+            ) {
                 menuWindow.tracker?.window?.orderOut(nil)
                 openConsole(nil, nil)
-            } label: {
-                Label("打开控制台", systemImage: "macwindow")
             }
-            .modifier(PrimaryButton())
-            Button(action: copyInstallCommand) {
-                Label { Text("复制接入命令") } icon: {
-                    if copying { ProgressView().controlSize(.small) } else { Image(systemName: "plus") }
-                }
-            }
-            .modifier(SecondaryButton())
-            .disabled(copying || store.loginExpired)
-            .help("复制命令，在新机器的终端运行")
-            Spacer(minLength: 0)
-            Button(action: triggerSync) {
-                Group {
-                    if store.syncing || store.loading {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: store.error == nil ? "arrow.triangle.2.circlepath" : "exclamationmark.arrow.circlepath")
-                    }
-                }
-                .frame(width: 18, height: 18)
-            }
-            .modifier(SecondaryButton())
-            .disabled(store.syncing || store.loading || store.loginExpired)
-            .accessibilityLabel("同步与刷新")
-            .help(store.error ?? store.updated.map { "同步与刷新 · 更新于 " + $0.formatted(date: .omitted, time: .shortened) } ?? "同步与刷新")
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
-    }
-
-    private var aboutRow: some View {
-        Button(action: openAboutMenu) {
-            HStack(spacing: 5) {
-                if checkingUpdate || updates.updating {
-                    ProgressView().controlSize(.small)
-                } else if updates.info?.available == true {
-                    Text("有新版本").font(.caption)
-                }
-                Image(systemName: "ellipsis.circle").font(.title3)
-            }
-            .padding(5)
-            .background(aboutOpen ? Theme.surfaceMuted : .clear, in: Capsule())
-        }
-        .buttonStyle(RowPressStyle())
-        .accessibilityLabel("更多操作")
-        .help("关于 Hearth、更新与退出")
-        .background(SideMenuAnchor(menu: aboutMenu))
-    }
-
-    private func openAboutMenu() {
-        aboutOpen = true
-        let items = [
-            SideMenu.Item(title: updateTitle, icon: "arrow.down.circle",
-                          enabled: !updates.updating && !checkingUpdate, action: checkForUpdates),
-            SideMenu.Item(title: "关于 Hearth " + updates.currentVersion, icon: "info.circle", action: Actions.showAbout),
-            SideMenu.Item(title: "GitHub 开源", icon: "chevron.left.forwardslash.chevron.right",
-                          action: Actions.openGitHub),
-            SideMenu.Item(title: "退出 Hearth", icon: "power", separatorBefore: true, action: { NSApp.terminate(nil) }),
-        ]
-        Task { @MainActor in
-            aboutMenu.show(items)
-            aboutOpen = false
-        }
+        .padding(.horizontal, Self.outerPadding)
+        .frame(height: 42)
     }
 
     private var updateTitle: String {
@@ -461,6 +495,166 @@ struct MenuView: View {
             }
             showNote(s)
         }
+    }
+}
+
+// MARK: - Popover Chrome Controls
+
+private struct HeaderIconButton: View {
+    let systemImage: String
+    var loading = false
+    let accessibilityLabel: String
+    var helpText: String? = nil
+    let action: () -> Void
+
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        Button(action: action) {
+            Group {
+                if loading {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.85)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(hovering ? .primary : .secondary)
+                }
+            }
+            .frame(width: 28, height: 28)
+            .background(
+                shape.fill(hovering
+                    ? Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.075)
+                    : Color.clear)
+            )
+            .overlay(
+                shape.strokeBorder(
+                    hovering ? Color.primary.opacity(0.10) : Color.clear,
+                    lineWidth: 1
+                )
+            )
+            .contentShape(shape)
+            .opacity(isEnabled ? 1 : 0.45)
+            .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 && isEnabled }
+        .accessibilityLabel(accessibilityLabel)
+        .help(helpText ?? accessibilityLabel)
+    }
+}
+
+private struct FooterAccentCapsuleButton: View {
+    let title: String
+    let systemImage: String
+    let action: () -> Void
+
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage)
+                    .font(.system(size: 11, weight: .medium))
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(Theme.accentText)
+            .padding(.horizontal, 12)
+            .frame(height: 28)
+            .background(
+                shape.fill(Theme.accent.opacity(hovering ? 0.20 : 0.13))
+            )
+            .overlay(
+                shape.strokeBorder(Theme.accent.opacity(hovering ? 0.36 : 0.24), lineWidth: 1)
+            )
+            .clipShape(shape)
+            .contentShape(shape)
+            .fixedSize()
+            .opacity(isEnabled ? 1 : 0.45)
+            .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 && isEnabled }
+    }
+}
+
+private struct FooterNeutralPillButton: View {
+    let title: String
+    let systemImage: String
+    var loading = false
+    var helpText: String? = nil
+    let action: () -> Void
+
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if loading {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .scaleEffect(0.8)
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+                Text(title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(.primary.opacity(0.88))
+            }
+            .padding(.horizontal, 11)
+            .frame(height: 28)
+            .background(
+                shape.fill(hovering ? Theme.controlSurfaceHover : Theme.controlSurface)
+            )
+            .overlay(
+                shape.strokeBorder(Theme.controlBorder, lineWidth: 1)
+            )
+            .clipShape(shape)
+            .contentShape(shape)
+            .fixedSize()
+            .opacity(isEnabled ? 1 : 0.45)
+            .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 && isEnabled }
+        .help(helpText ?? title)
+    }
+}
+
+private struct QuietMiniPillButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 9)
+            .frame(height: 24)
+            .background(
+                Capsule()
+                    .fill(configuration.isPressed ? Theme.controlSurfaceHover : Theme.controlSurface)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(Theme.controlBorder, lineWidth: 1)
+            )
+            .opacity(isEnabled ? 1 : 0.45)
     }
 }
 

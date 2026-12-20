@@ -12,6 +12,7 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/library"
+	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
 // Skill usage comes from get_skill calls recorded by the MCP server in usage.jsonl.
@@ -235,13 +236,21 @@ func (e *Engine) KnownSkills() map[string]bool {
 	for _, ds := range AgentSkillDirs(e.Home) {
 		dirs = append(dirs, ds...)
 	}
+	guarded := paths.BackgroundTCCGuarded()
 	for _, d := range dirs {
+		if guarded && paths.ResolvesToTCCProtectedPath(d) {
+			continue
+		}
 		ents, err := os.ReadDir(d)
 		if err != nil {
 			continue
 		}
 		for _, en := range ents {
-			if _, err := os.Stat(filepath.Join(d, en.Name(), "SKILL.md")); err == nil {
+			skillDir := filepath.Join(d, en.Name())
+			if guarded && paths.ResolvesToTCCProtectedPath(skillDir) {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(skillDir, "SKILL.md")); err == nil {
 				known[en.Name()] = true
 			}
 		}

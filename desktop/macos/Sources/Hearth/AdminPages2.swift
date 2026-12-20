@@ -151,16 +151,22 @@ private struct TeamCard: View {
                         Avatar(email: m.email, tint: Theme.blue)
                         Text(m.email).font(.system(size: 13))
                         Spacer()
-                        Menu(roleName(m.role)) {
-                            ForEach(["owner", "maintainer", "member"], id: \.self) { r in
-                                Button(roleName(r)) { Task { await setRole(m.email, r) } }
-                            }
+                        DropdownPicker(
+                            accessibilityTitle: "\(m.email) 角色",
+                            options: ["owner", "maintainer", "member"].map { r in
+                                DropdownOption(value: r, title: roleName(r))
+                            },
+                            selection: Binding(
+                                get: { m.role },
+                                set: { r in Task { await setRole(m.email, r) } }
+                            ),
+                            style: .pill
+                        ) {
                             Divider()
                             Button("移出团队", role: .destructive) {
                                 Task { await store.call("DELETE", base + "/members/\(adminPath(m.email))", done: "已移出 \(m.email)"); await load() }
                             }
                         }
-                        .menuStyle(.borderlessButton).fixedSize()
                     }
                 }
                 HStack(spacing: 8) {

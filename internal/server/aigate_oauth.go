@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/hmac"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -27,28 +28,44 @@ const (
 )
 
 type aigateOAuthPending struct {
-	challenge   string
-	redirectURI string
-	loopback    bool
-	expiresAt   int64
-	status      string // "pending" | "processing" | "ready" | "error"
-	email       string
-	errMsg      string
+	goID         string
+	challenge    string
+	redirectURI  string
+	authorizeURL string
+	loopback     bool
+	expiresAt    int64
+	scannedAt    int64
+	status       string // "pending" | "processing" | "ready" | "error"
+	email        string
+	errMsg       string
 }
 
 type aigateOAuthStore struct {
 	mu      sync.Mutex
 	entries map[string]*aigateOAuthPending
+	byGoID  map[string]string
 }
 
 func newAIGateOAuthStore() *aigateOAuthStore {
-	return &aigateOAuthStore{entries: make(map[string]*aigateOAuthPending)}
+	return &aigateOAuthStore{
+		entries: make(map[string]*aigateOAuthPending),
+		byGoID:  make(map[string]string),
+	}
+}
+
+func (st *aigateOAuthStore) deleteLocked(state string) {
+	if v, ok := st.entries[state]; ok {
+		if v.goID != "" {
+			delete(st.byGoID, v.goID)
+		}
+		delete(st.entries, state)
+	}
 }
 
 func (st *aigateOAuthStore) pruneLocked(now int64) {
 	for k, v := range st.entries {
 		if v.expiresAt <= now {
-			delete(st.entries, k)
+			st.deleteLocked(k)
 		}
 	}
 }
@@ -136,6 +153,23 @@ func (s *Server) aigateOAuthStart(w http.ResponseWriter, r *http.Request) {
 	now := s.now()
 	state := hex.EncodeToString(crypto.RandomBytes(16))
 
+	params := u.Query()
+	params.Set("response_type", "code")
+	params.Set("client_id", s.cfg.AIGateAppKey)
+	params.Set("redirect_uri", redirectURI)
+	params.Set("state", state)
+	params.Set("scope", "get_user_info")
+	u.RawQuery = params.Encode()
+	authorizeURL := u.String()
+
+	var goID, qrURL string
+	if !loopback {
+		if ru, parseErr := url.Parse(redirectURI); parseErr == nil && (ru.Scheme == "http" || ru.Scheme == "https") && ru.Host != "" {
+			goID = base64.RawURLEncoding.EncodeToString(crypto.RandomBytes(12))
+			qrURL = ru.Scheme + "://" + ru.Host + "/v1/auth/aigate/go/" + goID
+		}
+	}
+
 	s.aigateOAuth.mu.Lock()
 	s.aigateOAuth.pruneLocked(now)
 	if len(s.aigateOAuth.entries) >= aigateMaxPendingOAuth {
@@ -144,28 +178,57 @@ func (s *Server) aigateOAuthStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.aigateOAuth.entries[state] = &aigateOAuthPending{
-		challenge:   q.Challenge,
-		redirectURI: redirectURI,
-		loopback:    loopback,
-		expiresAt:   now + aigateOAuthTTL,
-		status:      "pending",
+		goID:         goID,
+		challenge:    q.Challenge,
+		redirectURI:  redirectURI,
+		authorizeURL: authorizeURL,
+		loopback:     loopback,
+		expiresAt:    now + aigateOAuthTTL,
+		status:       "pending",
+	}
+	if goID != "" {
+		s.aigateOAuth.byGoID[goID] = state
 	}
 	s.aigateOAuth.mu.Unlock()
-
-	params := u.Query()
-	params.Set("response_type", "code")
-	params.Set("client_id", s.cfg.AIGateAppKey)
-	params.Set("redirect_uri", redirectURI)
-	params.Set("state", state)
-	params.Set("scope", "get_user_info")
-	u.RawQuery = params.Encode()
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, api.AIGateStartResponse{
 		State:        state,
-		AuthorizeURL: u.String(),
+		AuthorizeURL: authorizeURL,
+		QRURL:        qrURL,
 		ExpiresIn:    aigateOAuthTTL,
 	})
+}
+
+func (s *Server) aigateOAuthGo(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if id == "" {
+		writeOAuthHTML(w, http.StatusGone, false, "二维码已过期", "二维码已过期，请在 Mac 上的 Hearth 点击刷新重新扫码", "")
+		return
+	}
+	now := s.now()
+	s.aigateOAuth.mu.Lock()
+	s.aigateOAuth.pruneLocked(now)
+	state, ok := s.aigateOAuth.byGoID[id]
+	var entry *aigateOAuthPending
+	if ok {
+		entry, ok = s.aigateOAuth.entries[state]
+	}
+	if !ok || entry.expiresAt <= now || entry.loopback || entry.authorizeURL == "" || entry.status != "pending" {
+		s.aigateOAuth.mu.Unlock()
+		writeOAuthHTML(w, http.StatusGone, false, "二维码已过期", "二维码已过期，请在 Mac 上的 Hearth 点击刷新重新扫码", "")
+		return
+	}
+	if r.Method == http.MethodGet && entry.scannedAt == 0 {
+		entry.scannedAt = now
+	}
+	target := entry.authorizeURL
+	s.aigateOAuth.mu.Unlock()
+
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	http.Redirect(w, r, target, http.StatusFound)
 }
 
 func (s *Server) exchangeEACCode(ctx context.Context, code, redirectURI string) (subject, email string, status int, msg string) {
@@ -276,7 +339,7 @@ func (s *Server) completeAIGateOAuth(ctx context.Context, state, code, oauthErr,
 		s.aigateOAuth.mu.Lock()
 		if cur, exists := s.aigateOAuth.entries[state]; exists {
 			if expectLoopback {
-				delete(s.aigateOAuth.entries, state)
+				s.aigateOAuth.deleteLocked(state)
 			} else {
 				cur.status = "error"
 				cur.errMsg = reason
@@ -314,7 +377,7 @@ func (s *Server) completeAIGateOAuth(ctx context.Context, state, code, oauthErr,
 	s.aigateOAuth.mu.Lock()
 	if cur, exists := s.aigateOAuth.entries[state]; exists {
 		if expectLoopback {
-			delete(s.aigateOAuth.entries, state)
+			s.aigateOAuth.deleteLocked(state)
 		} else {
 			cur.status = "ready"
 			cur.email = email
@@ -324,22 +387,79 @@ func (s *Server) completeAIGateOAuth(ctx context.Context, state, code, oauthErr,
 	return email, 0, ""
 }
 
-func writeOAuthHTML(w http.ResponseWriter, status int, title, body string) {
+func writeOAuthHTML(w http.ResponseWriter, status int, ok bool, headline, subtitle, detail string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_, _ = fmt.Fprintf(w, "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>%s</title></head><body style=\"font-family:-apple-system,BlinkMacSystemFont,sans-serif;max-width:480px;margin:80px auto;padding:0 20px;line-height:1.6\"><h2>%s</h2><p>%s</p></body></html>",
-		html.EscapeString(title), html.EscapeString(title), html.EscapeString(body))
+
+	iconClass := "icon err"
+	iconSVG := `<svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16.2" r="0.8" fill="currentColor" stroke="none"/></svg>`
+	if ok {
+		iconClass = "icon ok"
+		iconSVG = `<svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.4l2.4 2.4 4.8-5.1"/></svg>`
+	}
+	detailHTML := ""
+	if detail = strings.TrimSpace(detail); detail != "" {
+		detailHTML = fmt.Sprintf(`<div class="detail">%s</div>`, html.EscapeString(detail))
+	}
+	escHead := html.EscapeString(headline)
+	escSub := html.EscapeString(subtitle)
+	_, _ = fmt.Fprintf(w, `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Hearth · %s</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#ffffff;--border:rgba(15,23,42,.08);--text:#0f172a;--muted:#475569;--pill-bg:#f1f5f9;--pill-text:#334155;--btn-bg:#0f172a;--btn-text:#ffffff;--ok-bg:rgba(22,163,74,.12);--ok-fg:#16a34a;--err-bg:rgba(220,38,38,.12);--err-fg:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--card:#141b27;--border:rgba(255,255,255,.09);--text:#f1f5f9;--muted:#94a3b8;--pill-bg:rgba(255,255,255,.07);--pill-text:#cbd5e1;--btn-bg:#f1f5f9;--btn-text:#0f172a;--ok-bg:rgba(34,197,94,.16);--ok-fg:#4ade80;--err-bg:rgba(248,113,113,.16);--err-fg:#f87171}}
+*{box-sizing:border-box}
+html,body{height:100%%;margin:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--text);display:flex;align-items:center;justify-content:center;padding:24px;-webkit-font-smoothing:antialiased}
+.card{width:100%%;max-width:360px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:32px 24px 26px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+.icon{width:64px;height:64px;margin:0 auto 18px;border-radius:999px;display:flex;align-items:center;justify-content:center}
+.icon.ok{background:var(--ok-bg);color:var(--ok-fg)}
+.icon.err{background:var(--err-bg);color:var(--err-fg)}
+h1{font-size:21px;font-weight:600;margin:0 0 10px;letter-spacing:-.01em}
+p{font-size:14px;line-height:1.6;color:var(--muted);margin:0}
+.detail{margin-top:16px;padding:8px 12px;border-radius:10px;background:var(--pill-bg);color:var(--pill-text);font-size:13px;word-break:break-word}
+button{margin-top:22px;width:100%%;padding:11px 16px;border:0;border-radius:12px;background:var(--btn-bg);color:var(--btn-text);font-size:14px;font-weight:500;cursor:pointer}
+button:active{opacity:.85}
+.hint{margin-top:10px;font-size:12px;color:var(--muted);min-height:16px}
+</style>
+</head>
+<body>
+<main class="card">
+<div class="%s">%s</div>
+<h1>%s</h1>
+<p>%s</p>
+%s
+<button type="button" id="closeBtn">关闭页面</button>
+<div class="hint" id="closeHint"></div>
+</main>
+<script>
+document.getElementById("closeBtn").addEventListener("click",function(){
+  try{window.close();}catch(e){}
+  setTimeout(function(){
+    var h=document.getElementById("closeHint");
+    if(h){h.textContent="可直接关闭此标签页返回";}
+  },150);
+});
+</script>
+</body>
+</html>`, escHead, iconClass, iconSVG, escHead, escSub, detailHTML)
 }
 
 func (s *Server) aigateOAuthCallbackGet(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	email, status, msg := s.completeAIGateOAuth(r.Context(), q.Get("state"), q.Get("code"), q.Get("error"), q.Get("error_description"), false)
 	if status != 0 {
-		writeOAuthHTML(w, status, "Hearth 登录认证失败", msg)
+		writeOAuthHTML(w, status, false, "登录未完成", "请返回 Mac 上的 Hearth 重试扫码登录", msg)
 		return
 	}
-	writeOAuthHTML(w, http.StatusOK, "Hearth 登录认证成功", fmt.Sprintf("Hearth 登录认证成功（%s），可关闭此窗口返回终端。", email))
+	writeOAuthHTML(w, http.StatusOK, true, "登录成功", "Mac 上的 Hearth 已自动进入控制台，可直接关闭此页面", email)
 }
 
 func (s *Server) aigateOAuthCallbackPost(w http.ResponseWriter, r *http.Request) {
@@ -376,10 +496,11 @@ func (s *Server) aigateOAuthPoll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := entry.status
+	scannedAt := entry.scannedAt
 	email := entry.email
 	errMsg := entry.errMsg
 	if status == "ready" || status == "error" {
-		delete(s.aigateOAuth.entries, q.State)
+		s.aigateOAuth.deleteLocked(q.State)
 	}
 	s.aigateOAuth.mu.Unlock()
 
@@ -390,6 +511,10 @@ func (s *Server) aigateOAuthPoll(w http.ResponseWriter, r *http.Request) {
 	case "error":
 		writeErr(w, http.StatusForbidden, errMsg)
 	default:
-		writeJSON(w, http.StatusOK, api.AIGatePollResponse{Status: "pending"})
+		if scannedAt > 0 {
+			writeJSON(w, http.StatusOK, api.AIGatePollResponse{Status: "scanned"})
+		} else {
+			writeJSON(w, http.StatusOK, api.AIGatePollResponse{Status: "pending"})
+		}
 	}
 }

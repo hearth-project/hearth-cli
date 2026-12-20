@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/hearth-project/hearth-cli/internal/library"
+	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
 // SkillDirs lists, per agent, the skill directories it loads besides its
@@ -21,10 +22,13 @@ func AgentSkillDirs(home string) SkillDirs {
 		"claude": nil,
 		"comate": nil,
 	}
-	if ws := WorkspaceOf(home); ws != "" || os.Getenv("HEARTH_WORKSPACE") != "" {
-		if ws == "" {
-			ws = os.Getenv("HEARTH_WORKSPACE")
+	ws := WorkspaceOf(home)
+	if ws == "" && !paths.BackgroundTCCGuarded() {
+		if envWS := os.Getenv("HEARTH_WORKSPACE"); envWS != "" && !paths.ResolvesToTCCProtectedPath(envWS) {
+			ws = envWS
 		}
+	}
+	if ws != "" {
 		d["codex"] = append(d["codex"], filepath.Join(ws, ".codex", "skills"), filepath.Join(ws, ".agents", "skills"))
 		d["ducx"] = append(d["ducx"], filepath.Join(ws, ".codex", "skills"), filepath.Join(ws, ".agents", "skills"))
 		d["claude"] = append(d["claude"], filepath.Join(ws, ".claude", "skills"))
@@ -36,8 +40,15 @@ func AgentSkillDirs(home string) SkillDirs {
 // Has returns where agent t already has a skill of this name that hearth
 // did not put there.
 func (d SkillDirs) Has(t library.Target, name string) string {
+	guarded := paths.BackgroundTCCGuarded()
 	for _, dir := range d[t.Name] {
+		if guarded && paths.ResolvesToTCCProtectedPath(dir) {
+			continue
+		}
 		p := filepath.Join(dir, name)
+		if guarded && paths.ResolvesToTCCProtectedPath(p) {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(p, "SKILL.md")); err != nil {
 			continue
 		}

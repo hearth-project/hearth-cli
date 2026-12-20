@@ -90,6 +90,7 @@ func (s *Server) routes() {
 	}
 	if s.aigateApiGoEnabled() {
 		m.HandleFunc("POST /v1/auth/aigate/start", s.limited(s.aigateOAuthStart))
+		m.HandleFunc("GET /v1/auth/aigate/go/{id}", s.limited(s.aigateOAuthGo))
 		m.HandleFunc("GET /v1/auth/aigate/callback", s.limited(s.aigateOAuthCallbackGet))
 		m.HandleFunc("POST /v1/auth/aigate/callback", s.limited(s.aigateOAuthCallbackPost))
 		m.HandleFunc("POST /v1/auth/aigate/poll", s.enrollLimited(s.aigateOAuthPoll))

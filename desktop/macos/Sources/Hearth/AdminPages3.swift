@@ -10,6 +10,17 @@ struct AdminSettingsPage: View {
         ("closed", "关闭", "不接受新用户"),
     ]
 
+    private static func quotaOptions(current: Int64) -> [DropdownOption<Int64>] {
+        var opts: [DropdownOption<Int64>] = [DropdownOption(value: 0, title: "不限")]
+        for g in [5, 10, 50, 100] {
+            opts.append(DropdownOption(value: Int64(g) << 30, title: "\(g) GiB"))
+        }
+        if !opts.contains(where: { $0.value == current }) {
+            opts.append(DropdownOption(value: current, title: AdminFmt.quota(current)))
+        }
+        return opts
+    }
+
     var body: some View {
         AdminPageFrame(store: store, title: "服务器设置", trailing: nil, requiresSettings: true) {
             if let s = store.settings {
@@ -35,11 +46,15 @@ struct AdminSettingsPage: View {
                     HStack {
                         Text("新用户可用空间").font(.system(size: 13))
                         Spacer()
-                        Menu(AdminFmt.quota(s.default_quota)) {
-                            Button("不限") { save(s, quota: 0) }
-                            ForEach([5, 10, 50, 100], id: \.self) { g in Button("\(g) GiB") { save(s, quota: Int64(g) << 30) } }
-                        }
-                        .menuStyle(.borderlessButton).fixedSize()
+                        DropdownPicker(
+                            "默认配额",
+                            options: Self.quotaOptions(current: s.default_quota),
+                            selection: Binding(
+                                get: { s.default_quota },
+                                set: { save(s, quota: $0) }
+                            ),
+                            style: .pill
+                        )
                     }
                 }
                 Panel(title: "客户端") {

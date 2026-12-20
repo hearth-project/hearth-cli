@@ -3268,3 +3268,370 @@ func TestAIGateForgotPasswordResetVault(t *testing.T) {
 		}
 	})
 }
+
+func TestAIGateShortQRGoAndScannedState(t *testing.T) {
+	const (
+		appKey    = "qr-short-app"
+		secretKey = "qr-short-secret"
+		userEmail = "qr-short-user@baidu.com"
+	)
+
+	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")
+	t.Setenv("HEARTH_NO_LOGIN_PATH", "1")
+	t.Setenv("HEARTH_AIGATE_PATH", "")
+	t.Setenv("HEARTH_INSTALL_TOKEN", "")
+	t.Setenv("HEARTH_SERVER", "")
+	t.Setenv("HEARTH_NO_BROWSER", "1")
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PATH", t.TempDir())
+
+	_ = hookTestDaemonStarter(t)
+	eac, _ := newMockEACForUIStdio(t, "qrshort", userEmail)
+
+	var bootstrapHandler http.Handler
+	bootstrapSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		bootstrapHandler.ServeHTTP(w, r)
+	}))
+	defer bootstrapSrv.Close()
+
+	callbackURL := bootstrapSrv.URL + "/v1/auth/aigate/callback"
+	srv, err := server.New(server.Config{
+		DataDir:           t.TempDir(),
+		Registration:      "closed",
+		AIGateAppKey:      appKey,
+		AIGateSecretKey:   secretKey,
+		AIGateUUAPURL:     eac.URL,
+		AIGateRedirectURL: callbackURL,
+		AuthPerMin:        1000,
+		EnrollPerMin:      1000,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	bootstrapHandler = srv.BootstrapHandler()
+
+	mainSrv := httptest.NewServer(srv)
+	defer mainSrv.Close()
+
+	noRedirectClient := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+
+	t.Run("APIAndBootstrapRelayAndCallbackHTML", func(t *testing.T) {
+		challenge := hex.EncodeToString(crypto.RandomBytes(32))
+		startBody, _ := json.Marshal(map[string]string{"challenge": challenge})
+		resp, err := http.Post(mainSrv.URL+"/v1/auth/aigate/start", "application/json", bytes.NewReader(startBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			b, _ := io.ReadAll(resp.Body)
+			t.Fatalf("start status=%d body=%s", resp.StatusCode, string(b))
+		}
+		var startResp struct {
+			State        string `json:"state"`
+			AuthorizeURL string `json:"authorize_url"`
+			QRURL        string `json:"qr_url"`
+			ExpiresIn    int    `json:"expires_in"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&startResp); err != nil {
+			t.Fatal(err)
+		}
+		wantPrefix := bootstrapSrv.URL + "/v1/auth/aigate/go/"
+		if !strings.HasPrefix(startResp.QRURL, wantPrefix) {
+			t.Fatalf("qr_url = %q, want prefix %q", startResp.QRURL, wantPrefix)
+		}
+		if len(startResp.QRURL) >= len(startResp.AuthorizeURL) {
+			t.Fatalf("expected short qr_url (%d) < authorize_url (%d): qr=%q auth=%q",
+				len(startResp.QRURL), len(startResp.AuthorizeURL), startResp.QRURL, startResp.AuthorizeURL)
+		}
+		if !strings.HasPrefix(startResp.AuthorizeURL, eac.URL+"/oauth2.0/authorize?") {
+			t.Fatalf("unexpected authorize_url: %q", startResp.AuthorizeURL)
+		}
+
+		pollStatus := func() (string, string) {
+			t.Helper()
+			pb, _ := json.Marshal(map[string]string{"state": startResp.State, "challenge": challenge})
+			pr, err := http.Post(mainSrv.URL+"/v1/auth/aigate/poll", "application/json", bytes.NewReader(pb))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer pr.Body.Close()
+			if pr.StatusCode != http.StatusOK {
+				b, _ := io.ReadAll(pr.Body)
+				t.Fatalf("poll status=%d body=%s", pr.StatusCode, string(b))
+			}
+			var out struct {
+				Status string `json:"status"`
+				Email  string `json:"email"`
+			}
+			if err := json.NewDecoder(pr.Body).Decode(&out); err != nil {
+				t.Fatal(err)
+			}
+			return out.Status, out.Email
+		}
+
+		// Before scanning -> pending.
+		if st, _ := pollStatus(); st != "pending" {
+			t.Fatalf("poll before scan = %q, want pending", st)
+		}
+
+		// Phone scans short QR URL on bootstrap listener -> 302 to exact authorize_url + marks scanned.
+		goResp, err := noRedirectClient.Get(startResp.QRURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		goResp.Body.Close()
+		if goResp.StatusCode != http.StatusFound {
+			t.Fatalf("GET qr_url status = %d, want 302", goResp.StatusCode)
+		}
+		if cc := goResp.Header.Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+			t.Fatalf("GET qr_url Cache-Control = %q, want no-store", cc)
+		}
+		if loc := goResp.Header.Get("Location"); loc != startResp.AuthorizeURL {
+			t.Fatalf("GET qr_url Location = %q, want exact %q", loc, startResp.AuthorizeURL)
+		}
+
+		// Poll after scan -> scanned (stable across multiple polls).
+		for i := 0; i < 2; i++ {
+			if st, _ := pollStatus(); st != "scanned" {
+				t.Fatalf("poll %d after scan = %q, want scanned", i+1, st)
+			}
+		}
+
+		// Complete OAuth2 callback by following authorize_url through mock EAC -> bootstrapSrv callback.
+		cbResp, err := http.Get(startResp.AuthorizeURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cbHTMLBytes, _ := io.ReadAll(cbResp.Body)
+		cbResp.Body.Close()
+		cbHTML := string(cbHTMLBytes)
+		if cbResp.StatusCode != http.StatusOK {
+			t.Fatalf("callback status = %d, want 200 (body=%s)", cbResp.StatusCode, cbHTML)
+		}
+		for _, want := range []string{
+			`<meta name="viewport"`,
+			`prefers-color-scheme:dark`,
+			`<svg`,
+			`登录成功`,
+			`Mac 上的 Hearth 已自动进入控制台，可直接关闭此页面`,
+			`window.close()`,
+			userEmail,
+		} {
+			if !strings.Contains(cbHTML, want) {
+				t.Fatalf("callback success HTML missing %q:\n%s", want, cbHTML)
+			}
+		}
+
+		// Re-hitting the short QR URL after completion must return 410 styled expired HTML card.
+		expResp, err := noRedirectClient.Get(startResp.QRURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expBodyBytes, _ := io.ReadAll(expResp.Body)
+		expResp.Body.Close()
+		expBody := string(expBodyBytes)
+		if expResp.StatusCode != http.StatusGone {
+			t.Fatalf("reused qr_url status = %d, want 410", expResp.StatusCode)
+		}
+		if !strings.Contains(expBody, "二维码已过期，请在 Mac 上的 Hearth 点击刷新重新扫码") {
+			t.Fatalf("expired qr_url HTML missing expected message:\n%s", expBody)
+		}
+
+		// Poll after callback -> ready with email.
+		if st, em := pollStatus(); st != "ready" || em != userEmail {
+			t.Fatalf("poll after callback = (%q, %q), want (ready, %q)", st, em, userEmail)
+		}
+
+		// Verify callback error HTML escapes raw user/OAuth input safely.
+		challenge2 := hex.EncodeToString(crypto.RandomBytes(32))
+		sb2, _ := json.Marshal(map[string]string{"challenge": challenge2})
+		r2, err := http.Post(mainSrv.URL+"/v1/auth/aigate/start", "application/json", bytes.NewReader(sb2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var start2 struct {
+			State string `json:"state"`
+		}
+		if err := json.NewDecoder(r2.Body).Decode(&start2); err != nil {
+			r2.Body.Close()
+			t.Fatal(err)
+		}
+		r2.Body.Close()
+
+		xssURL := callbackURL + "?state=" + url.QueryEscape(start2.State) + "&error=" + url.QueryEscape("<script>alert(1)</script>")
+		errResp, err := http.Get(xssURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		errHTMLBytes, _ := io.ReadAll(errResp.Body)
+		errResp.Body.Close()
+		errHTML := string(errHTMLBytes)
+		if errResp.StatusCode != http.StatusForbidden {
+			t.Fatalf("error callback status = %d, want 403", errResp.StatusCode)
+		}
+		if strings.Contains(errHTML, "<script>alert(1)</script>") {
+			t.Fatalf("callback error HTML reflected unescaped script tag:\n%s", errHTML)
+		}
+		if !strings.Contains(errHTML, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+			t.Fatalf("callback error HTML missing escaped error payload:\n%s", errHTML)
+		}
+
+		// Loopback redirect mode must omit qr_url.
+		loopSrv, err := server.New(server.Config{
+			DataDir:           t.TempDir(),
+			Registration:      "closed",
+			AIGateAppKey:      appKey,
+			AIGateSecretKey:   secretKey,
+			AIGateUUAPURL:     eac.URL,
+			AIGateRedirectURL: "loopback",
+			AuthPerMin:        1000,
+			EnrollPerMin:      1000,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer loopSrv.Close()
+		loopHTTP := httptest.NewServer(loopSrv)
+		defer loopHTTP.Close()
+		lbBody, _ := json.Marshal(map[string]string{
+			"challenge":             hex.EncodeToString(crypto.RandomBytes(32)),
+			"loopback_redirect_uri": "http://localhost:19876/callback",
+		})
+		lbResp, err := http.Post(loopHTTP.URL+"/v1/auth/aigate/start", "application/json", bytes.NewReader(lbBody))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lbRaw, _ := io.ReadAll(lbResp.Body)
+		lbResp.Body.Close()
+		if lbResp.StatusCode != http.StatusOK {
+			t.Fatalf("loopback start status=%d body=%s", lbResp.StatusCode, string(lbRaw))
+		}
+		if strings.Contains(string(lbRaw), `"qr_url"`) {
+			t.Fatalf("loopback start must omit qr_url, got: %s", string(lbRaw))
+		}
+	})
+
+	t.Run("UIStdioEmitsQRWithQRURLAndSingleScannedEvent", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HEARTH_HOME", home)
+
+		pr, pw := io.Pipe()
+		var stderr bytes.Buffer
+		cmd := loginCmd()
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetOut(pw)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"--aigate", "--ui-stdio", "--server", mainSrv.URL, "--device", "mac-qr-stdio"})
+
+		cmdDone := make(chan error, 1)
+		go func() {
+			err := cmd.Execute()
+			_ = pw.Close()
+			cmdDone <- err
+		}()
+
+		type rawEvent struct {
+			raw string
+			ev  uiStdioEvent
+		}
+		evCh := make(chan rawEvent, 16)
+		go func() {
+			sc := bufio.NewScanner(pr)
+			for sc.Scan() {
+				line := strings.TrimSpace(sc.Text())
+				if line == "" {
+					continue
+				}
+				var ev uiStdioEvent
+				if err := json.Unmarshal([]byte(line), &ev); err == nil {
+					evCh <- rawEvent{raw: line, ev: ev}
+				}
+			}
+			close(evCh)
+		}()
+
+		// 1. Expect qr event with both qr_url and authorize_url.
+		var qrEv rawEvent
+		select {
+		case qrEv = <-evCh:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for qr event")
+		}
+		if qrEv.ev.Type != "qr" || qrEv.ev.QRURL == "" || !strings.HasPrefix(qrEv.ev.QRURL, bootstrapSrv.URL+"/v1/auth/aigate/go/") {
+			t.Fatalf("unexpected qr event: %s", qrEv.raw)
+		}
+		if !strings.HasPrefix(qrEv.ev.AuthorizeURL, eac.URL+"/oauth2.0/authorize?") {
+			t.Fatalf("unexpected authorize_url in qr event: %s", qrEv.raw)
+		}
+
+		// 2. Simulate phone scanning the short QR URL (302 without completing callback yet).
+		scanResp, err := noRedirectClient.Get(qrEv.ev.QRURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scanResp.Body.Close()
+		if scanResp.StatusCode != http.StatusFound {
+			t.Fatalf("phone scan GET qr_url status = %d, want 302", scanResp.StatusCode)
+		}
+		redirectLoc := scanResp.Header.Get("Location")
+		if redirectLoc != qrEv.ev.AuthorizeURL {
+			t.Fatalf("phone scan redirect Location = %q, want %q", redirectLoc, qrEv.ev.AuthorizeURL)
+		}
+
+		// 3. Expect exact byte-for-byte scanned JSON event.
+		var scannedEv rawEvent
+		select {
+		case scannedEv = <-evCh:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for scanned event")
+		}
+		const wantScannedLine = `{"type":"scanned","event":"scanned","message":"请在手机完成确认"}`
+		if scannedEv.raw != wantScannedLine {
+			t.Fatalf("scanned event JSON = %s, want exact %s", scannedEv.raw, wantScannedLine)
+		}
+
+		// 4. Re-hit qr_url and wait across another poll cycle: must NOT emit duplicate scanned event.
+		if r2, err := noRedirectClient.Get(qrEv.ev.QRURL); err == nil {
+			r2.Body.Close()
+		}
+		select {
+		case extra := <-evCh:
+			t.Fatalf("unexpected extra event before callback completion: %s", extra.raw)
+		case <-time.After(650 * time.Millisecond):
+		}
+
+		// 5. Complete OAuth2 confirmation on phone -> expect success event.
+		cbResp, err := http.Get(redirectLoc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cbResp.Body.Close()
+		if cbResp.StatusCode != http.StatusOK {
+			t.Fatalf("phone confirmation callback status = %d, want 200", cbResp.StatusCode)
+		}
+
+		var successEv rawEvent
+		select {
+		case successEv = <-evCh:
+		case <-time.After(10 * time.Second):
+			t.Fatal("timed out waiting for success event")
+		}
+		if successEv.ev.Type != "success" || successEv.ev.Email != userEmail || successEv.ev.Server != mainSrv.URL || successEv.ev.DeviceID == "" {
+			t.Fatalf("unexpected success event: %s", successEv.raw)
+		}
+
+		if err := <-cmdDone; err != nil {
+			t.Fatalf("ui-stdio login failed: %v (stderr=%s)", err, stderr.String())
+		}
+		for extra := range evCh {
+			t.Fatalf("unexpected trailing event: %s", extra.raw)
+		}
+	})
+}

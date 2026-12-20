@@ -37,7 +37,7 @@ func TestOfflineBundlesAndPairing(t *testing.T) {
 	if !strings.Contains(cmdline, d.PublicURL+"/install.sh") || strings.Contains(cmdline, d.BootstrapURL) || strings.Contains(cmdline, ".tar") {
 		t.Fatalf("unexpected pairing command: %s", cmdline)
 	}
-	for _, path := range []string{"/", "/install.sh", "/v1/me", "/v1/auth/install/login", "/v1/auth/aigate/callback", "/v1/dist", "/bootstrap/unknown.tar"} {
+	for _, path := range []string{"/", "/install.sh", "/v1/me", "/v1/auth/install/login", "/v1/auth/aigate/callback", "/v1/auth/aigate/go/test", "/v1/dist", "/bootstrap/unknown.tar"} {
 		r := httptest.NewRecorder()
 		s.BootstrapHandler().ServeHTTP(r, httptest.NewRequest("GET", path, nil))
 		if r.Code != 404 {
@@ -133,7 +133,13 @@ func TestBootstrapHandlerAIGateCallback(t *testing.T) {
 		t.Fatalf("legacy mode callback on bootstrap: got %d want 404", r.Code)
 	}
 
-	// EAC ApiGo mode mounts only GET /v1/auth/aigate/callback on bootstrap HTTP.
+	r = httptest.NewRecorder()
+	sLegacy.BootstrapHandler().ServeHTTP(r, httptest.NewRequest("GET", "/v1/auth/aigate/go/test", nil))
+	if r.Code != 404 {
+		t.Fatalf("legacy mode go redirect on bootstrap: got %d want 404", r.Code)
+	}
+
+	// EAC ApiGo mode mounts GET /v1/auth/aigate/go/{id} and GET /v1/auth/aigate/callback on bootstrap HTTP.
 	sEAC, err := New(Config{
 		DataDir:         t.TempDir(),
 		AIGateAppKey:    "test-app",
@@ -145,6 +151,19 @@ func TestBootstrapHandlerAIGateCallback(t *testing.T) {
 	}
 	defer sEAC.Close()
 	h := sEAC.BootstrapHandler()
+
+	// GET go/{id} is mounted (unknown/expired id -> 410 HTML, not 404).
+	r = httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest("GET", "/v1/auth/aigate/go/missing", nil))
+	if r.Code != 410 || !strings.Contains(r.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("GET go/{id} on bootstrap: code=%d ct=%q", r.Code, r.Header().Get("Content-Type"))
+	}
+	// POST go/{id} is rejected with 405.
+	r = httptest.NewRecorder()
+	h.ServeHTTP(r, httptest.NewRequest("POST", "/v1/auth/aigate/go/missing", strings.NewReader("{}")))
+	if r.Code != 405 {
+		t.Fatalf("POST go/{id} on bootstrap: got %d want 405", r.Code)
+	}
 
 	// GET callback is mounted (missing state -> 400 HTML, not 404).
 	r = httptest.NewRecorder()
