@@ -54,7 +54,8 @@ for s in 16 32 128 256 512; do
 done
 rm "$ICONSET/full.png"
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
-codesign --force --deep --sign - "$APP"          # ad hoc: no Developer ID needed
+SIGN_ID="${HEARTH_CODESIGN_IDENTITY:--}"
+codesign --force --deep --sign "$SIGN_ID" "$APP" # ad hoc by default: no Developer ID needed
 (cd "$OUT" && rm -f hearth-menubar-darwin.zip && ditto -c -k --keepParent Hearth.app hearth-menubar-darwin.zip)
 unregister_app "$APP_ABS"
 case "$OUT_ABS" in

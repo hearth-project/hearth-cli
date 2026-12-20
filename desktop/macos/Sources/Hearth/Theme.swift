@@ -5,11 +5,10 @@ import SwiftUI
 enum Theme {
     static let accent = Color(red: 0.91, green: 0.45, blue: 0.22)
     /// High-contrast Ember text for links, chips and inline action labels on light and dark cards.
-    static let accentText = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.96, green: 0.56, blue: 0.34, alpha: 1)
-            : NSColor(red: 0.76, green: 0.32, blue: 0.11, alpha: 1)
-    })
+    static let accentText = adaptive(
+        light: NSColor(red: 0.74, green: 0.30, blue: 0.10, alpha: 1),
+        dark:  NSColor(red: 0.96, green: 0.56, blue: 0.34, alpha: 1)
+    )
     static let ok = Color(red: 0.20, green: 0.68, blue: 0.42)
     static let warn = Color(red: 0.88, green: 0.60, blue: 0.13)
     static let bad = Color(red: 0.86, green: 0.30, blue: 0.27)
@@ -18,30 +17,86 @@ enum Theme {
     static let purple = Color(red: 0.55, green: 0.40, blue: 0.85)
     static let teal = Color(red: 0.16, green: 0.64, blue: 0.66)
     static let slate = Color(red: 0.42, green: 0.47, blue: 0.56)
+
+    // Appearance-aware semantic foregrounds calibrated for >= 4.5:1 WCAG contrast in both Aqua and DarkAqua.
+    static let okText = adaptive(
+        light: NSColor(red: 0.11, green: 0.49, blue: 0.29, alpha: 1),
+        dark:  NSColor(red: 0.34, green: 0.82, blue: 0.56, alpha: 1)
+    )
+    static let warnText = adaptive(
+        light: NSColor(red: 0.65, green: 0.39, blue: 0.02, alpha: 1),
+        dark:  NSColor(red: 0.96, green: 0.72, blue: 0.28, alpha: 1)
+    )
+    static let badText = adaptive(
+        light: NSColor(red: 0.74, green: 0.19, blue: 0.18, alpha: 1),
+        dark:  NSColor(red: 0.98, green: 0.45, blue: 0.42, alpha: 1)
+    )
+    static let blueText = adaptive(
+        light: NSColor(red: 0.14, green: 0.39, blue: 0.78, alpha: 1),
+        dark:  NSColor(red: 0.46, green: 0.70, blue: 1.00, alpha: 1)
+    )
+    static let tealText = adaptive(
+        light: NSColor(red: 0.07, green: 0.46, blue: 0.48, alpha: 1),
+        dark:  NSColor(red: 0.32, green: 0.80, blue: 0.82, alpha: 1)
+    )
+
     /// Opaque canvas fallback for snapshots and Reduce Transparency mode so
     /// grouped cards keep clear elevation in light mode.
-    static let menuBackground = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor.windowBackgroundColor
-            : NSColor(white: 0.955, alpha: 1)
-    })
-    /// The grouped cards: nearly white on a light menu, a lifted gray on dark.
-    static let card = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 1, alpha: 0.07)
-            : NSColor(white: 1, alpha: 0.72)
-    })
-    static let surfaceMuted = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(white: 1, alpha: 0.045)
-            : NSColor(white: 0, alpha: 0.035)
-    })
+    static let menuBackground = adaptive(
+        light: NSColor(white: 0.945, alpha: 1),
+        dark:  NSColor.windowBackgroundColor
+    )
+    /// Elevated popover card surface with crisp separation over vibrancy & opaque canvas.
+    static let popoverCard = adaptive(
+        light: NSColor(white: 1.0, alpha: 0.94),
+        dark:  NSColor(white: 1.0, alpha: 0.095)
+    )
+    static let popoverHairline = adaptive(
+        light: NSColor(white: 0.0, alpha: 0.085),
+        dark:  NSColor(white: 1.0, alpha: 0.115)
+    )
+    static let controlSurface = adaptive(
+        light: NSColor(white: 1.0, alpha: 0.95),
+        dark:  NSColor(white: 1.0, alpha: 0.08)
+    )
+    static let controlSurfaceHover = adaptive(
+        light: NSColor(white: 0.965, alpha: 1.0),
+        dark:  NSColor(white: 1.0, alpha: 0.13)
+    )
+    static let controlBorder = adaptive(
+        light: NSColor(white: 0.0, alpha: 0.12),
+        dark:  NSColor(white: 1.0, alpha: 0.14)
+    )
+    /// The grouped cards in Console pages: crisp lifted white in light mode, lifted gray in dark.
+    static let card = adaptive(
+        light: NSColor(white: 1.0, alpha: 0.88),
+        dark:  NSColor(white: 1.0, alpha: 0.085)
+    )
+    static let surfaceMuted = adaptive(
+        light: NSColor(white: 0.0, alpha: 0.04),
+        dark:  NSColor(white: 1.0, alpha: 0.05)
+    )
+
+    private static func adaptive(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
 
     static func envColor(_ env: String) -> Color {
         switch env {
         case "ok": return ok
         case "warn": return warn
         case "error": return bad
+        default: return idle
+        }
+    }
+
+    static func envTextColor(_ env: String) -> Color {
+        switch env {
+        case "ok": return okText
+        case "warn": return warnText
+        case "error": return badText
         default: return idle
         }
     }
@@ -61,7 +116,7 @@ extension View {
     func cardSurface(radius: CGFloat = 12) -> some View {
         self
             .background(Theme.card, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.popoverHairline))
     }
 }
 

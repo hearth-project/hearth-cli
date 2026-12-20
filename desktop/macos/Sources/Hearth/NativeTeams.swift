@@ -83,7 +83,7 @@ struct TeamsPage: View {
                         .controlSize(.small)
                 }
                 if t.role != "reader" && t.via == nil {
-                    Menu {
+                    OverflowMenuButton(accessibilityLabel: "团队 \(t.name) 操作", size: 28) {
                         if t.role == "owner" {
                             Button(t.repo == nil ? "绑定 git 仓库…" : "修改仓库绑定…") { bindingPrefix = false; binding = t }
                             if t.repo != nil {
@@ -94,8 +94,7 @@ struct TeamsPage: View {
                             Divider()
                         }
                         Button("退出团队…", role: .destructive) { leaving = t }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    }
                 }
             }
             if !t.members.isEmpty {
@@ -349,13 +348,33 @@ struct RepoSheet: View {
             Form {
                 TextField("仓库地址", text: $url, prompt: Text("ssh://you@icode.example.com:8235/group/repo"))
                 TextField("分支", text: $ref, prompt: Text("留空 = 默认分支"))
-                Picker("同步机器", selection: $device) {
-                    ForEach(machines) { d in Text((d.alias?.isEmpty == false ? d.alias! : d.name) + ((d.online ?? false) ? "" : "（离线）")).tag(d.id) }
+                LabeledContent("同步机器") {
+                    DropdownPicker(
+                        "同步机器",
+                        options: machines.map { d in
+                            DropdownOption(
+                                value: d.id,
+                                title: d.alias?.isEmpty == false ? d.alias! : d.name,
+                                subtitle: (d.online ?? false) ? nil : "离线",
+                                statusDot: (d.online ?? false) ? Theme.ok : Theme.idle
+                            )
+                        },
+                        selection: $device,
+                        style: .field,
+                        placeholder: "请选择同步机器"
+                    )
                 }
-                Picker("回推方式", selection: $push) {
-                    Text("提评审（refs/for/分支）").tag("cr")
-                    Text("推到分支 hearth/team-\(team.name)").tag("branch")
-                    Text("不回推").tag("off")
+                LabeledContent("回推方式") {
+                    DropdownPicker(
+                        "回推方式",
+                        options: [
+                            DropdownOption(value: "cr", title: "提评审（refs/for/分支）"),
+                            DropdownOption(value: "branch", title: "推到分支 hearth/team-\(team.name)"),
+                            DropdownOption(value: "off", title: "不回推"),
+                        ],
+                        selection: $push,
+                        style: .field
+                    )
                 }
                 TextField("提交前缀", text: $commitPrefix, prompt: Text("可选，如 iCafe 卡片号 proj-123（仓库要求时填）"))
                     .focused($prefixFocused)
