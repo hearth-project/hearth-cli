@@ -34,7 +34,12 @@ func importedPath(home string) string { return filepath.Join(home, "lib-imported
 func AutoImportTargets(home string) []library.Target {
 	var out []library.Target
 	seen := map[string]bool{}
+	explicitWS := WorkspaceOf(home)
+	guarded := paths.BackgroundTCCGuarded()
 	add := func(t library.Target) {
+		if guarded && paths.ResolvesToTCCProtectedPath(t.Root) {
+			return
+		}
 		if fi, err := os.Stat(t.Root); err != nil || !fi.IsDir() || seen[t.Root] {
 			return
 		}
@@ -44,7 +49,16 @@ func AutoImportTargets(home string) []library.Target {
 	for _, t := range library.DefaultTargets() {
 		add(t)
 	}
+	// In background daemon / GUI mode without an explicit workspace, constrain
+	// automatic scans strictly to home agent roots (never walk arbitrary
+	// inherited workspace paths or macOS TCC-protected folders).
+	if guarded && explicitWS == "" {
+		return out
+	}
 	if ws := paths.Workspace(); ws != "" {
+		if explicitWS == "" && paths.ResolvesToTCCProtectedPath(ws) {
+			return out
+		}
 		if h, _ := os.UserHomeDir(); ws != h {
 			add(library.CodexTarget(filepath.Join(ws, ".codex")))
 			add(library.ClaudeTarget(filepath.Join(ws, ".claude")))

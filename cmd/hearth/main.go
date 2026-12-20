@@ -74,6 +74,11 @@ func rootCommand() *cobra.Command {
 				}
 			}
 			os.Setenv("HEARTH_HOME", home)
+		} else if cmd.Name() == "daemon" && os.Getenv("HEARTH_HOME") == "" {
+			// Background `hearth daemon` without explicit --workspace or HEARTH_HOME
+			// defaults cleanly to ~/.hearth and never walks an inherited cwd.
+			os.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "1")
+			os.Setenv("HEARTH_HOME", client.DefaultHome())
 		}
 		if cmd.Name() != "server" && (cmd.Parent() == nil || cmd.Parent().Name() != "server") {
 			home := client.Activate()
@@ -516,7 +521,9 @@ func resolveLoginServer(home, server string, cfg *client.Config, cfgErr error) s
 
 type uiStdioEvent struct {
 	Type         string `json:"type"`
+	Event        string `json:"event,omitempty"`
 	AuthorizeURL string `json:"authorize_url,omitempty"`
+	QRURL        string `json:"qr_url,omitempty"`
 	ExpiresIn    int    `json:"expires_in,omitempty"`
 	Email        string `json:"email,omitempty"`
 	Server       string `json:"server,omitempty"`
@@ -637,11 +644,19 @@ func runLoginUIStdio(cmd *cobra.Command, home, server, email, device, caCert str
 			NoBrowser: true,
 			Quiet:     true,
 			ForceEAC:  true,
-			OnAuthorize: func(authorizeURL string, expiresIn int) {
+			OnAuthorize: func(authorizeURL, qrURL string, expiresIn int) {
 				emitter.emit(uiStdioEvent{
 					Type:         "qr",
 					AuthorizeURL: authorizeURL,
+					QRURL:        qrURL,
 					ExpiresIn:    expiresIn,
+				})
+			},
+			OnScanned: func() {
+				emitter.emit(uiStdioEvent{
+					Type:    "scanned",
+					Event:   "scanned",
+					Message: "请在手机完成确认",
 				})
 			},
 		})

@@ -24,8 +24,12 @@ func Home() string {
 	if h := os.Getenv("HEARTH_HOME"); h != "" {
 		return h
 	}
-	if ws := FindWorkspace("."); ws != "" {
-		return WorkspaceHomeHere(ws)
+	if !paths.WorkspaceDiscoveryDisabled() {
+		if cwd, err := os.Getwd(); err == nil && !paths.ResolvesToTCCProtectedPath(cwd) {
+			if ws := FindWorkspace(cwd); ws != "" {
+				return WorkspaceHomeHere(ws)
+			}
+		}
 	}
 	h, err := os.UserHomeDir()
 	if err != nil {
@@ -177,8 +181,8 @@ func Activate() string {
 	}
 	// Otherwise the working directory of this kind of machine, if a
 	// profile (library/machines.toml) defines one.
-	if os.Getenv("HEARTH_WORKSPACE") == "" {
-		if ws := profileWorkspace(home); ws != "" {
+	if os.Getenv("HEARTH_WORKSPACE") == "" && !paths.WorkspaceDiscoveryDisabled() {
+		if ws := profileWorkspace(home); ws != "" && (WorkspaceOf(home) != "" || !paths.ResolvesToTCCProtectedPath(ws)) {
 			os.Setenv("HEARTH_WORKSPACE", ws)
 			os.Setenv("HEARTH_WORKSPACE_FROM_PROFILE", "1")
 		}

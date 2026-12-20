@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
 // Disks several machines mount (cluster storage): a workspace there is the
@@ -222,7 +224,7 @@ func FoundHome(home string) bool {
 // shared by several people (one Unix account), so an MCP server registered
 // there resolves the right person's workspace from the working directory.
 func HomeFor(cwd string) string {
-	if cwd != "" {
+	if cwd != "" && !paths.WorkspaceDiscoveryDisabled() && !paths.ResolvesToTCCProtectedPath(cwd) {
 		if ws := FindWorkspace(cwd); ws != "" {
 			return WorkspaceHomeHere(ws)
 		}

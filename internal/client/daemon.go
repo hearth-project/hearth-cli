@@ -77,6 +77,9 @@ func StartDaemon(home, exe string, extraArgs ...string) (int, error) {
 	// Clear any stale pid file left by a crashed/killed daemon so we do not
 	// mistake the old pid for the new process while LockDaemon writes daemon.pid.
 	_ = os.Remove(pidPath(home))
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return 0, err
+	}
 	logf, err := os.OpenFile(DaemonLog(home), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, err
@@ -88,7 +91,12 @@ func StartDaemon(home, exe string, extraArgs ...string) (int, error) {
 	}
 	defer devnull.Close()
 	cmd := exec.Command(exe, append([]string{"daemon"}, extraArgs...)...)
-	cmd.Env = append(os.Environ(), "HEARTH_HOME="+home)
+	cmd.Dir = home
+	env := append(os.Environ(), "HEARTH_HOME="+home, "HEARTH_DAEMON=1")
+	if WorkspaceOf(home) == "" {
+		env = append(env, "HEARTH_NO_WORKSPACE_DISCOVERY=1")
+	}
+	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -177,7 +185,12 @@ func ScheduleDaemonRestart(home, exe string, delay time.Duration) error {
 		args = append(args, "--delay", delay.String())
 	}
 	cmd := exec.Command(exe, args...)
-	cmd.Env = append(os.Environ(), "HEARTH_HOME="+home)
+	cmd.Dir = home
+	env := append(os.Environ(), "HEARTH_HOME="+home, "HEARTH_DAEMON=1")
+	if WorkspaceOf(home) == "" {
+		env = append(env, "HEARTH_NO_WORKSPACE_DISCOVERY=1")
+	}
+	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

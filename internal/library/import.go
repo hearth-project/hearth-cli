@@ -1,6 +1,7 @@
 package library
 
 import (
+	"github.com/hearth-project/hearth-cli/internal/paths"
 	"github.com/hearth-project/hearth-cli/skills"
 
 	"fmt"
@@ -30,14 +31,22 @@ func Import(lib Library, t Target, manifestPath string, overwrite bool) ([]Actio
 	}
 	var acts []Action
 	skip := func(p, item, why string) { acts = append(acts, Action{Path: p, Item: item, Op: "skip", Detail: why}) }
+	guarded := paths.BackgroundTCCGuarded()
+	if guarded && paths.ResolvesToTCCProtectedPath(t.Root) {
+		return acts, nil
+	}
 
 	// Skills
-	entries, err := os.ReadDir(filepath.Join(t.Root, "skills"))
+	skillsRoot := filepath.Join(t.Root, "skills")
+	if guarded && paths.ResolvesToTCCProtectedPath(skillsRoot) {
+		return acts, nil
+	}
+	entries, err := os.ReadDir(skillsRoot)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 	for _, e := range entries {
-		name, src := e.Name(), filepath.Join(t.Root, "skills", e.Name())
+		name, src := e.Name(), filepath.Join(skillsRoot, e.Name())
 		item := "skill:" + name
 		switch {
 		case strings.HasPrefix(name, "."):
@@ -46,6 +55,9 @@ func Import(lib Library, t Target, manifestPath string, overwrite bool) ([]Actio
 			continue
 		case !ValidName(name):
 			skip(src, item, "invalid name")
+			continue
+		case guarded && paths.ResolvesToTCCProtectedPath(src):
+			skip(src, item, "macOS protected path")
 			continue
 		}
 		md, err := os.ReadFile(filepath.Join(src, "SKILL.md"))
@@ -91,17 +103,25 @@ func Import(lib Library, t Target, manifestPath string, overwrite bool) ([]Actio
 		return acts, nil
 	}
 	// Agents
-	entries, err = os.ReadDir(filepath.Join(t.Root, "agents"))
+	agentsRoot := filepath.Join(t.Root, "agents")
+	if guarded && paths.ResolvesToTCCProtectedPath(agentsRoot) {
+		return acts, nil
+	}
+	entries, err = os.ReadDir(agentsRoot)
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
 	}
 	for _, e := range entries {
-		src := filepath.Join(t.Root, "agents", e.Name())
+		src := filepath.Join(agentsRoot, e.Name())
 		if e.IsDir() {
 			acts = append(acts, Action{Path: src, Op: "warn", Detail: "directory next to agent definitions not imported (copy companion files manually)"})
 			continue
 		}
 		if !strings.HasSuffix(e.Name(), t.agentExt) || managed(src) {
+			continue
+		}
+		if guarded && paths.ResolvesToTCCProtectedPath(src) {
+			skip(src, "agent", "macOS protected path")
 			continue
 		}
 		data, err := os.ReadFile(src)
@@ -136,15 +156,17 @@ func Import(lib Library, t Target, manifestPath string, overwrite bool) ([]Actio
 
 	// Instructions
 	src := t.instrPath()
-	if data, err := os.ReadFile(src); t.instrFile != "" && err == nil && !managed(src) {
-		dst := lib.InstructionsFile()
-		if _, err := os.Stat(dst); err == nil && !overwrite {
-			skip(src, "instructions", "already in library (use --overwrite)")
-		} else {
-			if err := writeFile(dst, data); err != nil {
-				return acts, err
+	if t.instrFile != "" && !(guarded && paths.ResolvesToTCCProtectedPath(src)) {
+		if data, err := os.ReadFile(src); err == nil && !managed(src) {
+			dst := lib.InstructionsFile()
+			if _, err := os.Stat(dst); err == nil && !overwrite {
+				skip(src, "instructions", "already in library (use --overwrite)")
+			} else {
+				if err := writeFile(dst, data); err != nil {
+					return acts, err
+				}
+				acts = append(acts, Action{Path: src, Item: "instructions", Op: "import"})
 			}
-			acts = append(acts, Action{Path: src, Item: "instructions", Op: "import"})
 		}
 	}
 	return acts, nil

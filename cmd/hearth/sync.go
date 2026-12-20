@@ -276,10 +276,15 @@ func daemonCmd() *cobra.Command {
 		Use:   "daemon",
 		Short: "Continuously sync skills library, SSH connectivity, and machine heartbeat in the foreground",
 		RunE: func(*cobra.Command, []string) error {
+			os.Setenv("HEARTH_DAEMON", "1")
 			client.EnsureUserPath() // tools the user installed after whatever started the daemon
 			e, err := engine()
 			if err != nil {
 				return err
+			}
+			if client.WorkspaceOf(e.Home) == "" {
+				os.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "1")
+				client.PinSafeDaemonCwd(e.Home)
 			}
 			lock, err := client.LockDaemon(e.Home)
 			if err != nil {

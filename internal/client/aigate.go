@@ -42,7 +42,8 @@ type AIGateScanOptions struct {
 	NoBrowser   bool
 	Quiet       bool // suppress human-readable stderr prompts
 	ForceEAC    bool // always use direct EAC OAuth2 flow even if HEARTH_AIGATE_PATH is set
-	OnAuthorize func(authorizeURL string, expiresIn int)
+	OnAuthorize func(authorizeURL, qrURL string, expiresIn int)
+	OnScanned   func()
 }
 
 // AIGateLoginOptions customizes vault unlock and login behavior (e.g. for --ui-stdio).
@@ -137,12 +138,12 @@ func openBrowserURL(rawURL string) {
 	_ = cmd.Start()
 }
 
-func notifyAIGateAuthorizeURL(authorizeURL string, expiresIn int, opts AIGateScanOptions) {
+func notifyAIGateAuthorizeURL(authorizeURL, qrURL string, expiresIn int, opts AIGateScanOptions) {
 	if !opts.Quiet {
 		fmt.Fprintf(os.Stderr, "Open this URL in your browser to sign in with Ruliu / EAC:\n  %s\nWaiting for authentication...\n", authorizeURL)
 	}
 	if opts.OnAuthorize != nil {
-		opts.OnAuthorize(authorizeURL, expiresIn)
+		opts.OnAuthorize(authorizeURL, qrURL, expiresIn)
 	}
 	if AIGateAuthURLHandler != nil {
 		AIGateAuthURLHandler(authorizeURL)
@@ -223,11 +224,12 @@ func scanAIGateEAC(ctx context.Context, home, server, expected string, opts AIGa
 		expiresIn = 300
 	}
 	ttl := time.Duration(expiresIn) * time.Second
-	notifyAIGateAuthorizeURL(startResp.AuthorizeURL, expiresIn, opts)
+	notifyAIGateAuthorizeURL(startResp.AuthorizeURL, startResp.QRURL, expiresIn, opts)
 
 	deadline := time.NewTimer(ttl)
 	defer deadline.Stop()
 	interval := 200 * time.Millisecond
+	scannedNotified := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -246,6 +248,15 @@ func scanAIGateEAC(ctx context.Context, home, server, expected string, opts AIGa
 				return nil, fmt.Errorf("%w: %w", ErrAIGateExpired, err)
 			}
 			return nil, err
+		}
+		if pollResp.Status == "scanned" && !scannedNotified {
+			scannedNotified = true
+			if !opts.Quiet {
+				fmt.Fprintln(os.Stderr, "Scanned — please confirm on your phone...")
+			}
+			if opts.OnScanned != nil {
+				opts.OnScanned()
+			}
 		}
 		if pollResp.Status == "ready" {
 			email := parseAIGateEmail(pollResp.Email)
@@ -317,7 +328,7 @@ func scanAIGateEACLoopback(ctx context.Context, a *API, verifier, challenge, exp
 		expiresIn = 300
 	}
 	ttl := time.Duration(expiresIn) * time.Second
-	notifyAIGateAuthorizeURL(startResp.AuthorizeURL, expiresIn, opts)
+	notifyAIGateAuthorizeURL(startResp.AuthorizeURL, startResp.QRURL, expiresIn, opts)
 
 	timer := time.NewTimer(ttl)
 	defer timer.Stop()

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
 // GPUMetric is a lightweight point-in-time snapshot of one GPU.
@@ -54,7 +56,7 @@ func SampleResources(home string) *ResourceSnapshot {
 	snap.MemTotalMB, snap.MemAvailMB = sampleMemoryMB()
 
 	diskPath := WorkspaceOf(home)
-	if diskPath == "" {
+	if diskPath == "" || (paths.BackgroundTCCGuarded() && paths.ResolvesToTCCProtectedPath(diskPath)) {
 		diskPath, _ = os.UserHomeDir()
 	}
 	if diskPath == "" {
