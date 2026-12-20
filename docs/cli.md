@@ -811,7 +811,10 @@ hearth device rename [<machine>] <name>
 Revoke a device's access (rotate any credentials it had)
 
 ```text
-hearth device revoke <id>
+hearth device revoke <id> [flags]
+
+Flags:
+      --yes[=true|false]   revoke without asking
 ```
 
 ## hearth join

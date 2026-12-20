@@ -3,17 +3,47 @@ package main
 import (
 	"fmt"
 	"os"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/dustin/go-humanize"
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/hearth-project/hearth-cli/internal/client"
 )
 
 func deviceCmd() *cobra.Command {
 	c := &cobra.Command{Use: "device", Short: "Manage devices"}
+	var revokeYes bool
+	revoke := &cobra.Command{
+		Use: "revoke <id>", Short: "Revoke a device's access (rotate any credentials it had)", Args: cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			e, err := engine()
+			if err != nil {
+				return err
+			}
+			// The prompt goes to stderr and the answer to stdin, so
+			// interactivity is about stdin being a terminal — not the combined
+			// isTTY(), which also demands a TTY stdout and would wrongly
+			// refuse a terminal user whose stdout is redirected.
+			proceed, err := confirmRevoke(args[0], revokeYes, askLine, term.IsTerminal(int(os.Stdin.Fd())))
+			if err != nil {
+				return err
+			}
+			if !proceed {
+				fmt.Println("not revoked")
+				return nil
+			}
+			if err := e.API.RevokeDevice(args[0]); err != nil {
+				return err
+			}
+			fmt.Println("revoked", args[0])
+			return nil
+		},
+	}
+	revoke.Flags().BoolVar(&revokeYes, "yes", false, "revoke without asking")
 	c.AddCommand(&cobra.Command{
 		Use: "list", Short: "List devices",
 		RunE: func(*cobra.Command, []string) error {
@@ -72,19 +102,24 @@ func deviceCmd() *cobra.Command {
 			_, _, _ = writeSSHConfig(e, false)
 			return nil
 		},
-	}, &cobra.Command{
-		Use: "revoke <id>", Short: "Revoke a device's access (rotate any credentials it had)", Args: cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			e, err := engine()
-			if err != nil {
-				return err
-			}
-			if err := e.API.RevokeDevice(args[0]); err != nil {
-				return err
-			}
-			fmt.Println("revoked", args[0])
-			return nil
-		},
-	})
+	}, revoke)
 	return c
+}
+
+// confirmRevoke gates the destructive `device revoke`: --yes or a terminal
+// "y"/"yes" proceeds; a non-terminal without --yes is refused with an
+// actionable error; and a negative or empty answer cancels (proceed=false,
+// no error) so the caller exits cleanly without revoking.
+func confirmRevoke(id string, yes bool, ask func(string) (string, bool), tty bool) (bool, error) {
+	if yes {
+		return true, nil
+	}
+	if !tty {
+		return false, fmt.Errorf("revoking device %s rotates its credentials and cannot be undone; re-run with --yes to confirm", id)
+	}
+	a, ok := ask(fmt.Sprintf("Revoke device %s? It rotates its credentials and cannot be undone. [y/N] ", id))
+	if !ok || !strings.EqualFold(a, "y") && !strings.EqualFold(a, "yes") {
+		return false, nil
+	}
+	return true, nil
 }

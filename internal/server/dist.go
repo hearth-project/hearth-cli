@@ -268,11 +268,17 @@ if [ "${HEARTH_NO_PATH:-}" != "1" ]; then
         fi
       done ;;
   esac
-  line="export PATH=\"$BIN_DIR:\$PATH\"  # added by the hearth installer"
-  for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile" "$HOME/.bash_profile"; do
+  # The PATH line is idempotent: macOS Terminal runs zsh as a login shell,
+  # which sources ~/.zprofile then ~/.zshrc, so both files get the same guard
+  # and only the first one prepends the bin dir.
+  line="case \":\$PATH:\" in *\":$BIN_DIR:\"*) ;; *) export PATH=\"$BIN_DIR:\$PATH\" ;; esac  # added by the hearth installer"
+  # Put hearth on PATH for new terminals: extend every shell startup file,
+  # creating it when missing so a clean machine (no Homebrew, no pre-existing
+  # rc files) still finds hearth. ~/.bash_profile is only extended, never
+  # created: creating it would stop bash login shells from sourcing ~/.profile.
+  for rc in "$HOME/.zprofile" "$HOME/.zshrc" "$HOME/.profile" "$HOME/.bash_profile" "$HOME/.bashrc"; do
     case "$rc" in
-      */.bashrc|*/.profile) ;;          # create these if missing
-      *) [ -f "$rc" ] || continue ;;     # only extend existing zsh / bash_profile
+      */.bash_profile) [ -f "$rc" ] || continue ;;
     esac
     if ! grep -qsF "added by the hearth installer" "$rc"; then
       printf '\n%s\n' "$line" >> "$rc"
