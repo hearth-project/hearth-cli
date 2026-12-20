@@ -212,20 +212,41 @@ final class PortalStore: ObservableObject {
     @Published var error: String?
     @Published var loading = false
     @Published var loginExpired = false
+    @Published var loadState: StoreLoadState = .initial
     @Published var updated: Date?
+
+    var isOffline: Bool { loadState == .offline }
 
     init() {}
 
     /// Sample data for snapshots.
-    init(fixture r: PortalReply) {
+    init(fixture r: PortalReply, offlineSyncedAt: Date? = nil) {
         me = r.docs.me
         library = r.docs.library
         teams = r.docs.teams ?? []
         devices = r.docs.devices ?? []
         settings = r.docs.settings
         intents = r.docs.intents ?? []
-        error = r.errors?.isEmpty == false ? r.errors!.values.sorted().joined(separator: "；") : nil
-        updated = Snapshot.referenceUnix.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
+        if let syncedAt = offlineSyncedAt {
+            error = HearthCLI.Failure.offline("dial tcp: lookup hearth.example.com: no such host").localizedDescription
+            updated = syncedAt
+            loadState = .offline
+        } else {
+            error = r.errors?.isEmpty == false ? r.errors!.values.sorted().joined(separator: "；") : nil
+            updated = Snapshot.referenceUnix.map { Date(timeIntervalSince1970: TimeInterval($0)) } ?? Date()
+            loadState = .ready
+        }
+    }
+
+    private func clearAccountData() {
+        me = nil
+        library = nil
+        teams = []
+        devices = []
+        settings = nil
+        intents = []
+        pendingResident = nil
+        updated = nil
     }
 
     func refresh() async {
@@ -244,14 +265,26 @@ final class PortalStore: ObservableObject {
             if let p = pendingResident, Set(p) == Set(settings?.resident ?? []) { pendingResident = nil }
             error = r.errors?.isEmpty == false ? r.errors!.values.sorted().joined(separator: "；") : nil
             loginExpired = false
+            loadState = .ready
             updated = Date()
         } catch {
             if case HearthCLI.Failure.loginExpired = error {
+                clearAccountData()
                 loginExpired = true
-                me = nil; library = nil; teams = []
                 self.error = nil
+                loadState = .loginExpired
+            } else if case HearthCLI.Failure.deviceRevoked = error {
+                clearAccountData()
+                loginExpired = false
+                self.error = HearthCLI.Failure.deviceRevoked.localizedDescription
+                loadState = .deviceRevoked
+            } else if let cliError = error as? HearthCLI.Failure, cliError.isOffline {
+                loginExpired = false
+                self.error = cliError.localizedDescription
+                loadState = .offline
             } else {
                 self.error = error.localizedDescription
+                loadState = .refreshFailed
             }
         }
     }

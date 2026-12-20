@@ -20,9 +20,15 @@ enum Snapshot {
         referenceUnix = list.machines.map(\.last_seen).max()
         let fixtureDir = URL(fileURLWithPath: fixture).deletingLastPathComponent()
         let store = MachineStore(fixture: list)
+        let refUnix = referenceUnix ?? Int64(Date().timeIntervalSince1970)
+        let refDate = Date(timeIntervalSince1970: TimeInterval(refUnix))
+        let offlineSyncedAt = Date(timeIntervalSince1970: TimeInterval(refUnix - 12 * 60))
+        let offlineStore = MachineStore(fixture: list, offlineSyncedAt: offlineSyncedAt)
+        let offlineEmptyStore = MachineStore.offlineEmptyFixture(referenceDate: refDate)
         let first = store.machines.first(where: { !$0.isThis })?.id ?? store.machines.first?.id
         let expired = MachineStore(fixture: list)
         expired.loginExpired = true
+        expired.loadState = .loginExpired
         expired.list = nil
         if let first {
             let page = MachinesPage(store: store, portal: PortalStore(), selectedID: first)
@@ -32,7 +38,14 @@ enum Snapshot {
         let portalPath = ProcessInfo.processInfo.environment["HEARTH_PORTAL_FIXTURE"]
             ?? (FileManager.default.fileExists(atPath: defaultPortal) ? defaultPortal : nil)
         if let pf = portalPath {
-            renderNative(store: store, portalFixture: pf, outDir: outDir)
+            renderNative(
+                store: store,
+                offlineStore: offlineStore,
+                offlineEmptyStore: offlineEmptyStore,
+                offlineSyncedAt: offlineSyncedAt,
+                portalFixture: pf,
+                outDir: outDir
+            )
         }
         let defaultAdmin = fixtureDir.appendingPathComponent("admin.json").path
         let adminPath = ProcessInfo.processInfo.environment["HEARTH_ADMIN_FIXTURE"]
@@ -41,7 +54,12 @@ enum Snapshot {
             renderAdmin(fixture: af, outDir: outDir)
         }
         for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
-            for (suffix, open, s) in [("", nil as String?, store), ("-open", first, store), ("-expired", nil as String?, expired)] {
+            for (suffix, open, s) in [
+                ("", nil as String?, store),
+                ("-open", first, store),
+                ("-expired", nil as String?, expired),
+                ("-offline", nil as String?, offlineStore),
+            ] {
                 let view = MenuView(store: s, updates: AppUpdateStore(start: false), openConsole: { _, _ in }, snapshot: true, expanded: open)
                     .environment(\.colorScheme, scheme)
                 let host = NSHostingView(rootView: view)
@@ -58,16 +76,27 @@ enum Snapshot {
     }
 
     /// The native window's pages (HEARTH_PORTAL_FIXTURE = `hearth app data --json` output).
-    @MainActor static func renderNative(store: MachineStore, portalFixture: String, outDir: String) {
+    @MainActor static func renderNative(
+        store: MachineStore,
+        offlineStore: MachineStore,
+        offlineEmptyStore: MachineStore,
+        offlineSyncedAt: Date,
+        portalFixture: String,
+        outDir: String
+    ) {
         guard let data = FileManager.default.contents(atPath: portalFixture),
               let reply = try? JSONDecoder().decode(PortalReply.self, from: data) else {
             FileHandle.standardError.write("cannot read \(portalFixture)\n".data(using: .utf8)!)
             exit(1)
         }
         let portal = PortalStore(fixture: reply)
+        let offlinePortal = PortalStore(fixture: reply, offlineSyncedAt: offlineSyncedAt)
         let pages: [(String, AnyView)] = [
             ("overview", AnyView(OverviewPage(portal: portal, machines: store, go: { _ in }))),
+            ("overview-offline", AnyView(OverviewPage(portal: offlinePortal, machines: offlineStore, go: { _ in }))),
             ("machines", AnyView(MachinesPage(store: store, portal: portal))),
+            ("machines-offline", AnyView(MachinesPage(store: offlineStore, portal: offlinePortal))),
+            ("machines-offline-empty", AnyView(MachinesPage(store: offlineEmptyStore, portal: PortalStore()))),
             ("library", AnyView(LibraryPage(portal: portal, machines: store))),
             ("teams", AnyView(TeamsPage(portal: portal))),
             ("settings", AnyView(MySettingsPage(portal: portal, go: { _ in }))),

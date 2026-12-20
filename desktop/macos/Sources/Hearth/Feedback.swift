@@ -87,12 +87,70 @@ struct InlineBanner: View {
     }
 }
 
+/// Non-blocking status banner for store states (offline with stale cached data,
+/// generic refresh failures, or revoked device) rendered above page content.
+struct StateBanner: View {
+    enum Kind: Equatable {
+        case offline(lastSyncedAt: Date?)
+        case refreshFailed(String)
+        case deviceRevoked
+    }
+
+    var kind: Kind
+    var loading: Bool = false
+    var retry: (() -> Void)? = nil
+
+    private var tone: BannerTone {
+        switch kind {
+        case .offline: return .warning
+        case .refreshFailed, .deviceRevoked: return .error
+        }
+    }
+
+    private var icon: String {
+        switch kind {
+        case .offline: return "wifi.slash"
+        case .refreshFailed: return BannerTone.error.defaultIcon
+        case .deviceRevoked: return "exclamationmark.shield.fill"
+        }
+    }
+
+    private var text: String {
+        switch kind {
+        case .offline(let syncedAt):
+            if let syncedAt {
+                let relative = HearthDate.relative(syncedAt)
+                let prefix = relative.first?.isASCII == true ? " " : ""
+                return "服务器不可达 · 显示的是\(prefix)\(relative)的内容"
+            }
+            return "服务器不可达 · 当前显示的是缓存内容"
+        case .refreshFailed(let message):
+            return message
+        case .deviceRevoked:
+            return HearthCLI.Failure.deviceRevoked.localizedDescription
+        }
+    }
+
+    var body: some View {
+        InlineBanner(
+            tone: tone,
+            icon: icon,
+            text: text,
+            actionTitle: retry == nil ? nil : (loading ? "重试中…" : "重试"),
+            actionDisabled: loading,
+            action: retry
+        )
+    }
+}
+
 /// Reusable async initial-loading and failure/retry state for console pages, admin pages and sheets.
 struct AsyncStateView: View {
     var loading: Bool
     var error: String?
     var loadingTitle: String = "正在加载…"
     var errorTitle: String = "读取失败"
+    var icon: String = "exclamationmark.triangle.fill"
+    var iconTint: Color = Theme.warn
     var compact: Bool = false
     var retry: (() -> Void)? = nil
 
@@ -100,9 +158,9 @@ struct AsyncStateView: View {
         Group {
             if let error, !error.isEmpty {
                 VStack(spacing: compact ? 8 : 10) {
-                    Image(systemName: "exclamationmark.triangle.fill")
+                    Image(systemName: icon)
                         .font(.system(size: compact ? 18 : 22))
-                        .foregroundStyle(Theme.warn)
+                        .foregroundStyle(iconTint)
                     Text(errorTitle)
                         .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold))
                     Text(error)

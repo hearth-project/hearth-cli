@@ -22,22 +22,28 @@ struct MySettingsPage: View {
 
     var body: some View {
         PageScroll(title: "我的设置") {
-            if portal.me == nil && portal.library == nil && (portal.loading || portal.error != nil) {
+            if portal.me == nil && portal.library == nil && (portal.loading || portal.error != nil || portal.isOffline) {
                 AsyncStateView(
                     loading: portal.loading,
-                    error: portal.error,
+                    error: portal.isOffline ? "无法连接到 Hearth 服务器，请检查网络或代理设置后重试。" : portal.error,
                     loadingTitle: "正在读取设置…",
-                    errorTitle: "无法读取设置",
+                    errorTitle: portal.isOffline ? "当前处于离线状态" : (portal.loadState == .deviceRevoked ? "设备已被撤销" : "无法读取设置"),
+                    icon: portal.isOffline ? "wifi.slash" : (portal.loadState == .deviceRevoked ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill"),
+                    iconTint: portal.loadState == .deviceRevoked ? Theme.bad : Theme.warn,
                     retry: { Task { await portal.refresh() } }
                 )
             } else {
-                if let e = portal.error {
-                    InlineBanner(
-                        tone: .error,
-                        text: e,
-                        actionTitle: "重试",
-                        actionDisabled: portal.loading,
-                        action: { Task { await portal.refresh() } }
+                if portal.isOffline {
+                    StateBanner(
+                        kind: .offline(lastSyncedAt: portal.updated),
+                        loading: portal.loading,
+                        retry: { Task { await portal.refresh() } }
+                    )
+                } else if let e = portal.error {
+                    StateBanner(
+                        kind: .refreshFailed(e),
+                        loading: portal.loading,
+                        retry: { Task { await portal.refresh() } }
                     )
                 }
                 if !portal.intents.isEmpty { pending }

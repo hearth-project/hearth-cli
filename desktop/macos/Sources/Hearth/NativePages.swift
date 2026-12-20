@@ -149,13 +149,23 @@ struct MachinesPage: View {
         }
     }
 
+    private var trailingText: String? {
+        if store.isOffline {
+            if let synced = store.lastSyncedAt {
+                return "离线 · 上次同步 " + HearthDate.shortTime(synced)
+            }
+            return "离线"
+        }
+        return store.lastSyncedAt.map { "更新于 " + HearthDate.shortTime($0) }
+    }
+
     private func collection(_ proxy: ScrollViewProxy) -> some View {
         func select(_ machine: Machine) {
             if selectedID == machine.id { scroll(to: .detail(machine.id), using: proxy) }
             else { selectedID = machine.id }
         }
 
-        return PageScroll(title: "机器", trailing: store.updated.map { "更新于 " + $0.formatted(date: .omitted, time: .shortened) }) {
+        return PageScroll(title: "机器", trailing: trailingText) {
             HStack(spacing: 10) {
                 SearchField(placeholder: "搜索机器名或标签", text: $query)
                     .frame(maxWidth: 260)
@@ -187,21 +197,47 @@ struct MachinesPage: View {
                 })
                 .frame(minHeight: 360)
             } else if store.list == nil {
-                AsyncStateView(
-                    loading: store.loading,
-                    error: store.error,
-                    loadingTitle: "正在读取机器…",
-                    errorTitle: "无法读取机器列表",
-                    retry: { Task { await store.refresh() } }
-                )
+                if store.loadState == .deviceRevoked {
+                    AsyncStateView(
+                        loading: store.loading,
+                        error: store.error ?? HearthCLI.Failure.deviceRevoked.localizedDescription,
+                        loadingTitle: "正在读取机器…",
+                        errorTitle: "设备已被撤销",
+                        icon: "exclamationmark.shield.fill",
+                        iconTint: Theme.bad,
+                        retry: { Task { await store.refresh() } }
+                    )
+                } else if store.isOffline {
+                    AsyncStateView(
+                        loading: store.loading,
+                        error: store.offlineDetailMessage,
+                        loadingTitle: "正在读取机器…",
+                        errorTitle: "当前处于离线状态",
+                        icon: "wifi.slash",
+                        iconTint: Theme.warn,
+                        retry: { Task { await store.refresh() } }
+                    )
+                } else {
+                    AsyncStateView(
+                        loading: store.loading,
+                        error: store.error,
+                        loadingTitle: "正在读取机器…",
+                        errorTitle: "无法读取机器列表",
+                        retry: { Task { await store.refresh() } }
+                    )
+                }
             } else {
-                if let error = store.error {
-                    InlineBanner(
-                        tone: .error,
-                        text: error,
-                        actionTitle: "重试",
-                        actionDisabled: store.loading,
-                        action: { Task { await store.refresh() } }
+                if store.isOffline {
+                    StateBanner(
+                        kind: .offline(lastSyncedAt: store.lastSyncedAt),
+                        loading: store.loading,
+                        retry: { Task { await store.refresh() } }
+                    )
+                } else if let error = store.error {
+                    StateBanner(
+                        kind: .refreshFailed(error),
+                        loading: store.loading,
+                        retry: { Task { await store.refresh() } }
                     )
                 }
                 let all = filteredMachines
@@ -246,14 +282,25 @@ struct LibraryPage: View {
 
     var body: some View {
         PageScroll(title: "技能与 Agent", trailing: portal.library.map { "资源库 v\($0.version)" }) {
-            if portal.library != nil, let e = portal.error {
-                InlineBanner(
-                    tone: .error,
-                    text: e,
-                    actionTitle: "重试",
-                    actionDisabled: portal.loading,
-                    action: { Task { await portal.refresh() } }
-                )
+            if portal.library != nil {
+                if portal.isOffline || machines.isOffline {
+                    StateBanner(
+                        kind: .offline(lastSyncedAt: portal.updated ?? machines.lastSyncedAt),
+                        loading: portal.loading || machines.loading,
+                        retry: {
+                            Task {
+                                await machines.refresh()
+                                await portal.refresh()
+                            }
+                        }
+                    )
+                } else if let e = portal.error {
+                    StateBanner(
+                        kind: .refreshFailed(e),
+                        loading: portal.loading,
+                        retry: { Task { await portal.refresh() } }
+                    )
+                }
             }
 
             HStack(spacing: 8) {
@@ -327,9 +374,11 @@ struct LibraryPage: View {
             } else {
                 AsyncStateView(
                     loading: portal.loading,
-                    error: portal.error,
+                    error: portal.isOffline ? machines.offlineDetailMessage : portal.error,
                     loadingTitle: "正在读取资源库…",
-                    errorTitle: "无法读取资源库",
+                    errorTitle: portal.isOffline ? "当前处于离线状态" : (portal.loadState == .deviceRevoked ? "设备已被撤销" : "无法读取资源库"),
+                    icon: portal.isOffline ? "wifi.slash" : (portal.loadState == .deviceRevoked ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill"),
+                    iconTint: portal.loadState == .deviceRevoked ? Theme.bad : Theme.warn,
                     retry: { Task { await portal.refresh() } }
                 )
             }

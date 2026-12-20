@@ -60,7 +60,7 @@ struct MenuView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            if store.loginExpired || store.error != nil { Task { await store.refresh() } }
+            if store.loginExpired || store.error != nil || store.isOffline { Task { await store.refresh() } }
         }
     }
 
@@ -162,9 +162,15 @@ struct MenuView: View {
     }
 
     private var syncHelpText: String {
+        if store.isOffline {
+            if let synced = store.lastSyncedAt {
+                return "离线，稍后自动重试 · 上次同步 " + HearthDate.shortTime(synced)
+            }
+            return "离线，稍后自动重试"
+        }
         if let err = store.error { return err }
-        if let updated = store.updated {
-            return "同步与刷新 · 更新于 " + updated.formatted(date: .omitted, time: .shortened)
+        if let updated = store.lastSyncedAt {
+            return "同步与刷新 · 更新于 " + HearthDate.shortTime(updated)
         }
         return "同步与刷新"
     }
@@ -193,7 +199,7 @@ struct MenuView: View {
 
             Spacer(minLength: 6)
 
-            if store.error != nil && store.list != nil {
+            if (store.error != nil || store.isOffline) && store.list != nil {
                 Button("重试") { Task { await store.refresh() } }
                     .buttonStyle(QuietMiniPillButtonStyle())
                     .disabled(store.loading)
@@ -201,9 +207,9 @@ struct MenuView: View {
 
             HStack(spacing: 3) {
                 HeaderIconButton(
-                    systemImage: store.error == nil ? "arrow.triangle.2.circlepath" : "exclamationmark.arrow.circlepath",
+                    systemImage: store.isOffline ? "wifi.slash" : (store.error == nil ? "arrow.triangle.2.circlepath" : "exclamationmark.arrow.circlepath"),
                     loading: store.syncing || store.loading,
-                    accessibilityLabel: "同步与刷新",
+                    accessibilityLabel: store.isOffline ? "离线，点击重试同步与刷新" : "同步与刷新",
                     helpText: syncHelpText,
                     action: triggerSync
                 )
@@ -233,12 +239,22 @@ struct MenuView: View {
         if store.loginExpired {
             return Text("登录已过期").foregroundColor(Theme.warnText)
         }
+        if store.loadState == .deviceRevoked {
+            return Text("设备已被撤销").foregroundColor(Theme.badText)
+        }
+        if store.isOffline {
+            if let synced = store.lastSyncedAt, store.list != nil {
+                return Text("离线，稍后自动重试 · \(HearthDate.shortTime(synced))")
+                    .foregroundColor(Theme.warnText)
+            }
+            return Text("离线，稍后自动重试").foregroundColor(Theme.warnText)
+        }
         guard store.list != nil else {
             return Text(store.error == nil ? "正在读取机器…" : "读取失败")
                 .foregroundColor(store.error == nil ? .secondary : Theme.badText)
         }
-        if store.error != nil, let updated = store.updated {
-            return Text("刷新失败 · 上次 \(updated.formatted(date: .omitted, time: .shortened))")
+        if store.error != nil, let updated = store.lastSyncedAt {
+            return Text("刷新失败 · 上次 \(HearthDate.shortTime(updated))")
                 .foregroundColor(Theme.badText)
         }
         if store.machines.isEmpty {
@@ -271,11 +287,13 @@ struct MenuView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if let err = store.error, store.list == nil {
+        if store.list == nil, store.isOffline || store.loadState == .deviceRevoked || store.error != nil {
             AsyncStateView(
                 loading: store.loading,
-                error: err,
-                errorTitle: "无法读取机器状态",
+                error: store.isOffline ? "服务器不可达，离线状态下将自动重试。" : (store.error ?? HearthCLI.Failure.deviceRevoked.localizedDescription),
+                errorTitle: store.isOffline ? "离线，稍后自动重试" : (store.loadState == .deviceRevoked ? "设备已被撤销" : "无法读取机器状态"),
+                icon: store.isOffline ? "wifi.slash" : (store.loadState == .deviceRevoked ? "exclamationmark.shield.fill" : "exclamationmark.triangle.fill"),
+                iconTint: store.loadState == .deviceRevoked ? Theme.bad : Theme.warn,
                 compact: true,
                 retry: { Task { await store.refresh() } }
             )
