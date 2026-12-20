@@ -119,6 +119,11 @@ func OwnState(home string) string {
 		if InitOnlyFile(en.Name()) {
 			continue
 		}
+		if en.Name() == SetupStateFile && !fileExists(filepath.Join(home, "config.json")) {
+			if ss := LoadSetupState(home); ss == nil || !ss.Done(SetupStageLogin) {
+				continue
+			}
+		}
 		if en.IsDir() && emptyTree(filepath.Join(home, en.Name())) {
 			continue
 		}

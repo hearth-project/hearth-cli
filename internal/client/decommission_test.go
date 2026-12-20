@@ -46,6 +46,7 @@ func TestDecommissionTouchesOnlyHearthFiles(t *testing.T) {
 	}
 	write(filepath.Join(home, "config.json"), "{}")
 	write(filepath.Join(home, "vault.key"), "secret")
+	write(filepath.Join(home, "setup.json"), `{"version":1,"ready":true}`)
 	write(filepath.Join(home, "memory", "notes.md"), "private")
 	write(filepath.Join(home, "backup", "original.txt"), "user file")
 	write(filepath.Join(home, "not-ours.txt"), "someone else")
@@ -57,7 +58,7 @@ func TestDecommissionTouchesOnlyHearthFiles(t *testing.T) {
 	if _, err := Decommission(home); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"config.json", "vault.key", "memory"} {
+	for _, p := range []string{"config.json", "vault.key", "setup.json", "memory"} {
 		if _, err := os.Stat(filepath.Join(home, p)); !os.IsNotExist(err) {
 			t.Errorf("%s not deleted", p)
 		}

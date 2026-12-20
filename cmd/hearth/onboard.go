@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -40,6 +41,16 @@ type nextStep struct {
 	AskUser      string `json:"ask_user,omitempty"`      // what to ask the user first
 }
 
+type setupProgress struct {
+	Incomplete         bool   `json:"incomplete"`
+	LastCompletedStage string `json:"last_completed_stage,omitempty"`
+	FailedStage        string `json:"failed_stage,omitempty"`
+	ResumeStage        string `json:"resume_stage,omitempty"`
+	LastError          string `json:"last_error,omitempty"`
+	ResumeCommand      string `json:"resume_command,omitempty"`
+	UpdatedAt          int64  `json:"updated_at,omitempty"`
+}
+
 type onboardStatus struct {
 	Version         string                `json:"version"`
 	Binary          string                `json:"binary"`
@@ -61,6 +72,7 @@ type onboardStatus struct {
 	Agents          map[string]agentState `json:"agents"`
 	DaemonRunning   bool                  `json:"daemon_running"`
 	Teams           []api.Team            `json:"teams,omitempty"` // teams the user is in or can read
+	Setup           *setupProgress        `json:"setup,omitempty"`
 	Next            []nextStep            `json:"next"`
 }
 
@@ -108,10 +120,11 @@ func mcpRegistered(agent string) bool {
 	return exec.CommandContext(ctx, bin, "mcp", "get", "hearth").Run() == nil
 }
 
-func collectOnboard() onboardStatus {
+func collectOnboard() (st onboardStatus) {
 	home := client.Home()
+	defer func() { attachSetupProgress(&st, home) }()
 	exe, _ := os.Executable()
-	st := onboardStatus{Version: version, Binary: exe, Home: home, Agents: map[string]agentState{}, Next: []nextStep{}}
+	st = onboardStatus{Version: version, Binary: exe, Home: home, Agents: map[string]agentState{}, Next: []nextStep{}}
 	switch {
 	case client.WorkspaceOf(home) != "":
 		st.Workspace, st.WorkspaceSource = client.WorkspaceOf(home), "init"
@@ -288,6 +301,84 @@ func wsPrefix(ws string) string {
 	return "cd " + ws + " && "
 }
 
+func attachSetupProgress(st *onboardStatus, home string) {
+	ss := client.LoadSetupState(home)
+	if ss == nil || !ss.Incomplete() {
+		return
+	}
+	if st.LoggedIn {
+		if !ss.Matches(st.Server, st.Email) {
+			return
+		}
+		cfg, err := client.LoadConfig(home)
+		if err != nil || cfg == nil {
+			return
+		}
+		if ss.DeviceID != "" && ss.DeviceID != cfg.DeviceID {
+			return
+		}
+	} else if ss.DeviceID != "" || ss.Done(client.SetupStageLogin) {
+		return
+	}
+	srv := orDefault(st.Server, orDefault(ss.Server, client.DefaultServer(home)))
+	ws := orDefault(st.Workspace, ss.Workspace)
+	resumeCmd := setupResumeCommandForHome(home, ws, srv, orDefault(st.Email, ss.Email))
+	st.Setup = &setupProgress{
+		Incomplete:         true,
+		LastCompletedStage: ss.LastCompletedStage(),
+		FailedStage:        ss.FailedStage,
+		ResumeStage:        ss.ResumeStage(),
+		LastError:          ss.LastError,
+		ResumeCommand:      resumeCmd,
+		UpdatedAt:          ss.UpdatedAt,
+	}
+	if !st.LoggedIn {
+		return
+	}
+	for _, n := range st.Next {
+		if n.ID == "login" || n.ID == "ca" {
+			return
+		}
+	}
+	why := "previous hearth setup did not finish"
+	if st.Setup.FailedStage != "" {
+		why = fmt.Sprintf("previous hearth setup failed at stage %s", st.Setup.FailedStage)
+		if st.Setup.LastCompletedStage != "" {
+			why += fmt.Sprintf(" (last completed: %s)", st.Setup.LastCompletedStage)
+		}
+	} else if st.Setup.LastCompletedStage != "" {
+		why = fmt.Sprintf("previous hearth setup stopped after stage %s", st.Setup.LastCompletedStage)
+	}
+	st.Next = append([]nextStep{{
+		ID:      "setup-resume",
+		Why:     why,
+		Command: resumeCmd,
+	}}, st.Next...)
+}
+
+func formatSetupProgressLine(p *setupProgress) string {
+	if p == nil || !p.Incomplete {
+		return ""
+	}
+	var details []string
+	if p.FailedStage != "" {
+		details = append(details, "failed at "+p.FailedStage)
+	} else if p.ResumeStage != "" {
+		details = append(details, "next stage: "+p.ResumeStage)
+	}
+	if p.LastCompletedStage != "" {
+		details = append(details, "last completed: "+p.LastCompletedStage)
+	}
+	line := "incomplete"
+	if len(details) > 0 {
+		line += " (" + strings.Join(details, ", ") + ")"
+	}
+	if p.ResumeCommand != "" {
+		line += "; resume: " + p.ResumeCommand
+	}
+	return line
+}
+
 type moveLogin struct {
 	step  nextStep
 	login string // ~/.hearth's account
@@ -356,46 +447,16 @@ func onboardCmd() *cobra.Command {
 	var asJSON bool
 	c := &cobra.Command{Use: "onboard", Short: "Machine setup status and next steps (used by the hearth agent skill)"}
 	status := &cobra.Command{Use: "status", Short: "What is set up on this machine and what to do next",
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			st := collectOnboard()
+			out := cmd.OutOrStdout()
 			if asJSON {
-				enc := json.NewEncoder(os.Stdout)
+				enc := json.NewEncoder(out)
 				enc.SetEscapeHTML(false)
 				enc.SetIndent("", "  ")
 				return enc.Encode(st)
 			}
-			yes := func(b bool) string {
-				if b {
-					return "yes"
-				}
-				return "no"
-			}
-			fmt.Printf("hearth %s (%s)\n", st.Version, st.Binary)
-			ws := st.Workspace
-			if ws == "" {
-				ws = "(none)"
-			}
-			fmt.Printf("workspace: %s [%s]\nmachine:   %s; profiles %v\n", ws, st.WorkspaceSource, st.Machine, st.Profiles)
-			if st.LoggedIn {
-				fmt.Printf("account:   %s on %s (device %s), server reachable: %s\n", st.Email, st.Server, st.Device, yes(st.ServerReachable != nil && *st.ServerReachable))
-			} else {
-				fmt.Println("account:   not logged in")
-			}
-			for _, a := range []string{"codex", "ducx", "claude", "agy"} {
-				s := st.Agents[a]
-				fmt.Printf("%-10s installed %s, enabled %s, mcp %s, setup skill %s\n", a+":", yes(s.Installed), yes(s.Enabled), yes(s.MCPRegistered), yes(s.SkillPath != ""))
-			}
-			fmt.Printf("sync:      daemon %s\n", yes(st.DaemonRunning))
-			if len(st.Next) == 0 {
-				fmt.Println("\nall set")
-			}
-			for i, n := range st.Next {
-				who := ""
-				if n.UserTerminal {
-					who = " (run it yourself in a terminal: it asks for your master password)"
-				}
-				fmt.Printf("\n%d. %s%s\n   %s\n", i+1, n.Why, who, n.Command)
-			}
+			writeOnboardStatusText(out, st)
 			return nil
 		}}
 	status.Flags().BoolVar(&asJSON, "json", false, "JSON for agents")
@@ -415,6 +476,44 @@ func onboardCmd() *cobra.Command {
 	install.Flags().Bool("quiet", false, "print nothing (setup tells the user about the skill)")
 	c.AddCommand(status, install)
 	return c
+}
+
+func writeOnboardStatusText(out io.Writer, st onboardStatus) {
+	yes := func(b bool) string {
+		if b {
+			return "yes"
+		}
+		return "no"
+	}
+	fmt.Fprintf(out, "hearth %s (%s)\n", st.Version, st.Binary)
+	ws := st.Workspace
+	if ws == "" {
+		ws = "(none)"
+	}
+	fmt.Fprintf(out, "workspace: %s [%s]\nmachine:   %s; profiles %v\n", ws, st.WorkspaceSource, st.Machine, st.Profiles)
+	if st.LoggedIn {
+		fmt.Fprintf(out, "account:   %s on %s (device %s), server reachable: %s\n", st.Email, st.Server, st.Device, yes(st.ServerReachable != nil && *st.ServerReachable))
+	} else {
+		fmt.Fprintln(out, "account:   not logged in")
+	}
+	for _, a := range []string{"codex", "ducx", "claude", "agy"} {
+		s := st.Agents[a]
+		fmt.Fprintf(out, "%-10s installed %s, enabled %s, mcp %s, setup skill %s\n", a+":", yes(s.Installed), yes(s.Enabled), yes(s.MCPRegistered), yes(s.SkillPath != ""))
+	}
+	fmt.Fprintf(out, "sync:      daemon %s\n", yes(st.DaemonRunning))
+	if line := formatSetupProgressLine(st.Setup); line != "" {
+		fmt.Fprintf(out, "setup:     %s\n", line)
+	}
+	if len(st.Next) == 0 {
+		fmt.Fprintln(out, "\nall set")
+	}
+	for i, n := range st.Next {
+		who := ""
+		if n.UserTerminal {
+			who = " (run it yourself in a terminal: it asks for your master password)"
+		}
+		fmt.Fprintf(out, "\n%d. %s%s\n   %s\n", i+1, n.Why, who, n.Command)
+	}
 }
 
 const skillMarker = skills.Marker
