@@ -130,6 +130,7 @@ Generated from `hearth --help` by `hearth docs cli > docs/cli.md`; every command
 | [`hearth daemon status`](#hearth-daemon-status) | Show whether the daemon is running |
 | [`hearth daemon rc`](#hearth-daemon-rc) | Enable, disable, or inspect managed ~/.bashrc and ~/.zshrc identity blocks |
 | [`hearth self-update`](#hearth-self-update) | Replace this binary (or online machines with --all/--tag/--machines) with the server's build |
+| [`hearth uninstall`](#hearth-uninstall) | Remove Hearth from this machine (stop daemon, revoke device, clean rc/skills/MCP, remove app and binary) |
 | [`hearth login`](#hearth-login) | Log in and register this machine as a device |
 | [`hearth logout`](#hearth-logout) | Revoke this device, clear its local login and clean temporary credentials |
 | [`hearth whoami`](#hearth-whoami) | Show the local identity and this workspace's hearth login |
@@ -1666,6 +1667,31 @@ Flags:
       --machines strings   update these machines concurrently (comma-separated or repeated)
       --server string      server URL (default: the one you are logged in to)
       --tag string         update all online machines with this tag
+```
+
+## hearth uninstall
+
+Removes what Hearth set up on this machine: stops the background daemon and sshd,
+revokes this device on the server, removes managed shell rc blocks and installer PATH
+lines, unrenders skills/agents, removes Hearth MCP registrations, SSH config/keys and
+temporary credentials, deletes Hearth state in HEARTH_HOME, removes the macOS menu bar
+app, unlinks verified installer symlinks, and deletes the hearth binary.
+
+Only files Hearth recorded as its own are touched; files you edited since rendering,
+backups in HEARTH_HOME/backup, your account data on the server, other machines and
+other accounts are left alone.
+
+Use --dry-run to inspect every change without modifying anything, or --keep-data to
+preserve HEARTH_HOME (local login, configuration, state and backups) while stopping
+local services and removing the app, installer PATH entries, symlinks and binary.
+
+```text
+hearth uninstall [flags]
+
+Flags:
+      --dry-run[=true|false]     show what would be removed without making any changes
+      --keep-data[=true|false]   keep local Hearth data and configuration in HEARTH_HOME
+  -y, --yes[=true|false]         uninstall without asking
 ```
 
 ## hearth login
