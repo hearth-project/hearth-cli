@@ -381,7 +381,11 @@ func (s *Server) handleOnboardSkill(w http.ResponseWriter, _ *http.Request) {
 	if s.dist != nil {
 		cmd := s.InstallCommand()
 		note := "\n> This server: " + s.dist.PublicURL + ". Install command (step A):\n> `" +
-			cmd + " --install-only`\n"
+			cmd + " --install-only`\n" +
+			"> Already signed in on another machine? Copy a passwordless one-time command via Hearth app (`+ 复制接入命令`) or `hearth machine install-command`.\n"
+		if s.aigateApiGoEnabled() {
+			note += "> Ruliu / EAC QR login is enabled on this server: running bare `install.sh` or `hearth setup` automatically starts passwordless QR login.\n"
+		}
 		if i := strings.Index(body, "\n# Hearth\n"); i >= 0 {
 			body = body[:i] + note + body[i:]
 		}
@@ -429,7 +433,13 @@ func (s *Server) DistPlatforms() []string {
 	return out
 }
 
-// handleInfo tells clients (and the setup skill) how to sign up. Public.
+// handleInfo tells clients (and the setup skill) how to sign up and which
+// sign-in methods are enabled. Public.
 func (s *Server) handleInfo(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{"registration": s.registration()})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"registration":    s.registration(),
+		"aigate":          s.aigateEnabled(),
+		"aigate_oauth":    s.aigateApiGoEnabled(),
+		"aigate_loopback": s.aigateLoopback,
+	})
 }

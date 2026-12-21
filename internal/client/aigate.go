@@ -21,6 +21,8 @@ import (
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/crypto"
+	"golang.org/x/term"
+	"rsc.io/qr"
 )
 
 // AIGateAuthURLHandler is an optional hook invoked when EAC direct login
@@ -117,8 +119,24 @@ func parseAIGateAttestEmail(out []byte) string {
 	return ""
 }
 
-func openBrowserURL(rawURL string) {
+// CanOpenBrowser reports whether this machine appears to have a local
+// graphical browser environment suitable for localhost OAuth callbacks.
+func CanOpenBrowser() bool {
 	if os.Getenv("HEARTH_NO_BROWSER") == "1" {
+		return false
+	}
+	switch runtime.GOOS {
+	case "darwin", "windows":
+		return os.Getenv("SSH_CONNECTION") == "" && os.Getenv("SSH_TTY") == ""
+	case "linux":
+		return os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""
+	default:
+		return false
+	}
+}
+
+func openBrowserURL(rawURL string) {
+	if !CanOpenBrowser() {
 		return
 	}
 	var cmd *exec.Cmd
@@ -126,9 +144,6 @@ func openBrowserURL(rawURL string) {
 	case "darwin":
 		cmd = exec.Command("open", rawURL)
 	case "linux":
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-			return
-		}
 		cmd = exec.Command("xdg-open", rawURL)
 	case "windows":
 		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL)
@@ -138,9 +153,80 @@ func openBrowserURL(rawURL string) {
 	_ = cmd.Start()
 }
 
+var stderrIsTerminal = func() bool {
+	return term.IsTerminal(int(os.Stderr.Fd()))
+}
+
+func useTerminalColor() bool {
+	if os.Getenv("NO_COLOR") != "" {
+		return false
+	}
+	termEnv := strings.TrimSpace(os.Getenv("TERM"))
+	return termEnv != "" && termEnv != "dumb"
+}
+
+// RenderTerminalQR encodes content as a compact UTF-8 half-block QR code
+// suitable for terminal/WebShell output. When color is true, each line uses
+// black-on-white ANSI styling so phone cameras scan reliably on both dark and
+// light terminal themes.
+func RenderTerminalQR(content string, color bool) (string, error) {
+	code, err := qr.Encode(content, qr.L)
+	if err != nil {
+		return "", err
+	}
+	const quiet = 2
+	size := code.Size
+	blackAt := func(x, y int) bool {
+		if x < 0 || y < 0 || x >= size || y >= size {
+			return false
+		}
+		return code.Black(x, y)
+	}
+	var b strings.Builder
+	for y := -quiet; y < size+quiet; y += 2 {
+		if color {
+			b.WriteString("\x1b[30;47m")
+		}
+		for x := -quiet; x < size+quiet; x++ {
+			top := blackAt(x, y)
+			bot := blackAt(x, y+1)
+			switch {
+			case top && bot:
+				b.WriteRune('█')
+			case top && !bot:
+				b.WriteRune('▀')
+			case !top && bot:
+				b.WriteRune('▄')
+			default:
+				b.WriteRune(' ')
+			}
+		}
+		if color {
+			b.WriteString("\x1b[0m")
+		}
+		b.WriteByte('\n')
+	}
+	return b.String(), nil
+}
+
 func notifyAIGateAuthorizeURL(authorizeURL, qrURL string, expiresIn int, opts AIGateScanOptions) {
 	if !opts.Quiet {
-		fmt.Fprintf(os.Stderr, "Open this URL in your browser to sign in with Ruliu / EAC:\n  %s\nWaiting for authentication...\n", authorizeURL)
+		shortURL := strings.TrimSpace(qrURL)
+		displayURL := shortURL
+		if displayURL == "" {
+			displayURL = authorizeURL
+		}
+		if shortURL != "" && stderrIsTerminal() {
+			if rendered, err := RenderTerminalQR(shortURL, useTerminalColor()); err == nil && rendered != "" {
+				fmt.Fprintf(os.Stderr, "\nScan this QR code with Ruliu / your phone to sign in:\n%s\nOr open this URL in your browser:\n  %s\n", rendered, displayURL)
+			} else {
+				fmt.Fprintf(os.Stderr, "Open this URL in your browser to sign in with Ruliu / EAC:\n  %s\n", displayURL)
+			}
+		} else {
+			fmt.Fprintf(os.Stderr, "Open this URL in your browser to sign in with Ruliu / EAC:\n  %s\n", displayURL)
+		}
+		fmt.Fprintln(os.Stderr, "Tip: Already signed in on another machine? Copy a passwordless one-time command via Hearth app (+ 复制接入命令) or 'hearth machine install-command'.")
+		fmt.Fprintln(os.Stderr, "Waiting for authentication...")
 	}
 	if opts.OnAuthorize != nil {
 		opts.OnAuthorize(authorizeURL, qrURL, expiresIn)

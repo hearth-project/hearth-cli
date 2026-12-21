@@ -422,6 +422,13 @@ func loginCmd() *cobra.Command {
 			if err := prepareServer(server, caCert, insecure); err != nil {
 				return err
 			}
+			alreadyValidLogin := cfgErr == nil && !switchLogin && sameServer(cfg.Server, server) &&
+				cfg.ExpiresAt > time.Now().Unix() && (email == "" || strings.EqualFold(cfg.Email, email))
+			if !aigate && !cmd.Flags().Changed("aigate") && !uiStdio && os.Getenv("HEARTH_PASSWORD") == "" && !alreadyValidLogin {
+				if info, infoErr := client.FetchServerInfo(home, server); infoErr == nil && info.AIGateOAuth && !info.AIGateLoopback {
+					aigate = true
+				}
+			}
 			if aigate {
 				scan, err := client.ScanAIGateForServer(cmd.Context(), home, server, email)
 				if err != nil {
@@ -491,7 +498,7 @@ func loginCmd() *cobra.Command {
 	c.Flags().StringVar(&device, "device", "", "device name (default: hostname)")
 	c.Flags().StringVar(&caCert, "ca-cert", "", "PEM certificate to trust for a self-signed server")
 	c.Flags().BoolVar(&insecure, "insecure", false, "allow plain HTTP to a non-loopback server")
-	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "sign in with Ruliu/EAC (direct OAuth2 by default; uses aigate-cli when HEARTH_AIGATE_PATH is set)")
+	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "sign in with Ruliu/EAC (auto-enabled on EAC servers; pass --aigate=false for master password)")
 	c.Flags().BoolVar(&switchLogin, "switch", false, "replace an existing login to another account or server")
 	c.Flags().BoolVar(&uiStdio, "ui-stdio", false, "silent desktop UI JSON-line protocol on stdin/stdout (no browser, auto-recovers daemon and SSH)")
 	return c

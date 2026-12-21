@@ -276,7 +276,7 @@ func machineCmd() *cobra.Command {
 		}
 		fmt.Println(ic.Command)
 		if ic.OneTime {
-			fmt.Fprintln(os.Stderr, "Run it on the new machine within 30 minutes; it works once.")
+			fmt.Fprintln(os.Stderr, "Run it on the new machine within 30 minutes; it logs in without a password and works once.")
 		} else {
 			fmt.Fprintln(os.Stderr, "Run it on the new machine; it asks for your master password.")
 		}

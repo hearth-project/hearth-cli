@@ -18,6 +18,8 @@ h1{margin-bottom:.2rem}code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Co
 pre{background:#f6f8fa;padding:12px;border-radius:6px;overflow-x:auto;white-space:pre-wrap;word-break:break-all}
 table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:6px 8px;text-align:left}th{background:#f6f8fa}
 .muted{color:#59636e}.lang{float:right}a{color:#0969da}
+.callout{background:#fff7ed;border:1px solid #fdba74;border-radius:8px;padding:12px 14px;margin:12px 0 16px}
+.callout b{color:#9a3412}
 .btn{display:inline-block;background:#ea580c;color:#fff;padding:8px 18px;border-radius:8px;font-weight:600;text-decoration:none}
 </style></head><body>
 <div class="lang">{{if eq .Lang "zh"}}<b>简体中文</b> | <a href="/?lang=en">English</a>{{else}}<a href="/?lang=zh">简体中文</a> | <b>English</b>{{end}}</div>
@@ -25,7 +27,9 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding
 <p class="muted">{{.T.Tagline}}</p>
 
 <h2>{{.T.Install}}</h2>
+<div class="callout"><b>{{.T.OneTimeTitle}}</b> {{.T.OneTimeBody}}</div>
 <p>{{.T.InstallHint}}</p>
+{{if .AIGateOAuth}}<p class="muted">{{.T.AIGateHint}}</p>{{end}}
 <pre class="install-command">{{.Cmd}}</pre>
 <p>{{.T.NewUser}}</p>
 <pre class="install-command">{{.CmdNew}}</pre>
@@ -76,10 +80,10 @@ for (const command of document.querySelectorAll('.install-command')) {
 `))
 
 type landingText struct {
-	Tagline, Install, InstallHint, NewUser, InstallOnly, Registration, Pin string
-	Then, ThenHint, ThenSay                                                string
-	Downloads, Platform, File, Manual, More, Script, Manifest, Skill, Info string
-	CA, Copy, Copied, CopySelection                                        string
+	Tagline, Install, OneTimeTitle, OneTimeBody, InstallHint, AIGateHint, NewUser, InstallOnly, Registration, Pin string
+	Then, ThenHint, ThenSay                                                                                       string
+	Downloads, Platform, File, Manual, More, Script, Manifest, Skill, Info                                        string
+	CA, Copy, Copied, CopySelection                                                                               string
 }
 
 var landingTexts = map[string]landingText{
@@ -87,7 +91,10 @@ var landingTexts = map[string]landingText{
 		Copy: "复制命令", Copied: "已复制", CopySelection: "已选中，可手动复制",
 		Tagline:      "跨机器集中同步 Coding Agent 的 Skills / Agents（Codex / Claude Code / AGY / Comate），并提供端到端加密的多机远程控制与凭证同步。",
 		Install:      "一键安装（Linux / macOS）",
-		InstallHint:  "在终端执行。脚本按系统和架构选择安装包、校验 SHA-256、安装到 ~/.local/bin、写入 PATH、给本机的 Codex / Claude Code / AGY / Comate 装上 hearth skill，然后登录并启动后台同步（默认自动更新）：",
+		OneTimeTitle: "已有登录 Hearth 的机器？推荐免密一键接入：",
+		OneTimeBody:  "在已登录的 Mac 上打开 Hearth 菜单栏点击「+ 复制接入命令」，或在任意已登录机器终端运行 hearth machine install-command 获取一次性免密接入命令（30 分钟内有效一次，无需输入密码也无需扫码）。",
+		InstallHint:  "首次在新机器安装时可在终端执行以下命令。脚本按系统和架构选择安装包、校验 SHA-256、安装到 ~/.local/bin、写入 PATH、给本机的 Codex / Claude Code / AGY / Comate 装上 hearth skill，然后登录并启动后台同步（默认自动更新）：",
+		AIGateHint:   "本服务器已开启如流 / EAC 扫码登录：直接执行下方命令会自动进入如流扫码登录，无需主密码。",
 		Then:         "然后：跨机器使用 Skills 与远程控制",
 		ThenHint:     "安装结束时会打印这台机器的名字。在任意一台已登录 Hearth 的机器上，直接让你的 agent（Codex / Claude Code / AGY / Comate）通过 Hearth MCP 管理多台机器，或在终端使用 hearth ssh / hearth exec / hearth cp 操作这台机器。",
 		ThenSay:      "查看在线机器并在 <机器名> 上检查环境",
@@ -110,7 +117,10 @@ var landingTexts = map[string]landingText{
 		Copy: "Copy command", Copied: "Copied", CopySelection: "Command selected for manual copy",
 		Tagline:      "Centralized multi-agent skills (Codex / Claude Code / AGY / Comate), multi-machine remote control and credentials (end-to-end encrypted).",
 		Install:      "One-line install (Linux / macOS)",
-		InstallHint:  "Run in a terminal. The script picks the build for your OS and CPU, checks its SHA-256, installs it to ~/.local/bin, adds it to PATH, installs the hearth skill for Codex / Claude Code / AGY / Comate on this machine, then logs in and starts background sync with automatic updates enabled by default:",
+		OneTimeTitle: "Already signed in on another machine? Use a passwordless one-time command:",
+		OneTimeBody:  "Open the Hearth macOS app and click '+ 复制接入命令', or run hearth machine install-command on any logged-in machine (valid once for 30 minutes; skips both password and QR login).",
+		InstallHint:  "For first-time setup on a new machine, run in a terminal. The script picks the build for your OS and CPU, checks its SHA-256, installs it to ~/.local/bin, adds it to PATH, installs the hearth skill for Codex / Claude Code / AGY / Comate on this machine, then logs in and starts background sync with automatic updates enabled by default:",
+		AIGateHint:   "Ruliu / EAC QR login is enabled on this server: running the command below automatically enters QR login with no master password needed.",
 		Then:         "Then: use shared skills and remote control",
 		ThenHint:     "The installer ends with this machine's name. On any other machine with Hearth, ask your agent (Codex / Claude Code / AGY / Comate) via the Hearth MCP server to manage your machines, or use hearth ssh / hearth exec / hearth cp directly from the terminal.",
 		ThenSay:      "list my online machines and check <machine>",
@@ -184,7 +194,8 @@ func (s *Server) handleLanding(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	landingTmpl.Execute(w, map[string]any{
 		"Lang": lang, "T": landingTexts[lang], "URL": d.PublicURL, "Pin": d.pin != "", "PinnedInstall": d.pin != "" && d.PinInstall,
-		"Cmd": cmd, "CmdNew": cmd + " --new", "CmdOnly": cmd + " --install-only",
+		"AIGateOAuth": s.aigateApiGoEnabled(),
+		"Cmd":         cmd, "CmdNew": cmd + " --new", "CmdOnly": cmd + " --install-only",
 		"Registration": s.registration(), "Bins": bins, "ManualCmd": manual,
 	})
 }

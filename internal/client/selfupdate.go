@@ -286,24 +286,46 @@ func fileSum(p string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// Registration returns how a server accepts new accounts: invite, open or
-// closed ("" when the server does not say).
-func Registration(home, server string) string {
+// ServerInfo describes the public sign-up and login capabilities advertised by
+// GET /v1/info.
+type ServerInfo struct {
+	Registration   string `json:"registration"`
+	AIGate         bool   `json:"aigate"`
+	AIGateOAuth    bool   `json:"aigate_oauth"`
+	AIGateLoopback bool   `json:"aigate_loopback"`
+}
+
+// FetchServerInfo queries GET /v1/info on server and returns its advertised
+// registration and authentication capabilities.
+func FetchServerInfo(home, server string) (ServerInfo, error) {
 	hc, err := HTTPClient(home)
 	if err != nil {
-		return ""
+		return ServerInfo{}, err
 	}
 	hc.Timeout = 5 * time.Second
 	resp, err := hc.Get(NewAPI(server, "", hc).Base + "/v1/info")
 	if err != nil {
-		return ""
+		return ServerInfo{}, err
 	}
 	defer resp.Body.Close()
-	var v struct {
-		Registration string `json:"registration"`
+	if resp.StatusCode != http.StatusOK {
+		return ServerInfo{}, fmt.Errorf("server info: HTTP %d", resp.StatusCode)
 	}
-	json.NewDecoder(resp.Body).Decode(&v)
-	return v.Registration
+	var info ServerInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return ServerInfo{}, err
+	}
+	return info, nil
+}
+
+// Registration returns how a server accepts new accounts: invite, open or
+// closed ("" when the server does not say).
+func Registration(home, server string) string {
+	info, err := FetchServerInfo(home, server)
+	if err != nil {
+		return ""
+	}
+	return info.Registration
 }
 
 // autoUpdatePath: this machine's opt-out of daemon self-updates (not synced).
