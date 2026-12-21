@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+## 0.3.3 — 2026-12-21
+
+### Auto-Detected AIGate / EAC QR Onboarding & Headless Terminal UX
+
+- **Server capability discovery (`/v1/info`)**: Extended `GET /v1/info` to advertise `aigate`, `aigate_oauth`, and `aigate_loopback` alongside `registration`, with `client.FetchServerInfo` (and backwards-compatible `client.Registration`) on the client.
+- **Automatic Ruliu / EAC QR login on bare `install.sh` / `hearth setup` and `hearth login`**: When a server has direct EAC OAuth2 enabled and no `--token`, `--new`/`--invite`, `HEARTH_PASSWORD`, or saved login is present, `hearth setup` and `hearth login` automatically enter passwordless Ruliu/EAC QR login instead of prompting for account email and master password (`--aigate=false` continues to force master-password login, and one-time `--email ... --token ...` install commands stay completely passwordless without QR).
+- **Compact terminal QR & short URL for SSH / WebShell**: Interactive CLI EAC login now prefers the short `qr_url`, renders a high-contrast UTF-8 half-block QR code directly in the terminal (via pure-Go `rsc.io/qr`, respecting `NO_COLOR`/`TERM=dumb`), and prints a one-line tip for passwordless one-time onboarding (`+ 复制接入命令` / `hearth machine install-command`) while leaving the silent `--ui-stdio` JSON protocol untouched.
+- **Clearer landing page, skill, and CLI guidance**: Added a prominent one-time passwordless onboarding callout and AIGate/EAC QR explanation to `GET /`, `/onboard/SKILL.md`, `skills/hearth/SKILL.md`, `hearth machine install-command`, password-failure hints, and regenerated `docs/cli.md`.
+
+### macOS Menu Bar App
+
+- **Clearer passwordless install command & fallback warning**: Labeled copy-install actions in the menu bar popover and Console Machines page as 30-minute one-time passwordless commands (`+ 复制接入命令`), and added an explicit amber warning banner/toast when an older server falls back to `one_time: false`.
+
 ## 0.3.2 — 2026-12-21
 
 ### macOS Menu Bar App
