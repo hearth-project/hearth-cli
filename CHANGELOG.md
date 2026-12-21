@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.3.2 — 2026-12-21
+
+### macOS Menu Bar App
+
+- **Portrait popover proportion & Agent-first machine rows**: Kept the `356pt` popover width while expanding the vertical rhythm to a sleek portrait proportion (~`356×458–490pt` collapsed) through breathable 3-line machine cards (live CPU/RAM/GPU hardware telemetry, calm `#tag` pills, and installed Agent CLI tools `ducc`/`agy`/`codex`/`ducx`) and a `352pt` list portrait floor, while preserving live `.windowResizability(.contentSize)` and high-opacity `Theme.popoverCanvas`.
+- **Agent-first action hierarchy**: Removed all human-facing `"打开 SSH"` Terminal launchers across the MenuBar popover hover actions, expanded drawer, right-click context menu, accessibility actions, and Console `MachineDetail` header (`Actions.openSSHInTerminal` removed; underlying `hearth ssh`/relay transport for Agents unchanged).
+- **Promoted copy-machine-name & demoted copy-SSH**: Elevated `"复制机器名"` (with brief copied feedback), `"控制台详情 ↗"`, and `"重测"` as primary Agent-first actions, surfaced route + resources + Agent tools in the expanded drawer, and demoted `"复制 SSH 命令"` to a quiet muted bottom-trailing drawer link, secondary context-menu item, and `MachineDetail` `•••` overflow menu item.
+
 ## 0.3.1 — 2026-12-21
 
 ### macOS Menu Bar App
