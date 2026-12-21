@@ -46,6 +46,15 @@ enum Theme {
         light: NSColor(white: 0.945, alpha: 1),
         dark:  NSColor.windowBackgroundColor
     )
+    /// High-opacity adaptive canvas for the live MenuBarExtra popover.
+    /// Prevents dark windows behind a Light-Mode popover from turning the raw
+    /// system backdrop muddy gray (and bright windows behind Dark Mode from
+    /// washing out dark cards) while preserving subtle depth inside the native
+    /// rounded popover window mask.
+    static let popoverCanvas = adaptive(
+        light: NSColor(white: 0.952, alpha: 0.96),
+        dark:  NSColor(red: 0.14, green: 0.145, blue: 0.155, alpha: 0.95)
+    )
     /// Elevated popover card surface with crisp separation over vibrancy & opaque canvas.
     static let popoverCard = adaptive(
         light: NSColor(white: 1.0, alpha: 0.94),
