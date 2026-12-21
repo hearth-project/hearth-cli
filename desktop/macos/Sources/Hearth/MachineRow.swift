@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// One machine in a group card: calm high-density header, hover-revealed quick SSH/copy actions,
-/// and a slim action-first popover drawer (with full inspector kept for non-compact console contexts).
+/// One machine in a group card: calm high-density header, hover-revealed quick copy action,
+/// and an Agent-first popover drawer (with full inspector kept for non-compact console contexts).
 struct MachineRow: View {
-    /// Leading inset matching row horizontal padding (10) + MachineIcon (26) + HStack spacing (10).
-    static let contentLeadingInset: CGFloat = 46
+    /// Leading inset matching row horizontal padding (12) + MachineIcon (26) + HStack spacing (10).
+    static let contentLeadingInset: CGFloat = 48
 
     var m: Machine
     var open: Bool
@@ -25,6 +25,10 @@ struct MachineRow: View {
     @State private var renaming = false
     @State private var checking = false
     @State private var hover = false
+    @State private var copiedName = false
+    @State private var copiedSSH = false
+    @State private var copyNameToken = 0
+    @State private var copySSHToken = 0
     @State private var draft = ""
     @State private var saving = false
     @FocusState private var renameFocused: Bool
@@ -36,14 +40,14 @@ struct MachineRow: View {
             rowHeader
                 .contextMenu {
                     Button("复制机器名", action: copyName)
-                    if !m.isThis && m.online {
-                        Button("复制 SSH 命令", action: copySSH)
-                        Button("在终端打开 SSH", action: openSSH)
-                    }
                     if let openInConsole {
                         Button("在控制台查看详情", action: openInConsole)
                     }
                     Button(detailAction, action: toggle)
+                    if !m.isThis && m.online {
+                        Divider()
+                        Button("复制 SSH 命令", action: copySSH)
+                    }
                     if let remove {
                         Divider()
                         Button("移除这台机器…", role: .destructive, action: remove)
@@ -126,7 +130,7 @@ struct MachineRow: View {
                 }
                 .layoutPriority(1)
 
-                Spacer(minLength: 6)
+                Spacer(minLength: 8)
 
                 if !m.online {
                     Text(Words.ago(m.last_seen))
@@ -145,8 +149,8 @@ struct MachineRow: View {
                 }
                 .fixedSize()
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, compact ? 7 : 8)
+            .padding(.horizontal, 12)
+            .padding(.vertical, compact ? 8 : 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
@@ -154,11 +158,11 @@ struct MachineRow: View {
         .accessibilityValue(open ? "已展开" : "已收起")
         .accessibilityHint(open ? "收起机器详情" : "展开机器详情")
         .accessibilityAction(named: Text("复制机器名"), copyName)
-        .modifier(RemoteSSHAccessibilityActions(enabled: !m.isThis && m.online, openSSH: openSSH, copySSH: copySSH))
+        .modifier(RemoteCopySSHAccessibilityAction(enabled: !m.isThis && m.online, copySSH: copySSH))
         .help("\(m.host)\n单击\(detailAction)，右键查看更多操作")
         .overlay(alignment: .trailing) {
             hoverQuickActions
-                .padding(.trailing, 24)
+                .padding(.trailing, 26)
                 .opacity(showQuickActions ? 1 : 0)
                 .allowsHitTesting(showQuickActions)
                 .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: showQuickActions)
@@ -166,37 +170,20 @@ struct MachineRow: View {
     }
 
     private var hoverQuickActions: some View {
-        HStack(spacing: 3) {
-            if !m.isThis && m.online {
-                RowQuickIconButton(
-                    systemImage: "terminal",
-                    accessibilityLabel: "打开 SSH \(m.host)",
-                    helpText: "打开 SSH \(m.host)",
-                    action: openSSH
-                )
-                RowQuickIconButton(
-                    systemImage: "doc.on.doc",
-                    accessibilityLabel: "复制 SSH 命令 \(m.host)",
-                    helpText: "复制 ssh \(m.host)",
-                    action: copySSH
-                )
-            } else {
-                RowQuickIconButton(
-                    systemImage: "doc.on.doc",
-                    accessibilityLabel: "复制机器名 \(m.host)",
-                    helpText: "复制 \(m.host)",
-                    action: copyName
-                )
-            }
-        }
-        .padding(.horizontal, 3)
-        .padding(.vertical, 2)
+        RowQuickIconButton(
+            systemImage: copiedName ? "checkmark" : "doc.on.doc",
+            accessibilityLabel: "复制机器名 \(m.host)",
+            helpText: "复制机器名 \(m.host)",
+            tint: copiedName ? Theme.okText : nil,
+            action: copyName
+        )
+        .padding(2)
         .background(
-            Capsule()
+            Circle()
                 .fill(Theme.controlSurface)
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.08), radius: 3, y: 1)
         )
-        .overlay(Capsule().strokeBorder(Theme.controlBorder, lineWidth: 1))
+        .overlay(Circle().strokeBorder(Theme.controlBorder, lineWidth: 1))
     }
 
     private var rowAccessibilityLabel: String {
@@ -212,17 +199,31 @@ struct MachineRow: View {
 
     private func copyName() {
         Actions.copy(m.host)
-        say("已复制 \(m.host)")
+        say("已复制机器名 \(m.host)")
+        copyNameToken += 1
+        let token = copyNameToken
+        copiedName = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if copyNameToken == token {
+                copiedName = false
+            }
+        }
     }
 
     private func copySSH() {
         let cmd = "ssh \(m.host)"
         Actions.copy(cmd)
         say("已复制 \(cmd)")
-    }
-
-    private func openSSH() {
-        say(Actions.openSSHInTerminal(m.host))
+        copySSHToken += 1
+        let token = copySSHToken
+        copiedSSH = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if copySSHToken == token {
+                copiedSSH = false
+            }
+        }
     }
 
     private var sortedProblems: [Problem] {
@@ -233,6 +234,8 @@ struct MachineRow: View {
         let others = filtered.filter { $0.level != "error" }
         return errors + others
     }
+
+    private static let compactToolOrder = ["ducc", "agy", "codex", "ducx"]
 
     private var compactTelemetryText: String {
         var parts: [String] = []
@@ -252,64 +255,80 @@ struct MachineRow: View {
         return parts.joined(separator: " · ")
     }
 
+    private var compactToolsText: String? {
+        guard let tools = m.tools, !tools.isEmpty else { return nil }
+        var orderedKeys = Self.compactToolOrder.filter { tools[$0] != nil }
+        for key in tools.keys.sorted() where !orderedKeys.contains(key) {
+            orderedKeys.append(key)
+        }
+        var installed: [String] = []
+        var missing: [String] = []
+        for name in orderedKeys {
+            guard let probe = tools[name] else { continue }
+            if probe.installed {
+                if let v = probe.version, !v.isEmpty {
+                    installed.append("\(name) \(v)")
+                } else {
+                    installed.append(name)
+                }
+            } else {
+                missing.append(name)
+            }
+        }
+        var parts: [String] = []
+        if !installed.isEmpty {
+            parts.append("工具：" + installed.joined(separator: " · "))
+        }
+        if !missing.isEmpty {
+            parts.append("未装 " + missing.joined(separator: "、"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func conciseRoute(_ machine: Machine) -> String? {
         switch machine.ssh_route {
-        case "direct": return "SSH 直连"
-        case "relay": return "SSH 中继"
+        case "direct": return "直连"
+        case "relay": return "中继"
         case "unreachable": return "本机无法连接"
         default: return Words.ssh(machine)
         }
     }
 
-    // MARK: - Slim Action-First Popover Drawer (~140pt)
+    // MARK: - Agent-First Popover Drawer
 
     private var compactDetail: some View {
         let problems = sortedProblems
+        let toolsSummary = compactToolsText
+        let canCopySSH = !m.isThis && m.online
         return VStack(alignment: .leading, spacing: 8) {
-            // 1) Top one-click action strip
+            // 1) Agent-first top action strip
             HStack(spacing: 6) {
-                if !m.isThis && m.online {
+                DrawerActionPill(
+                    title: copiedName ? "已复制" : "复制机器名",
+                    systemImage: copiedName ? "checkmark" : "doc.on.doc",
+                    tint: copiedName ? Theme.okText : nil,
+                    action: copyName
+                )
+                .help("复制机器名 \(m.host)，方便直接发给 Agent 指定执行目标")
+
+                if let openInConsole {
                     DrawerActionPill(
-                        title: "打开 SSH",
-                        systemImage: "terminal",
-                        accent: true,
-                        action: openSSH
+                        title: "控制台详情",
+                        trailingSystemImage: "arrow.up.forward",
+                        subtle: true,
+                        action: openInConsole
                     )
-                    DrawerActionPill(
-                        title: "复制 SSH",
-                        systemImage: "doc.on.doc",
-                        accent: false,
-                        action: copySSH
-                    )
-                } else {
-                    DrawerActionPill(
-                        title: "复制主机名",
-                        systemImage: "doc.on.doc",
-                        accent: false,
-                        action: copyName
-                    )
+                    .help("在控制台查看完整详情、重命名与标签管理")
                 }
 
                 Spacer(minLength: 4)
 
-                if let openInConsole {
-                    Button(action: openInConsole) {
-                        HStack(spacing: 2.5) {
-                            Text("控制台详情")
-                            Image(systemName: "arrow.up.forward")
-                                .font(.system(size: 8.5, weight: .semibold))
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.accentText)
-                        .fixedSize()
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .help("在控制台查看完整详情、重命名与标签管理")
+                if let recheck {
+                    recheckButton(recheck)
                 }
             }
 
-            // 2) Top-2 highest-severity problems + overflow link + inline recheck
+            // 2) Top-2 highest-severity problems + overflow link
             if !problems.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(problems.prefix(2)), id: \.self) { p in
@@ -325,26 +344,21 @@ struct MachineRow: View {
                         }
                     }
 
-                    if problems.count > 2 || recheck != nil {
+                    if problems.count > 2 {
                         HStack(spacing: 6) {
-                            if problems.count > 2 {
-                                if let openInConsole {
-                                    Button(action: openInConsole) {
-                                        Text("还有 \(problems.count - 2) 项 · 查看全部")
-                                            .font(.system(size: 10.5, weight: .medium))
-                                            .foregroundStyle(Theme.accentText)
-                                    }
-                                    .buttonStyle(.plain)
-                                } else {
-                                    Text("还有 \(problems.count - 2) 项")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary)
+                            if let openInConsole {
+                                Button(action: openInConsole) {
+                                    Text("还有 \(problems.count - 2) 项 · 查看全部")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(Theme.accentText)
                                 }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text("还有 \(problems.count - 2) 项")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 4)
-                            if let recheck {
-                                recheckButton(recheck)
-                            }
                         }
                         .padding(.top, 2)
                     }
@@ -362,21 +376,38 @@ struct MachineRow: View {
                 )
             }
 
-            // 3) Single compact telemetry strip (path · resources)
-            HStack(spacing: 6) {
+            // 3) Agent-oriented telemetry (route · resources + tools) + low-priority SSH copy link
+            VStack(alignment: .leading, spacing: 3.5) {
                 Text(compactTelemetryText)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                if problems.isEmpty, let recheck {
-                    recheckButton(recheck)
+
+                if toolsSummary != nil || canCopySSH {
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        if let toolsSummary {
+                            Text(toolsSummary)
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.secondary.opacity(0.88))
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer(minLength: 6)
+                        if canCopySSH {
+                            QuietDrawerLink(
+                                title: copiedSSH ? "已复制 SSH" : "复制 SSH 命令",
+                                helpText: "复制 ssh \(m.host)",
+                                accessibilityLabel: "复制 SSH 命令 \(m.host)",
+                                action: copySSH
+                            )
+                        }
+                    }
                 }
             }
         }
         .padding(.leading, Self.contentLeadingInset)
-        .padding(.trailing, 10)
+        .padding(.trailing, 12)
         .padding(.top, 2)
         .padding(.bottom, 10)
     }
@@ -592,15 +623,13 @@ struct MachineRow: View {
     }
 }
 
-private struct RemoteSSHAccessibilityActions: ViewModifier {
+private struct RemoteCopySSHAccessibilityAction: ViewModifier {
     var enabled: Bool
-    var openSSH: () -> Void
     var copySSH: () -> Void
 
     func body(content: Content) -> some View {
         if enabled {
             content
-                .accessibilityAction(named: Text("打开 SSH"), openSSH)
                 .accessibilityAction(named: Text("复制 SSH 命令"), copySSH)
         } else {
             content
@@ -612,6 +641,7 @@ private struct RowQuickIconButton: View {
     let systemImage: String
     let accessibilityLabel: String
     let helpText: String
+    var tint: Color? = nil
     let action: () -> Void
 
     @State private var hovering = false
@@ -620,7 +650,7 @@ private struct RowQuickIconButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(hovering ? .primary : .secondary)
+                .foregroundStyle(tint ?? (hovering ? .primary : .secondary))
                 .frame(width: 22, height: 22)
                 .background(
                     Circle().fill(hovering ? Color.primary.opacity(0.09) : Color.clear)
@@ -636,8 +666,10 @@ private struct RowQuickIconButton: View {
 
 private struct DrawerActionPill: View {
     let title: String
-    let systemImage: String
-    let accent: Bool
+    var systemImage: String? = nil
+    var trailingSystemImage: String? = nil
+    var subtle: Bool = false
+    var tint: Color? = nil
     let action: () -> Void
 
     @State private var hovering = false
@@ -646,24 +678,31 @@ private struct DrawerActionPill: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 10, weight: .semibold))
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tint ?? (subtle ? .secondary : .primary.opacity(0.82)))
+                }
                 Text(title)
-                    .font(.system(size: 11, weight: accent ? .semibold : .medium))
+                    .font(.system(size: 11, weight: .medium))
+                if let trailingSystemImage {
+                    Image(systemName: trailingSystemImage)
+                        .font(.system(size: 8.5, weight: .semibold))
+                }
             }
-            .foregroundStyle(accent ? Theme.accentText : .primary.opacity(0.88))
-            .padding(.horizontal, 8.5)
+            .foregroundStyle(tint ?? (subtle ? .secondary : .primary.opacity(0.90)))
+            .padding(.horizontal, 9)
             .frame(height: 24)
             .background(
                 Capsule().fill(
-                    accent
-                        ? Theme.accent.opacity(hovering ? 0.20 : 0.13)
+                    subtle
+                        ? (hovering ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045))
                         : (hovering ? Theme.controlSurfaceHover : Theme.controlSurface)
                 )
             )
             .overlay(
                 Capsule().strokeBorder(
-                    accent ? Theme.accent.opacity(hovering ? 0.36 : 0.24) : Theme.controlBorder,
+                    subtle ? Color.primary.opacity(hovering ? 0.14 : 0.08) : Theme.controlBorder,
                     lineWidth: 1
                 )
             )
@@ -675,6 +714,32 @@ private struct DrawerActionPill: View {
         .buttonStyle(.plain)
         .fixedSize()
         .onHover { hovering = $0 }
+    }
+}
+
+private struct QuietDrawerLink: View {
+    let title: String
+    let helpText: String
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .regular))
+                .foregroundStyle(hovering ? .secondary : .tertiary)
+                .underline(hovering)
+                .fixedSize()
+                .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .accessibilityLabel(accessibilityLabel)
+        .help(helpText)
     }
 }
 

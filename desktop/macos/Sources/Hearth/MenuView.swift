@@ -1,7 +1,7 @@
 import SwiftUI
 import os
 
-/// Calm, high-density menu bar dropdown: machines at a glance, one-click SSH & sync,
+/// Calm, high-density menu bar dropdown: Agent-first machine status, quick machine-name copy,
 /// quick add-machine command, and direct entry to the Hearth console.
 struct MenuView: View {
     @ObservedObject var store: MachineStore
@@ -25,7 +25,7 @@ struct MenuView: View {
     @State var listHeight: CGFloat = 0
 
     private static let outerPadding: CGFloat = 14
-    private static let popoverWidth: CGFloat = 356
+    private static let popoverWidth: CGFloat = 420
 
     var body: some View {
         Group {
@@ -480,7 +480,7 @@ struct MenuView: View {
             }
         }
         .padding(.horizontal, Self.outerPadding)
-        .frame(height: 42)
+        .frame(height: 44)
     }
 
     private var updateTitle: String {

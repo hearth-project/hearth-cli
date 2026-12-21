@@ -88,30 +88,6 @@ enum Actions {
         NSWorkspace.shared.open(githubURL)
     }
 
-    /// Opens macOS Terminal connected to a remote machine via `hearth ssh`
-    /// (automatic direct SSH or Hearth relay fallback).
-    static func openSSHInTerminal(_ host: String) -> String {
-        let qHost = "'" + host.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        let cmdLine: String
-        if let bin = HearthCLI.binary {
-            let qBin = "'" + bin.replacingOccurrences(of: "'", with: "'\\''") + "'"
-            cmdLine = "\(qBin) ssh \(qHost)"
-        } else {
-            cmdLine = "ssh \(qHost)"
-        }
-        let safe = host.map { ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") ? $0 : "_" }
-        let script = "#!/bin/zsh\nclear\nexec \(cmdLine)\n"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hearth-ssh-\(String(safe)).command")
-        do {
-            try script.write(to: url, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
-        } catch {
-            return "打不开终端：\(error.localizedDescription)"
-        }
-        NSWorkspace.shared.open(url)
-        return "已在终端打开 \(host)"
-    }
-
     @discardableResult
     static func copy(_ s: String) -> Bool {
         NSPasteboard.general.clearContents()
