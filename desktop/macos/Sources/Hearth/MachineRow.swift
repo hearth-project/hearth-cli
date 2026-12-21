@@ -3,8 +3,8 @@ import SwiftUI
 /// One machine in a group card: calm high-density header, hover-revealed quick copy action,
 /// and an Agent-first popover drawer (with full inspector kept for non-compact console contexts).
 struct MachineRow: View {
-    /// Leading inset matching row horizontal padding (12) + MachineIcon (26) + HStack spacing (10).
-    static let contentLeadingInset: CGFloat = 48
+    /// Leading inset matching row horizontal padding (11) + compact MachineIcon (30) + HStack spacing (10).
+    static let contentLeadingInset: CGFloat = 51
 
     var m: Machine
     var open: Bool
@@ -81,19 +81,68 @@ struct MachineRow: View {
         var parts: [String] = []
         let facts = Words.facts(m)
         if !facts.isEmpty { parts.append(facts) }
-        if m.online, let gpus = m.resources?.gpus, !gpus.isEmpty {
-            let avgUtil = gpus.map(\.util_pct).reduce(0, +) / gpus.count
-            parts.append("GPU \(avgUtil)%")
+        if m.online, let r = m.resources {
+            if let gpus = r.gpus, !gpus.isEmpty {
+                let avgUtil = gpus.map(\.util_pct).reduce(0, +) / gpus.count
+                let prefix = gpus.count > 1 ? "\(gpus.count)×GPU" : "GPU"
+                parts.append("\(prefix) \(avgUtil)%")
+            } else {
+                if let cores = r.cpu_cores, cores > 0 {
+                    parts.append("\(cores)c")
+                }
+                if let totalMB = r.mem_total_mb, totalMB > 0 {
+                    let gb = Int((Double(totalMB) / 1024.0).rounded())
+                    if gb > 0 { parts.append("\(gb)G") }
+                }
+            }
         }
         return parts.joined(separator: " · ")
     }
 
+    private var compactInstalledTools: [String] {
+        guard let tools = m.tools, !tools.isEmpty else { return [] }
+        var ordered = Self.compactToolOrder.filter { tools[$0]?.installed == true }
+        for key in tools.keys.sorted() where tools[key]?.installed == true && !ordered.contains(key) {
+            ordered.append(key)
+        }
+        return ordered
+    }
+
+    private var compactFallbackMeta: String? {
+        guard m.online, let r = m.resources else { return nil }
+        var parts: [String] = []
+        if let gpus = r.gpus, !gpus.isEmpty {
+            if let cores = r.cpu_cores, cores > 0 { parts.append("\(cores)c") }
+            if let totalMB = r.mem_total_mb, totalMB > 0 {
+                let gb = Int((Double(totalMB) / 1024.0).rounded())
+                if gb >= 1024 {
+                    parts.append(String(format: "内存 %.1fT", Double(gb) / 1024.0))
+                } else if gb > 0 {
+                    parts.append("内存 \(gb)G")
+                }
+            }
+        }
+        if let free = r.disk_free_gb, free > 0 {
+            if free >= 1024 {
+                parts.append(String(format: "磁盘余 %.1fT", free / 1024.0))
+            } else {
+                parts.append(String(format: "磁盘余 %.0fG", free))
+            }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var hasCompactMetaLine: Bool {
+        !m.tagList.isEmpty || !compactInstalledTools.isEmpty || compactFallbackMeta != nil
+    }
+
     private var rowHeader: some View {
         Button(action: toggle) {
-            HStack(spacing: 10) {
-                MachineIcon(m: m, showOnlineDot: !compact)
+            HStack(alignment: compact ? .top : .center, spacing: 10) {
+                MachineIcon(m: m, showOnlineDot: !compact, size: compact ? 30 : 26)
+                    .padding(.top, compact ? 1 : 0)
 
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: compact ? 3.5 : 1.5) {
                     HStack(spacing: 5) {
                         Text(m.title)
                             .font(.system(size: 12.5, weight: m.failing ? .semibold : .medium))
@@ -120,6 +169,10 @@ struct MachineRow: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
+                        if hasCompactMetaLine {
+                            compactMetaStrip
+                                .padding(.top, 1)
+                        }
                     } else if let sub = m.subtitleHost {
                         Text(sub)
                             .font(.system(size: 10.5))
@@ -130,7 +183,7 @@ struct MachineRow: View {
                 }
                 .layoutPriority(1)
 
-                Spacer(minLength: 8)
+                Spacer(minLength: 6)
 
                 if !m.online {
                     Text(Words.ago(m.last_seen))
@@ -138,6 +191,7 @@ struct MachineRow: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .fixedSize()
+                        .padding(.top, compact ? 2 : 0)
                 }
 
                 HStack(spacing: 6) {
@@ -148,9 +202,10 @@ struct MachineRow: View {
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .fixedSize()
+                .padding(.top, compact ? 3 : 0)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, compact ? 8 : 8)
+            .padding(.horizontal, compact ? 11 : 12)
+            .padding(.vertical, compact ? 11 : 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
@@ -160,12 +215,41 @@ struct MachineRow: View {
         .accessibilityAction(named: Text("复制机器名"), copyName)
         .modifier(RemoteCopySSHAccessibilityAction(enabled: !m.isThis && m.online, copySSH: copySSH))
         .help("\(m.host)\n单击\(detailAction)，右键查看更多操作")
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: compact ? .topTrailing : .trailing) {
             hoverQuickActions
                 .padding(.trailing, 26)
+                .padding(.top, compact ? 9 : 0)
                 .opacity(showQuickActions ? 1 : 0)
                 .allowsHitTesting(showQuickActions)
                 .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: showQuickActions)
+        }
+    }
+
+    private var compactMetaStrip: some View {
+        let tags = Array(m.tagList.prefix(3))
+        let installed = compactInstalledTools
+        return HStack(spacing: 4.5) {
+            ForEach(tags, id: \.self) { t in
+                Text("#\(t)")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)))
+                    .fixedSize()
+            }
+            if !installed.isEmpty {
+                Text(installed.joined(separator: " · "))
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .padding(.leading, tags.isEmpty ? 0 : 2)
+            } else if tags.isEmpty, let fallback = compactFallbackMeta {
+                Text(fallback)
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -377,39 +461,39 @@ struct MachineRow: View {
             }
 
             // 3) Agent-oriented telemetry (route · resources + tools) + low-priority SSH copy link
-            VStack(alignment: .leading, spacing: 3.5) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(compactTelemetryText)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if toolsSummary != nil || canCopySSH {
-                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        if let toolsSummary {
-                            Text(toolsSummary)
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.secondary.opacity(0.88))
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        Spacer(minLength: 6)
-                        if canCopySSH {
-                            QuietDrawerLink(
-                                title: copiedSSH ? "已复制 SSH" : "复制 SSH 命令",
-                                helpText: "复制 ssh \(m.host)",
-                                accessibilityLabel: "复制 SSH 命令 \(m.host)",
-                                action: copySSH
-                            )
-                        }
+                if let toolsSummary {
+                    Text(toolsSummary)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary.opacity(0.88))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if canCopySSH {
+                    HStack {
+                        Spacer(minLength: 0)
+                        QuietDrawerLink(
+                            title: copiedSSH ? "已复制 SSH" : "复制 SSH 命令",
+                            helpText: "复制 ssh \(m.host)",
+                            accessibilityLabel: "复制 SSH 命令 \(m.host)",
+                            action: copySSH
+                        )
                     }
+                    .padding(.top, 2)
                 }
             }
         }
         .padding(.leading, Self.contentLeadingInset)
-        .padding(.trailing, 12)
+        .padding(.trailing, 11)
         .padding(.top, 2)
-        .padding(.bottom, 10)
+        .padding(.bottom, 12)
     }
 
     private func recheckButton(_ action: @escaping () async -> Void) -> some View {
@@ -885,18 +969,19 @@ struct TagEditorRow: View {
 struct MachineIcon: View {
     var m: Machine
     var showOnlineDot: Bool = true
+    var size: CGFloat = 26
 
     var body: some View {
         let hasGPU = m.gpu?.isEmpty == false && m.gpu != "apple"
         let symbol = m.os == "darwin" ? "laptopcomputer" : (hasGPU ? "cpu" : "server.rack")
         let tint = m.os == "darwin" ? Theme.blue : (hasGPU ? Theme.accent : Theme.slate)
         let fg = m.os == "darwin" ? Theme.blueText : (hasGPU ? Theme.accentText : Theme.slate)
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
+        RoundedRectangle(cornerRadius: size >= 30 ? 8 : 7, style: .continuous)
             .fill(tint.opacity(m.online ? 0.14 : 0.08))
-            .frame(width: 26, height: 26)
+            .frame(width: size, height: size)
             .overlay(
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: size >= 30 ? 13 : 12, weight: .medium))
                     .foregroundStyle(m.online ? fg : Color.secondary)
             )
             .overlay(alignment: .bottomTrailing) {
