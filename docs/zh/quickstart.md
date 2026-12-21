@@ -122,11 +122,11 @@ setup=$(curl -fsSL --connect-timeout 10 -m 60 -k https://<server-host>:8787/inst
 **3.2 在任意另一台已登录 Hearth 的机器上**控制这台新机器。无论你在 Codex、Claude Code 还是 AGY 对话里，都可以直接说：
 
 - 「看看我有哪些在线且空闲的 GPU 机器」（`list_machines`）
-- 「在 `b-node-gpu-0126` 上跑一下 `nvidia-smi`」（`run_on_machine`）
+- 「在 `rtx4090-01` 上跑一下 `nvidia-smi`」（`run_on_machine`）
 - 「在所有 `gpu` 标签的机器上并发检查磁盘空间」（`run_on_machines`）
-- 「在 `b-node-gpu-0126` 后台启动训练任务并帮我看日志」（`remote_job`）
-- 「帮我看下 `b-node-gpu-0126` 上 `train.yaml` 的内容」（`read_remote_file` / `list_remote_dir`）
-- 「把 `./ckpt` 传到 `b-node-gpu-0126:/data/`」（`copy_between_machines`）
+- 「在 `rtx4090-01` 后台启动训练任务并帮我看日志」（`remote_job`）
+- 「帮我看下 `rtx4090-01` 上 `train.yaml` 的内容」（`read_remote_file` / `list_remote_dir`）
+- 「把 `./ckpt` 传到 `rtx4090-01:/data/`」（`copy_between_machines`）
 
 ---
 

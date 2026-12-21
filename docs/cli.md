@@ -650,7 +650,7 @@ hearth machine add <name> [flags]
 Flags:
       --description string     description
       --here[=true|false]      match machines like this one (by GPU model, else OS and architecture)
-      --match stringToString   conditions, e.g. --match gpu=h800,h100 --match arch=x86_64 (keys: os, arch, gpu, hostname, label) (default [])
+      --match stringToString   conditions, e.g. --match gpu=rtx4090,rtx5090 --match arch=x86_64 (keys: os, arch, gpu, hostname, label) (default [])
       --workspace string       working directory on these machines, e.g. /mnt/ssd/$USER/work
 ```
 

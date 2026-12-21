@@ -14,7 +14,7 @@
       "ip": "10.0.0.7",
       "os": "linux",
       "arch": "x86_64",
-      "gpu": "h100",
+      "gpu": "rtx4090",
       "tags": ["gpu", "train"],
       "resources": {
         "cpu_cores": 64,
@@ -23,8 +23,8 @@
         "mem_avail_mb": 340000,
         "disk_free_gb": 1280,
         "gpus": [
-          {"index": 0, "name": "NVIDIA H100", "util_pct": 82, "mem_used_mb": 65536, "mem_total_mb": 81920},
-          {"index": 1, "name": "NVIDIA H100", "util_pct": 76, "mem_used_mb": 61440, "mem_total_mb": 81920}
+          {"index": 0, "name": "NVIDIA GeForce RTX 4090", "util_pct": 82, "mem_used_mb": 19456, "mem_total_mb": 24564},
+          {"index": 1, "name": "NVIDIA GeForce RTX 4090", "util_pct": 76, "mem_used_mb": 18432, "mem_total_mb": 24564}
         ]
       },
       "tools": {

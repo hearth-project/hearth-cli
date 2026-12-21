@@ -18,12 +18,12 @@ import (
 
 // WorkspaceSuggestion is the working directory proposed for a new machine:
 // the one the user's machines of the same kind use (same GPU model, else
-// the same GPU family such as B / GB series, else the same OS and CPU), or
+// the same GPU family such as RTX series, else the same OS and CPU), or
 // none (the user's home) when no machine is like this one.
 type WorkspaceSuggestion struct {
 	Path    string // "" = the user's home (no separate workspace)
 	Machine string // the machine it comes from
-	Kind    string // what makes it alike: "gpu cf-ng-bzz2-o", "gb family", "linux/x86_64"
+	Kind    string // what makes it alike: "gpu rtx4090", "rtx family", "linux/x86_64"
 	// Missing is the workspace of a more alike machine that cannot be used
 	// here: neither it nor its parent directory exists (a disk this machine
 	// does not mount). "" when none was skipped.
@@ -48,13 +48,13 @@ var (
 	modelRE   = regexp.MustCompile(`^([a-z]+)(\d+)`)
 )
 
-// gpuFamily turns a normalised GPU model into its accelerator family (gb, b, h800, ...).
+// gpuFamily turns a normalised GPU model into its accelerator family (rtx4090, rtx5090, ...).
 func gpuFamily(gpu string) string {
 	gpu = strings.ToLower(gpu)
 	switch {
 	case gpu == "" || gpu == "none" || gpu == "apple":
 		return ""
-	case maskedGPU.MatchString(gpu): // masked model names: cf-ng-gbzz2-o-l -> gb
+	case maskedGPU.MatchString(gpu): // vendor-masked model names: cf-oem-rtxzz4-a -> rtx
 		return maskedGPU.FindStringSubmatch(gpu)[1]
 	}
 	if m := modelRE.FindStringSubmatch(gpu); m != nil {

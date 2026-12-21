@@ -968,7 +968,7 @@ func nameNewMachine(out *setupOut, home, alias string) (*takenOver, error) {
 	return chooseSetupAlias(out, e, alias)
 }
 
-// continuedLine: "h800-07 (host), continues the machine last seen ...".
+// continuedLine: "rtx4090-07 (host), continues the machine last seen ...".
 func continuedLine(e *client.Engine, t *takenOver) string {
 	name := client.LabelOf(orDefault(t.alias, client.MachineAlias(e.Cfg.DeviceName, factsMap())), e.Cfg.DeviceName)
 	what := "the machine of that name"

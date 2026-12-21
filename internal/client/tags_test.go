@@ -129,15 +129,15 @@ func TestDeviceTagsLifecycle(t *testing.T) {
 		Alias: "gpu-a",
 		Machine: map[string]any{
 			"facts": map[string]any{
-				"labels": []any{"cluster-a", "H800"},
+				"labels": []any{"cluster-a", "RTX4090"},
 			},
 		},
 	}
 
 	// Initially picks up $HEARTH_LABELS from facts.
 	got := DeviceTags(home, dev)
-	if !slices.Equal(got, []string{"cluster-a", "h800"}) {
-		t.Fatalf("initial tags = %v, want [cluster-a h800]", got)
+	if !slices.Equal(got, []string{"cluster-a", "rtx4090"}) {
+		t.Fatalf("initial tags = %v, want [cluster-a rtx4090]", got)
 	}
 
 	// Add tags (including comma-separated and mixed case).

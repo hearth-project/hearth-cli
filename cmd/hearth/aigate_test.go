@@ -212,7 +212,7 @@ func TestAIGateApiGoUUAP(t *testing.T) {
 		initialSec   = "eac-secret-v1"
 		rotatedSec   = "eac-secret-v2"
 		normalUser   = "Alice.Wang"
-		normalEmail  = "alice.wang@baidu.com"
+		normalEmail  = "alice.wang@example.com"
 		outsourceUsr = "v_outsource01"
 		routePath    = "/hearth/v1/auth/aigate/attest"
 	)
@@ -1329,7 +1329,7 @@ func TestAIGateLegacyPasswordVaultEnroll(t *testing.T) {
 	// 1. Legacy password account: 3 wrong attempts fail with 401 "incorrect master password";
 	//    next scan retries empty -> wrong -> right within a single grant, auto-enrolls
 	//    enc_vault_key_identity, then logout re-login and new-device login need no password.
-	const legacy1Email = "legacy1@baidu.com"
+	const legacy1Email = "legacy1@example.com"
 	const legacy1Pass = "MasterPass123!"
 	seed1 := t.TempDir()
 	if _, err := client.Register(seed1, backend.URL, legacy1Email, []byte(legacy1Pass), ""); err != nil {
@@ -1481,7 +1481,7 @@ func TestAIGateLegacyPasswordVaultEnroll(t *testing.T) {
 
 	// 2. Already-logged-in legacy password account runs `hearth login --aigate` once:
 	//    auto-enrolls enc_vault_key_identity via Bearer renewal path, so a new device unlocks passwordlessly.
-	const legacy2Email = "legacy2@baidu.com"
+	const legacy2Email = "legacy2@example.com"
 	const legacy2Pass = "LegacyPass2!"
 	loggedInDev := t.TempDir()
 	if _, err := client.Register(loggedInDev, backend.URL, legacy2Email, []byte(legacy2Pass), ""); err != nil {
@@ -1535,7 +1535,7 @@ func TestAIGateLegacyPasswordVaultEnroll(t *testing.T) {
 	}
 
 	// 3. identity_disabled=1 must NOT auto-enroll (neither via login flow nor via direct /v1/auth/aigate/vault).
-	const optOutEmail = "optout@baidu.com"
+	const optOutEmail = "optout@example.com"
 	const optOutPass = "OptOutPass1!"
 	optOutDev := t.TempDir()
 	if _, err := client.Register(optOutDev, backend.URL, optOutEmail, []byte(optOutPass), ""); err != nil {
@@ -1708,7 +1708,7 @@ func TestUIStdioAIGatePasswordlessAndRecovery(t *testing.T) {
 	const (
 		appKey    = "uistdio-app"
 		secretKey = "uistdio-secret"
-		userEmail = "uistdio-user@baidu.com"
+		userEmail = "uistdio-user@example.com"
 	)
 
 	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")
@@ -1794,7 +1794,7 @@ func TestUIStdioAIGateLegacyPasswordUnlockAndEnroll(t *testing.T) {
 	const (
 		appKey      = "uistdio-legacy-app"
 		secretKey   = "uistdio-legacy-secret"
-		legacyEmail = "legacy-stdio@baidu.com"
+		legacyEmail = "legacy-stdio@example.com"
 		legacyPass  = "LegacyStdioPass123!"
 	)
 
@@ -1955,7 +1955,7 @@ func TestUIStdioAIGateLegacyPasswordUnlockAndEnroll(t *testing.T) {
 	}
 
 	// Also verify 3 consecutive wrong passwords on an un-enrolled legacy account emit error(code=auth) and exit 1.
-	const failEmail = "legacy-fail3@baidu.com"
+	const failEmail = "legacy-fail3@example.com"
 	const failPass = "RealPass999!"
 	if _, err := client.Register(t.TempDir(), backend.URL, failEmail, []byte(failPass), ""); err != nil {
 		t.Fatal(err)
@@ -2020,7 +2020,7 @@ func TestUIStdioAIGateExpiredQR(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	hookTestDaemonStarter(t)
 
-	eac, _ := newMockEACForUIStdio(t, "expuser", "exp@baidu.com")
+	eac, _ := newMockEACForUIStdio(t, "expuser", "exp@example.com")
 
 	var offset atomic.Int64
 	baseNow := time.Now()
@@ -2077,7 +2077,7 @@ func TestUIStdioLogoutZeroArgDiscoveryTLS(t *testing.T) {
 	const (
 		appKey    = "uistdio-tls-app"
 		secretKey = "uistdio-tls-secret"
-		userEmail = "tls-relogin@baidu.com"
+		userEmail = "tls-relogin@example.com"
 	)
 
 	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")
@@ -2092,7 +2092,7 @@ func TestUIStdioLogoutZeroArgDiscoveryTLS(t *testing.T) {
 	daemonCalls := hookTestDaemonStarter(t)
 	eac, _ := newMockEACForUIStdio(t, "tlsuser", userEmail)
 
-	// Start a self-signed HTTPS Hearth server (simulating https://10.54.53.11:8787).
+	// Start a self-signed HTTPS Hearth server (simulating https://10.0.0.11:8787).
 	tlsDir := t.TempDir()
 	crt, key := filepath.Join(tlsDir, "tls.crt"), filepath.Join(tlsDir, "tls.key")
 	if err := server.GenerateSelfSigned([]string{"127.0.0.1"}, crt, key, time.Hour); err != nil {
@@ -2288,7 +2288,7 @@ func TestAIGateDaemonSilentVaultAutoEnroll(t *testing.T) {
 	const (
 		appKey    = "daemon-enroll-app"
 		secretKey = "daemon-enroll-secret"
-		userEmail = "daemon-migrate@baidu.com"
+		userEmail = "daemon-migrate@example.com"
 		userPass  = "DaemonMigratePass123!"
 	)
 
@@ -2466,7 +2466,7 @@ func TestAIGateDaemonSilentVaultAutoEnroll(t *testing.T) {
 	}
 
 	// 5. identity_disabled=1 user: daemon gets 204, writes marker, never populates identity vault, never re-POSTs.
-	const optOutEmail = "daemon-optout@baidu.com"
+	const optOutEmail = "daemon-optout@example.com"
 	const optOutPass = "OptOutDaemon123!"
 	optHome := t.TempDir()
 	if _, err := client.Register(optHome, backend.URL, optOutEmail, []byte(optOutPass), ""); err != nil {
@@ -2563,7 +2563,7 @@ func TestAIGateForgotPasswordResetVault(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 
 	daemonCalls := hookTestDaemonStarter(t)
-	eac, setIdent := newMockEACForUIStdio(t, "forgotstdio", "forgot-stdio@baidu.com")
+	eac, setIdent := newMockEACForUIStdio(t, "forgotstdio", "forgot-stdio@example.com")
 
 	var clockOffset atomic.Int64
 	baseNow := time.Now()
@@ -2610,7 +2610,7 @@ func TestAIGateForgotPasswordResetVault(t *testing.T) {
 	// Subtest 1: --ui-stdio JSON {"action":"reset_vault"} end-to-end.
 	t.Run("UIStdioResetVault", func(t *testing.T) {
 		const (
-			email = "forgot-stdio@baidu.com"
+			email = "forgot-stdio@example.com"
 			pass  = "ForgottenPass123!"
 		)
 		setIdent("forgotstdio", email)
@@ -2836,7 +2836,7 @@ func TestAIGateForgotPasswordResetVault(t *testing.T) {
 	// Subtest 2: Interactive CLI `hearth login --aigate` with RESET -> cancel, then RESET -> RESET-VAULT.
 	t.Run("InteractiveCLIResetVault", func(t *testing.T) {
 		const (
-			email = "forgot-cli@baidu.com"
+			email = "forgot-cli@example.com"
 			pass  = "ForgotCLIPass123!"
 		)
 		setIdent("forgotcli", email)
@@ -2924,7 +2924,7 @@ func TestAIGateForgotPasswordResetVault(t *testing.T) {
 	// Subtest 3: Safety guard for identity_disabled=1 and JSON {"password":"..."} fallback.
 	t.Run("IdentityDisabledRejectsResetWithoutCrashingLoop", func(t *testing.T) {
 		const (
-			email = "disabled-reset@baidu.com"
+			email = "disabled-reset@example.com"
 			pass  = "DisabledResetPass1!"
 		)
 		setIdent("disabledreset", email)
@@ -3020,7 +3020,7 @@ func TestAIGateForgotPasswordResetVault(t *testing.T) {
 	// and direct ResetVault=true against already-enrolled account does not wipe its vault.
 	t.Run("ExpiredGrantAndAlreadyEnrolledGuard", func(t *testing.T) {
 		const (
-			email = "expired-reset@baidu.com"
+			email = "expired-reset@example.com"
 			pass  = "ExpiredResetPass1!"
 		)
 		setIdent("expiredreset", email)
@@ -3142,7 +3142,7 @@ func TestAIGateForgotPasswordResetVault(t *testing.T) {
 		}
 
 		// Register legacy password account and bind+enroll via first reset.
-		const email = "guard-direct@baidu.com"
+		const email = "guard-direct@example.com"
 		const pass = "GuardDirectPass1!"
 		seedHome := t.TempDir()
 		if _, err := client.Register(seedHome, gwBackend.URL, email, []byte(pass), ""); err != nil {
@@ -3273,7 +3273,7 @@ func TestAIGateShortQRGoAndScannedState(t *testing.T) {
 	const (
 		appKey    = "qr-short-app"
 		secretKey = "qr-short-secret"
-		userEmail = "qr-short-user@baidu.com"
+		userEmail = "qr-short-user@example.com"
 	)
 
 	t.Setenv("HEARTH_CREDENTIAL_STORE", "file")

@@ -208,20 +208,20 @@ hearth agents home codex '${WORKSPACE}/.codex'   # keep this user's Codex config
 
 ## Different kinds of machines & tags
 
-The same user often works across H800 nodes, GB200 (aarch64) nodes, A30 dev machines, and laptops. Hearth detects hardware facts (`os`, `arch`, GPU via `nvidia-smi`, hostname, `$HEARTH_LABELS`), streams live resource snapshots (`SampleResources`: GPU VRAM/util, CPU load, RAM, disk free) on every heartbeat, and supports synced machine tags under `[ssh.tags]`:
+The same user often works across RTX 4090 GPU boxes, ARM Linux dev machines, CPU servers, and laptops. Hearth detects hardware facts (`os`, `arch`, GPU via `nvidia-smi`, hostname, `$HEARTH_LABELS`), streams live resource snapshots (`SampleResources`: GPU VRAM/util, CPU load, RAM, disk free) on every heartbeat, and supports synced machine tags under `[ssh.tags]`:
 
 ```bash
 hearth machine                                  # detected facts and active profiles
 hearth machine list [--tag gpu]                 # online machines with live resources and tags
 hearth machine tag <machine> gpu prod           # add synced tags (--set / --rm / --clear)
-hearth machine add h800 --match gpu=h800 --workspace '/mnt/ssd/$USER/work'
+hearth machine add rtx4090 --match gpu=rtx4090 --workspace '/mnt/ssd/$USER/work'
 hearth machine add mac --match os=darwin --workspace '~/work'
 hearth machine use special                      # apply a profile here even if it does not match
 ```
 
 - Profiles live in `library/machines.toml` (synced); the facts and `machine use` choices are local. Match values are comma-separated alternatives with globs and `!` negation; `gpu=none` means no GPU; `arch` accepts `amd64`/`arm64`, `os` accepts `mac`.
 - A profile's `workspace` becomes `${WORKSPACE}` on matching machines and is created by `setup`, unless `hearth init` or `--workspace` set one explicitly.
-- `HEARTH_MACHINE='{"gpu":"h800","arch":"arm64"}'` overrides detected facts for testing.
+- `HEARTH_MACHINE='{"gpu":"rtx4090","arch":"arm64"}'` overrides detected facts for testing.
 
 ## MCP servers for every agent
 

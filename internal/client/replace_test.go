@@ -14,7 +14,7 @@ import (
 func TestReplaceDevice(t *testing.T) {
 	en := newEnv(t)
 	old := en.machine("gpu-node-7.example")
-	if err := old.API.SetDeviceAlias("self", "h800-07"); err != nil {
+	if err := old.API.SetDeviceAlias("self", "rtx4090-07"); err != nil {
 		t.Fatal(err)
 	}
 	other := en.machine("gpu-node-8.example")
@@ -46,11 +46,11 @@ func TestReplaceDevice(t *testing.T) {
 		t.Fatal("another host name is not a previous self")
 	}
 	alias, err := again.TakeOver(prev)
-	if err != nil || alias != "h800-07" {
+	if err != nil || alias != "rtx4090-07" {
 		t.Fatalf("take over: %q %v", alias, err)
 	}
 	ds, _ = other.API.Devices()
-	d, err = FindDevice(ds, "h800-07")
+	d, err = FindDevice(ds, "rtx4090-07")
 	if err != nil || d.ID != again.Cfg.DeviceID {
 		t.Fatalf("the name goes to the new machine: %+v %v", d, err)
 	}
@@ -73,17 +73,17 @@ func TestReplaceDevice(t *testing.T) {
 func TestNameContinuesOfflineMachine(t *testing.T) {
 	en := newEnv(t)
 	named := en.machine("gpu-node-7.example")
-	if err := named.API.SetDeviceAlias("self", "h800-07"); err != nil {
+	if err := named.API.SetDeviceAlias("self", "rtx4090-07"); err != nil {
 		t.Fatal(err)
 	}
 	plain := en.machine("gpu-node-8.example")
 	nu := en.machine("gpu-node-9.example")
-	if _, err := nu.NameMachine(nu.Cfg.DeviceID, "h800-07"); StatusOf(err) != 409 {
+	if _, err := nu.NameMachine(nu.Cfg.DeviceID, "rtx4090-07"); StatusOf(err) != 409 {
 		t.Fatalf("online machine's name: %v", err)
 	}
 	named.API.SignOff()
 	plain.API.SignOff()
-	old, err := nu.NameMachine(nu.Cfg.DeviceID, "h800-07")
+	old, err := nu.NameMachine(nu.Cfg.DeviceID, "rtx4090-07")
 	if err != nil || old == nil || old.ID != named.Cfg.DeviceID {
 		t.Fatalf("given name: %+v %v", old, err)
 	}

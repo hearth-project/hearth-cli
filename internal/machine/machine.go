@@ -1,7 +1,7 @@
 // Package machine describes the machine hearth runs on (OS, CPU
 // architecture, GPU model, hostname) and matches it against the user's
 // machine profiles (library/machines.toml, synced). What differs per kind of
-// machine (an H800 box, a GB200 node, a Mac) is scoped to a profile, and
+// machine (an RTX 4090 box, an ARM Linux host, a Mac) is scoped to a profile, and
 // each profile can have its own working directory.
 package machine
 
@@ -27,11 +27,11 @@ import (
 type Facts struct {
 	OS       string   `json:"os"`        // linux, darwin
 	Arch     string   `json:"arch"`      // x86_64, aarch64
-	GPU      string   `json:"gpu"`       // normalised model of the first GPU, e.g. h800, gb200, a30, apple; "" = none (matched as "none")
+	GPU      string   `json:"gpu"`       // normalised model of the first GPU, e.g. rtx4090, rtx5090, apple; "" = none (matched as "none")
 	GPUName  string   `json:"gpu_name"`  // as reported by the driver
 	GPUCount int      `json:"gpu_count"` // number of GPUs
 	Hostname string   `json:"hostname"`
-	Labels   []string `json:"labels,omitempty"` // from $HEARTH_LABELS (comma separated), e.g. "pdc,cluster-a"
+	Labels   []string `json:"labels,omitempty"` // from $HEARTH_LABELS (comma separated), e.g. "prod,cluster-a"
 }
 
 // Arch returns uname-style architecture names (x86_64, aarch64).
@@ -52,9 +52,9 @@ var Detector = func(name string, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, name, args...).Output()
 }
 
-// gpuModelRE picks the model token out of names such as "NVIDIA H800",
-// "NVIDIA H100 80GB HBM3", "NVIDIA GB200", "NVIDIA B200", "NVIDIA A30".
-var gpuModelRE = regexp.MustCompile(`(?i)\b(gb\d{3}|gh\d{3}|[abhlv]\d{2,4}[a-z]?|rtx ?\d{4}|t4)\b`)
+// gpuModelRE picks the model token out of driver names such as
+// "NVIDIA GeForce RTX 4090", "NVIDIA GeForce RTX 5090", "NVIDIA RTX 4080".
+var gpuModelRE = regexp.MustCompile(`(?i)\b(gb\d{3}|gh\d{3}|[abhlv]\d{2,4}[a-z]?|rtx ?\d{4}|t\d)\b`)
 
 // NormalizeGPU turns a driver name into a short lowercase model.
 func NormalizeGPU(name string) string {
@@ -67,7 +67,7 @@ func NormalizeGPU(name string) string {
 }
 
 // Detect inspects this machine. It never fails: unknown facts stay empty.
-// $HEARTH_MACHINE (JSON, e.g. {"gpu":"h800"}) overrides detected facts,
+// $HEARTH_MACHINE (JSON, e.g. {"gpu":"rtx4090"}) overrides detected facts,
 // for testing profiles of other kinds of machines.
 func Detect() Facts {
 	f := detect()
@@ -272,7 +272,7 @@ func (f Facts) values(key string) []string {
 	return nil
 }
 
-// MatchValue tests one condition such as "h800,h100", "!darwin" or "gpu-*".
+// MatchValue tests one condition such as "rtx4090,rtx5090", "!darwin" or "gpu-*".
 // A condition with only negations matches when none of them match.
 func (f Facts) MatchValue(key, cond string) bool {
 	vals := f.values(key)
@@ -353,7 +353,7 @@ func Names(ps []Profile) []string {
 }
 
 // Suggest proposes a profile for this machine: by GPU model when there is
-// one ("h800"), else by platform ("mac", "linux-aarch64").
+// one ("rtx4090"), else by platform ("mac", "linux-aarch64").
 func Suggest(f Facts) Profile {
 	switch {
 	case f.GPU != "" && f.GPU != "apple":

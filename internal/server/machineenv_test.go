@@ -116,8 +116,8 @@ func TestMachineEnvSSHAddresses(t *testing.T) {
 	}
 	l.Close()
 	nat := `{"checked_at":` + at + `,"ssh":{"on":true,"running":true,"address":"127.0.0.3","port":` + port + `,"answers":true,"key_ok":true}}`
-	e := wait(nat, "10.79.185.146", func(e *MachineEnv) bool { return e.SSH.Status == "blocked" })
-	if e.SSH.Status != "blocked" || len(e.Problems) != 1 || e.Problems[0].Code != "ssh_nat" || e.Problems[0].Detail != "10.79.185.146" {
+	e := wait(nat, "10.0.0.146", func(e *MachineEnv) bool { return e.SSH.Status == "blocked" })
+	if e.SSH.Status != "blocked" || len(e.Problems) != 1 || e.Problems[0].Code != "ssh_nat" || e.Problems[0].Detail != "10.0.0.146" {
 		t.Fatalf("nat: %+v %+v", e.SSH, e.Problems)
 	}
 	e = wait(nat, "127.0.0.3", func(e *MachineEnv) bool { return e.SSH.Status == "blocked" })
@@ -138,7 +138,7 @@ func TestMachineEnvSSHRelayConnected(t *testing.T) {
 	wait := func(device string) *MachineEnv {
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			e := s.machineEnv(rep, "", "10.79.185.146", device)
+			e := s.machineEnv(rep, "", "10.0.0.146", device)
 			if (e.SSH.Status != "checking") || time.Now().After(deadline) {
 				return e
 			}

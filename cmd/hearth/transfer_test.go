@@ -16,23 +16,23 @@ func testTransferEnv() *transferEnv {
 	return &transferEnv{
 		user: "alice",
 		cfg: library.TransferConfig{Paths: map[string][]library.TransferPathRule{
-			"gpfs@cn": {{From: "/mnt/personal", To: "/data/{user}"}},
+			"gpfs@dc1": {{From: "/mnt/personal", To: "/data/{user}"}},
 		}},
 	}
 }
 
 func TestParseStoragePath(t *testing.T) {
 	env := testTransferEnv()
-	storages := []string{"gpfs@cn", "weka@johor", "afs@cn"}
+	storages := []string{"gpfs@dc1", "weka@dc2", "afs@dc1"}
 	cases := []struct {
 		arg    string
 		want   datatool.StoragePath
 		mapped bool
 	}{
-		{"gpfs@cn:/mnt/personal/m", datatool.StoragePath{Storage: "gpfs@cn", Path: "/data/alice/m"}, true},
-		{"gpfs@cn:/data/other", datatool.StoragePath{Storage: "gpfs@cn", Path: "/data/other"}, false},
-		{"weka@johor:/mnt/personal/m", datatool.StoragePath{Storage: "weka@johor", Path: "/mnt/personal/m"}, false}, // rules are per storage
-		{"afs@cn:afs://c/u/d", datatool.StoragePath{Storage: "afs@cn", Path: "afs://c/u/d"}, false},
+		{"gpfs@dc1:/mnt/personal/m", datatool.StoragePath{Storage: "gpfs@dc1", Path: "/data/alice/m"}, true},
+		{"gpfs@dc1:/data/other", datatool.StoragePath{Storage: "gpfs@dc1", Path: "/data/other"}, false},
+		{"weka@dc2:/mnt/personal/m", datatool.StoragePath{Storage: "weka@dc2", Path: "/mnt/personal/m"}, false}, // rules are per storage
+		{"afs@dc1:afs://c/u/d", datatool.StoragePath{Storage: "afs@dc1", Path: "afs://c/u/d"}, false},
 	}
 	for _, c := range cases {
 		got, mapped, err := env.parseStoragePath(storages, c.arg)
@@ -40,7 +40,7 @@ func TestParseStoragePath(t *testing.T) {
 			t.Errorf("%s: got %+v mapped=%v err=%v; want %+v mapped=%v", c.arg, got, mapped, err, c.want, c.mapped)
 		}
 	}
-	for _, bad := range []string{"gpfs@cn:", "other:/x", "/x", "gpfs@cn:relative/dir", "gpfs@cn:../x", "gpfs@cn:/a/../b"} {
+	for _, bad := range []string{"gpfs@dc1:", "other:/x", "/x", "gpfs@dc1:relative/dir", "gpfs@dc1:../x", "gpfs@dc1:/a/../b"} {
 		if _, _, err := env.parseStoragePath(storages, bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
@@ -53,7 +53,7 @@ func TestParseStoragePathRelativeWithRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := testTransferEnv()
-	env.cfg.Paths["gpfs@cn"] = []library.TransferPathRule{{From: dir, To: "/data/{user}/run"}}
+	env.cfg.Paths["gpfs@dc1"] = []library.TransferPathRule{{From: dir, To: "/data/{user}/run"}}
 	wd, _ := os.Getwd()
 	if err := os.Chdir(dir); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestParseStoragePathRelativeWithRule(t *testing.T) {
 	defer os.Chdir(wd)
 	// A relative path becomes absolute here and is then translated by the
 	// rule that covers it.
-	got, mapped, err := env.parseStoragePath([]string{"gpfs@cn"}, "gpfs@cn:ckpt")
+	got, mapped, err := env.parseStoragePath([]string{"gpfs@dc1"}, "gpfs@dc1:ckpt")
 	if err != nil || !mapped || got.Path != "/data/alice/run/ckpt" {
 		t.Fatalf("got %+v mapped=%v err=%v", got, mapped, err)
 	}

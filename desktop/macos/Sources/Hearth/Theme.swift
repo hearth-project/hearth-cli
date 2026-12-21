@@ -514,9 +514,20 @@ enum Words {
         case let s?: parts.append(s)
         default: break
         }
-        if let g = m.gpu, !g.isEmpty, g != "apple" { parts.append(g.uppercased()) }
+        if let g = m.gpu, !g.isEmpty, g != "apple" { parts.append(formatGPU(g)) }
         else if let a = m.arch { parts.append(a) }
         return parts.joined(separator: " · ")
+    }
+
+    static func formatGPU(_ raw: String) -> String {
+        let up = raw.uppercased()
+        if up.hasPrefix("RTX"), up.count > 3, up.dropFirst(3).allSatisfy(\.isNumber) {
+            return "RTX " + up.dropFirst(3)
+        }
+        if up.hasPrefix("GTX"), up.count > 3, up.dropFirst(3).allSatisfy(\.isNumber) {
+            return "GTX " + up.dropFirst(3)
+        }
+        return up
     }
 
     static func resources(_ r: MachineResources?) -> String? {

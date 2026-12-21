@@ -113,26 +113,26 @@ From any Codex, Claude Code, or AGY conversation with `hearth mcp` connected:
 | Say | What happens |
 | --- | --- |
 | *"list my online idle GPU machines"* | calls MCP `list_machines` to inspect aliases, tags, direct/relay routes, live GPU VRAM/util, CPU/RAM/disk, and workspaces |
-| *"run `nvidia-smi` and tests on `h800-01`"* | calls MCP `run_on_machine` and returns structured `exit_code`, `stdout`, `stderr`, and `duration_ms` |
+| *"run `nvidia-smi` and tests on `rtx4090-01`"* | calls MCP `run_on_machine` and returns structured `exit_code`, `stdout`, `stderr`, and `duration_ms` |
 | *"check disk space and git status across all `gpu` machines"* | calls MCP `run_on_machines` concurrently across matching machines and aggregates results |
-| *"start a background training job on `h800-01` and check its logs later"* | calls MCP `remote_job` (`start` / `status` / `logs` / `list` / `stop`) for detached jobs |
-| *"read lines 1–80 of `train.yaml` on `h800-01`"* | calls MCP `read_remote_file` / `list_remote_dir` for safe read-only remote inspection |
-| *"copy `./ckpt` to `h800-01:/data/`"* | calls MCP `copy_between_machines` (backed by parallel encrypted `hearth cp`) |
+| *"start a background training job on `rtx4090-01` and check its logs later"* | calls MCP `remote_job` (`start` / `status` / `logs` / `list` / `stop`) for detached jobs |
+| *"read lines 1–80 of `train.yaml` on `rtx4090-01`"* | calls MCP `read_remote_file` / `list_remote_dir` for safe read-only remote inspection |
+| *"copy `./ckpt` to `rtx4090-01:/data/`"* | calls MCP `copy_between_machines` (backed by parallel encrypted `hearth cp`) |
 
 Or use the CLI directly:
 
 ```bash
 hearth status                                      # login, sync, local resources, agents, library, next steps
 hearth machine list [--tag gpu]                    # machines, live GPU/CPU/RAM/disk, tags, SSH aliases
-hearth machine tag h800-01 gpu train               # tag a machine (synced across devices)
-hearth exec h800-01 -- nvidia-smi                  # synchronous command on one machine (--cwd/--timeout/--env/--json)
+hearth machine tag rtx4090-01 gpu train               # tag a machine (synced across devices)
+hearth exec rtx4090-01 -- nvidia-smi                  # synchronous command on one machine (--cwd/--timeout/--env/--json)
 hearth exec --tag gpu -- nvidia-smi                # concurrent batch execution by tag (--all / --machines too)
-hearth ssh job start h800-01 -- python train.py    # start a detached remote background job
-hearth ssh job status h800-01 <job-id>             # check running/exited state and exit code
-hearth ssh job logs h800-01 <job-id> --tail 100    # read tail or incremental --offset logs
-hearth ssh job stop h800-01 <job-id>               # stop a running background job
-hearth forward h800-01 6006:6006                   # port forwarding over direct SSH or relay (--reverse supported)
-hearth cp ./ckpt h800-01:/data/                    # parallel encrypted file transfer
+hearth ssh job start rtx4090-01 -- python train.py    # start a detached remote background job
+hearth ssh job status rtx4090-01 <job-id>             # check running/exited state and exit code
+hearth ssh job logs rtx4090-01 <job-id> --tail 100    # read tail or incremental --offset logs
+hearth ssh job stop rtx4090-01 <job-id>               # stop a running background job
+hearth forward rtx4090-01 6006:6006                   # port forwarding over direct SSH or relay (--reverse supported)
+hearth cp ./ckpt rtx4090-01:/data/                    # parallel encrypted file transfer
 hearth self-update --all                           # upgrade all online machines concurrently (relay-safe restart)
 hearth lib mcp-install                             # register hearth MCP in Codex, DuCX, Claude Code (ducc), and AGY
 hearth config --edit                               # every setting in one synced file

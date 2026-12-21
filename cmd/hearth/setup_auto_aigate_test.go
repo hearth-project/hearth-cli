@@ -25,7 +25,7 @@ func newMockEACAndServer(t *testing.T, registration string) (backendURL string, 
 	const (
 		appKey    = "test-auto-aigate-app"
 		secretKey = "test-auto-aigate-secret"
-		userEmail = "autoqr@baidu.com"
+		userEmail = "autoqr@example.com"
 	)
 
 	eac := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,8 +132,8 @@ func TestSetupAutoEnablesAIGateOnEACServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
-	if cfg.Email != "autoqr@baidu.com" {
-		t.Fatalf("logged-in email = %q, want autoqr@baidu.com", cfg.Email)
+	if cfg.Email != "autoqr@example.com" {
+		t.Fatalf("logged-in email = %q, want autoqr@example.com", cfg.Email)
 	}
 }
 
@@ -171,7 +171,7 @@ func TestSetupAIGateFalseForcesPasswordLogin(t *testing.T) {
 
 	cmd := setupCmd()
 	cmd.SilenceUsage, cmd.SilenceErrors = true, true
-	cmd.SetArgs([]string{"--server", backendURL, "--email", "someone@baidu.com", "--aigate=false", "--no-register", "--no-daemon", "--no-app"})
+	cmd.SetArgs([]string{"--server", backendURL, "--email", "someone@example.com", "--aigate=false", "--no-register", "--no-daemon", "--no-app"})
 	err = cmd.Execute()
 	if authCalls != 0 {
 		t.Fatalf("--aigate=false must not trigger AIGate, got %d calls", authCalls)
@@ -239,7 +239,7 @@ func TestSetupInstallTokenSkipsAIGateOnEACServer(t *testing.T) {
 	t.Setenv("HEARTH_PASSWORD", "")
 	cmd2 := setupCmd()
 	cmd2.SilenceUsage, cmd2.SilenceErrors = true, true
-	cmd2.SetArgs([]string{"--server", backendURL, "--email", "autoqr@baidu.com", "--token", tok, "--no-daemon", "--no-app"})
+	cmd2.SetArgs([]string{"--server", backendURL, "--email", "autoqr@example.com", "--token", tok, "--no-daemon", "--no-app"})
 	if err := cmd2.Execute(); err != nil {
 		t.Fatalf("second device token setup failed: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestLoginAutoEnablesAIGateOnEACServer(t *testing.T) {
 		t.Fatalf("expected bare login to auto-enable AIGate once, got %d", authCalls)
 	}
 	cfg, err := client.LoadConfig(home)
-	if err != nil || cfg.Email != "autoqr@baidu.com" {
-		t.Fatalf("LoadConfig = (%+v, %v), want autoqr@baidu.com", cfg, err)
+	if err != nil || cfg.Email != "autoqr@example.com" {
+		t.Fatalf("LoadConfig = (%+v, %v), want autoqr@example.com", cfg, err)
 	}
 }

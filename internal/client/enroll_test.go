@@ -79,7 +79,7 @@ func TestWorkerEngineVaultless(t *testing.T) {
 		Token:      "tok-worker",
 		Scope:      api.ScopeWorker,
 		Ephemeral:  true,
-		Tags:       []string{"gpu:h800", "job:123"},
+		Tags:       []string{"gpu:rtx4090", "job:123"},
 	}
 	if err := SaveConfig(home, cfg); err != nil {
 		t.Fatal(err)
@@ -557,7 +557,7 @@ func TestIssueEnrollKeyAndJoinWorker(t *testing.T) {
 		TTL:       2 * time.Hour,
 		IdleTTL:   15 * time.Minute,
 		MaxUses:   10,
-		Tags:      []string{"cluster:a", "gpu:h800"},
+		Tags:      []string{"cluster:a", "gpu:rtx4090"},
 	})
 	if err != nil {
 		t.Fatalf("IssueEnrollKey(worker): %v", err)
@@ -630,7 +630,7 @@ func TestIssueEnrollKeyAndJoinWorker(t *testing.T) {
 	if facts, ok := lastHB.Machine["facts"].(map[string]any); !ok || facts["labels"] == nil {
 		t.Fatalf("expected facts.labels in heartbeat, got %+v", lastHB.Machine)
 	}
-	for _, wantTag := range []string{"cluster:a", "gpu:h800", "job:42"} {
+	for _, wantTag := range []string{"cluster:a", "gpu:rtx4090", "job:42"} {
 		if !slices.Contains(joinRes.Tags, wantTag) {
 			t.Errorf("missing merged tag %q in %v", wantTag, joinRes.Tags)
 		}
@@ -715,7 +715,7 @@ func TestWaitForMachineAndPoll(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/machines/wait":
-			if r.URL.Query().Get("tag") != "gpu:h800" {
+			if r.URL.Query().Get("tag") != "gpu:rtx4090" {
 				t.Errorf("unexpected tag query: %q", r.URL.Query().Get("tag"))
 			}
 			n := polls.Add(1)
@@ -741,7 +741,7 @@ func TestWaitForMachineAndPoll(t *testing.T) {
 					Status: "active",
 					Online: true,
 					Machine: map[string]any{
-						"facts": map[string]any{"labels": []string{"gpu:h800"}},
+						"facts": map[string]any{"labels": []string{"gpu:rtx4090"}},
 						"ssh": api.WorkerSSHEndpoint{
 							Address: "10.9.8.7",
 							Port:    8022,
@@ -767,7 +767,7 @@ func TestWaitForMachineAndPoll(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	got, err := e.WaitForMachine(ctx, "GPU:H800", "")
+	got, err := e.WaitForMachine(ctx, "GPU:RTX4090", "")
 	if err != nil {
 		t.Fatalf("WaitForMachine: %v", err)
 	}

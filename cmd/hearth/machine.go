@@ -105,7 +105,7 @@ func machineCmd() *cobra.Command {
 			return nil
 		},
 	}
-	add.Flags().StringToStringVar(&match, "match", nil, "conditions, e.g. --match gpu=h800,h100 --match arch=x86_64 (keys: "+strings.Join(machine.MatchKeys, ", ")+")")
+	add.Flags().StringToStringVar(&match, "match", nil, "conditions, e.g. --match gpu=rtx4090,rtx5090 --match arch=x86_64 (keys: "+strings.Join(machine.MatchKeys, ", ")+")")
 	add.Flags().StringVar(&workspace, "workspace", "", "working directory on these machines, e.g. /mnt/ssd/$USER/work")
 	add.Flags().StringVar(&desc, "description", "", "description")
 	add.Flags().BoolVar(&here, "here", false, "match machines like this one (by GPU model, else OS and architecture)")
