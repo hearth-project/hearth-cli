@@ -13,7 +13,10 @@ struct MenuView: View {
     @StateObject private var note = MenuNote()
     @StateObject private var loginController = QRLoginController()
     @State private var copyError: String?
+    @State private var installCommandNotice: String?
     @State private var copying = false
+    @State private var copiedOneTime = false
+    @State private var copiedFeedbackToken = 0
     @State private var confirmUpdate = false
     @State private var installError: String?
     @State private var checkingUpdate = false
@@ -82,6 +85,15 @@ struct MenuView: View {
                 )
                 .padding(.horizontal, Self.outerPadding)
                 .padding(.bottom, 8)
+            } else if let installCommandNotice {
+                InlineBanner(
+                    tone: .warning,
+                    title: "已复制通用接入命令",
+                    text: installCommandNotice,
+                    dismiss: { self.installCommandNotice = nil }
+                )
+                .padding(.horizontal, Self.outerPadding)
+                .padding(.bottom, 8)
             }
             Rectangle().fill(Theme.popoverHairline).frame(height: 1)
             footer
@@ -142,9 +154,34 @@ struct MenuView: View {
         Task {
             defer { copying = false }
             copyError = nil
+            installCommandNotice = nil
             do {
-                showNote(try await store.copyInstallCommand())
+                let result = try await store.copyInstallCommand()
+                if result.isOneTime {
+                    copiedFeedbackToken += 1
+                    let token = copiedFeedbackToken
+                    withAnimation(Theme.motion(Theme.hover, reduce: reduceMotion)) {
+                        copiedOneTime = true
+                    }
+                    showNote(result.message)
+                    Task {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                        if copiedFeedbackToken == token {
+                            withAnimation(Theme.motion(Theme.hover, reduce: reduceMotion)) {
+                                copiedOneTime = false
+                            }
+                        }
+                    }
+                } else {
+                    copiedFeedbackToken += 1
+                    copiedOneTime = false
+                    note.clear()
+                    installCommandNotice = result.message
+                    Toasts.announce(result.message, urgent: true)
+                }
             } catch {
+                copiedFeedbackToken += 1
+                copiedOneTime = false
                 copyError = error.localizedDescription
             }
         }
@@ -463,10 +500,11 @@ struct MenuView: View {
     private var footer: some View {
         HStack(spacing: 8) {
             FooterNeutralPillButton(
-                title: "复制接入命令",
-                systemImage: "plus",
+                title: copiedOneTime ? "已复制免密命令" : "复制接入命令",
+                systemImage: copiedOneTime ? "checkmark" : "plus",
+                iconTint: copiedOneTime ? Theme.ok : nil,
                 loading: copying,
-                helpText: "复制命令，在新机器的终端运行",
+                helpText: "复制一次性免密接入命令（30 分钟内有效，绑定当前账号）",
                 action: copyInstallCommand
             )
             .disabled(copying || store.loginExpired)
@@ -611,6 +649,7 @@ private struct FooterAccentCapsuleButton: View {
 private struct FooterNeutralPillButton: View {
     let title: String
     let systemImage: String
+    var iconTint: Color? = nil
     var loading = false
     var helpText: String? = nil
     let action: () -> Void
@@ -630,11 +669,12 @@ private struct FooterNeutralPillButton: View {
                 } else {
                     Image(systemName: systemImage)
                         .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(iconTint ?? Color.secondary)
                 }
                 Text(title)
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary.opacity(0.88))
+                    .lineLimit(1)
             }
             .padding(.horizontal, 11)
             .frame(height: 28)
