@@ -41,8 +41,8 @@ func TestFetchServerInfo(t *testing.T) {
 }
 
 func TestRenderTerminalQRAndNotifyOutput(t *testing.T) {
-	shortURL := "http://10.54.53.11:8788/v1/auth/aigate/go/abcDEF123456"
-	authURL := "https://uuap.baidu.com/oauth2.0/authorize?client_id=test&state=xyz&redirect_uri=http%3A%2F%2F10.54.53.11%3A8788%2Fv1%2Fauth%2Faigate%2Fcallback"
+	shortURL := "http://10.0.0.11:8788/v1/auth/aigate/go/abcDEF123456"
+	authURL := "https://sso.example.com/oauth2.0/authorize?client_id=test&state=xyz&redirect_uri=http%3A%2F%2F10.0.0.11%3A8788%2Fv1%2Fauth%2Faigate%2Fcallback"
 
 	plain, err := RenderTerminalQR(shortURL, false)
 	if err != nil {

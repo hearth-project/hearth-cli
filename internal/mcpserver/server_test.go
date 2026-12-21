@@ -174,7 +174,7 @@ func TestMCPMultiMachineTools(t *testing.T) {
 				Cwd:        "/work",
 				ExitCode:   0,
 				DurationMs: 42,
-				Stdout:     "NVIDIA H100\n",
+				Stdout:     "NVIDIA GeForce RTX 4090\n",
 			}, nil
 		},
 		RunOnMachines: func(_ context.Context, req BatchExecRequest) (BatchExecResult, error) {
@@ -246,7 +246,7 @@ func TestMCPMultiMachineTools(t *testing.T) {
 		"timeout_sec": 30,
 		"env":         map[string]any{"CUDA_VISIBLE_DEVICES": "0"},
 	})
-	if gotExec.Machine != "gpu-a" || gotExec.Env["CUDA_VISIBLE_DEVICES"] != "0" || !strings.Contains(out, "NVIDIA H100") || !strings.Contains(out, "route: relay") {
+	if gotExec.Machine != "gpu-a" || gotExec.Env["CUDA_VISIBLE_DEVICES"] != "0" || !strings.Contains(out, "NVIDIA GeForce RTX 4090") || !strings.Contains(out, "route: relay") {
 		t.Fatalf("run_on_machine: %+v\n%s", gotExec, out)
 	}
 	out = call("run_on_machines", map[string]any{

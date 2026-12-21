@@ -93,7 +93,7 @@ type SSHConfig struct {
 	// other machines once hearth ssh config was run.
 	Config *bool `toml:"config,omitempty"`
 	// Aliases names machines by hand (device id -> alias); the others get
-	// [family]-[host]-[hardware]-[node], e.g. gb-johor-edge-gpu-e05-13.
+	// [family]-[host]-[hardware]-[node], e.g. rtx4090-gpu-node-13.
 	Aliases map[string]string `toml:"aliases,omitempty"`
 	// Tags assigns arbitrary labels to machines (device id -> tags), e.g.
 	// ["gpu", "train"], for filtering with `hearth exec --tag` or MCP tools.

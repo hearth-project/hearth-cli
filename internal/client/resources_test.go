@@ -42,12 +42,12 @@ func TestParseDarwinVMStat(t *testing.T) {
 }
 
 func TestParseNvidiaSMI(t *testing.T) {
-	in := "0, NVIDIA H800, 45, 20480, 81920\n1, NVIDIA H800, 55, 40960, 81920\n"
+	in := "0, NVIDIA GeForce RTX 4090, 45, 8192, 24564\n1, NVIDIA GeForce RTX 4090, 55, 16384, 24564\n"
 	gpus := parseNvidiaSMI(in)
 	if len(gpus) != 2 {
 		t.Fatalf("len = %d, want 2", len(gpus))
 	}
-	if gpus[0].Index != 0 || gpus[0].Name != "NVIDIA H800" || gpus[0].UtilPct != 45 || gpus[0].MemUsedMB != 20480 || gpus[0].MemTotalMB != 81920 {
+	if gpus[0].Index != 0 || gpus[0].Name != "NVIDIA GeForce RTX 4090" || gpus[0].UtilPct != 45 || gpus[0].MemUsedMB != 8192 || gpus[0].MemTotalMB != 24564 {
 		t.Fatalf("gpu[0] = %+v", gpus[0])
 	}
 	if gpus[1].Index != 1 || gpus[1].UtilPct != 55 {
@@ -64,8 +64,8 @@ func TestFormatResourceMapAndStruct(t *testing.T) {
 		DiskTotalGB: 1000,
 		DiskFreeGB:  420,
 		GPUs: []GPUMetric{
-			{Index: 0, Name: "NVIDIA H800", UtilPct: 30, MemUsedMB: 10 * 1024, MemTotalMB: 80 * 1024},
-			{Index: 1, Name: "NVIDIA H800", UtilPct: 50, MemUsedMB: 30 * 1024, MemTotalMB: 80 * 1024},
+			{Index: 0, Name: "NVIDIA GeForce RTX 4090", UtilPct: 30, MemUsedMB: 8 * 1024, MemTotalMB: 24 * 1024},
+			{Index: 1, Name: "NVIDIA GeForce RTX 4090", UtilPct: 50, MemUsedMB: 16 * 1024, MemTotalMB: 24 * 1024},
 		},
 	}
 	gotStruct := FormatResources(snap)
@@ -78,7 +78,7 @@ func TestFormatResourceMapAndStruct(t *testing.T) {
 	if gotStruct != gotMap {
 		t.Fatalf("FormatResources=%q != FormatResourceMap=%q", gotStruct, gotMap)
 	}
-	for _, want := range []string{"gpu:2@40%(40/160GB)", "cpu:64c/2.5", "mem:200/512GB", "disk:420GB"} {
+	for _, want := range []string{"gpu:2@40%(24/48GB)", "cpu:64c/2.5", "mem:200/512GB", "disk:420GB"} {
 		if !strings.Contains(gotMap, want) {
 			t.Errorf("summary %q missing %q", gotMap, want)
 		}
@@ -90,7 +90,7 @@ func TestSampleResourcesLive(t *testing.T) {
 	defer func() { resourceCmd = orig }()
 	resourceCmd = func(name string, args ...string) ([]byte, error) {
 		if name == "nvidia-smi" {
-			return []byte("0, NVIDIA A100, 12, 1024, 40960\n"), nil
+			return []byte("0, NVIDIA GeForce RTX 4090, 12, 1024, 24564\n"), nil
 		}
 		return orig(name, args...)
 	}
@@ -98,7 +98,7 @@ func TestSampleResourcesLive(t *testing.T) {
 	if snap.CPUCores <= 0 || snap.SampledAt == 0 {
 		t.Fatalf("unexpected snap: %+v", snap)
 	}
-	if len(snap.GPUs) != 1 || snap.GPUs[0].Name != "NVIDIA A100" {
+	if len(snap.GPUs) != 1 || snap.GPUs[0].Name != "NVIDIA GeForce RTX 4090" {
 		t.Fatalf("unexpected GPUs: %+v", snap.GPUs)
 	}
 	if snap.DiskTotalGB <= 0 {

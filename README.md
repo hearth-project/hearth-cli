@@ -110,7 +110,7 @@ Installed hearth 0.2.0 to ~/.local/bin/hearth
 
 Welcome to Hearth 0.2.0
 
-This sets up gpu-node-13 (linux x86_64, 8 x NVIDIA H800) from your other machines.
+This sets up gpu-node-13 (linux x86_64, 4 x NVIDIA GeForce RTX 4090) from your other machines.
 
   account     you@example.com
   password
@@ -135,26 +135,26 @@ Hearth is ready on gpu-node-13.
 | 你说 | 会发生什么 |
 | --- | --- |
 | 「看看我有哪些在线且空闲的 GPU 机器」 | 调用 MCP `list_machines` 查看别名、标签、直连/中转路由、实时 GPU 显存/利用率、CPU/内存/磁盘与工作目录 |
-| 「在 `h800-01` 上跑一下 `nvidia-smi` 和测试」 | 调用 MCP `run_on_machine` 同步执行命令并返回 `exit_code`、`stdout`、`stderr` |
+| 「在 `rtx4090-01` 上跑一下 `nvidia-smi` 和测试」 | 调用 MCP `run_on_machine` 同步执行命令并返回 `exit_code`、`stdout`、`stderr` |
 | 「在所有 `gpu` 标签的机器上并发检查磁盘和 git 状态」 | 调用 MCP `run_on_machines` 并发执行并汇总各机结果 |
-| 「在 `h800-01` 后台起一个训练任务，过会帮我看日志」 | 调用 MCP `remote_job`（`start` / `status` / `logs` / `list` / `stop`）管理脱离终端的长任务 |
-| 「帮我看下 `h800-01` 上 `train.yaml` 的第 1–80 行」 | 调用 MCP `read_remote_file` / `list_remote_dir` 只读检查远端文件和目录 |
-| 「把本地的 `ckpt/` 传到 `h800-01:/data/`」 | 调用 MCP `copy_between_machines`（底层 `hearth cp` 并行加密直传） |
+| 「在 `rtx4090-01` 后台起一个训练任务，过会帮我看日志」 | 调用 MCP `remote_job`（`start` / `status` / `logs` / `list` / `stop`）管理脱离终端的长任务 |
+| 「帮我看下 `rtx4090-01` 上 `train.yaml` 的第 1–80 行」 | 调用 MCP `read_remote_file` / `list_remote_dir` 只读检查远端文件和目录 |
+| 「把本地的 `ckpt/` 传到 `rtx4090-01:/data/`」 | 调用 MCP `copy_between_machines`（底层 `hearth cp` 并行加密直传） |
 
 也可以直接用命令行：
 
 ```bash
 hearth status                                      # 登录、同步、本机资源、agent、library、下一步
 hearth machine list [--tag gpu]                    # 所有机器：在线状态、实时 GPU/CPU/内存/磁盘、标签
-hearth machine tag h800-01 gpu train               # 给机器打标签（随配置跨机同步）
-hearth exec h800-01 -- nvidia-smi                  # 单机远程同步执行（支持 --cwd/--timeout/--env/--json）
+hearth machine tag rtx4090-01 gpu train               # 给机器打标签（随配置跨机同步）
+hearth exec rtx4090-01 -- nvidia-smi                  # 单机远程同步执行（支持 --cwd/--timeout/--env/--json）
 hearth exec --tag gpu -- nvidia-smi                # 按标签并发批量执行（也支持 --all / --machines）
-hearth ssh job start h800-01 -- python train.py    # 远程启动脱离终端的后台任务
-hearth ssh job status h800-01 <job-id>             # 查看后台任务状态和退出码
-hearth ssh job logs h800-01 <job-id> --tail 100    # 查看后台任务日志（支持 --offset 增量读取）
-hearth ssh job stop h800-01 <job-id>               # 停止后台任务
-hearth forward h800-01 6006:6006                   # 端口转发（直连或自动走 WebSocket 中转，支持 --reverse）
-hearth cp ./ckpt h800-01:/data/                    # 机器间并行加密传输文件
+hearth ssh job start rtx4090-01 -- python train.py    # 远程启动脱离终端的后台任务
+hearth ssh job status rtx4090-01 <job-id>             # 查看后台任务状态和退出码
+hearth ssh job logs rtx4090-01 <job-id> --tail 100    # 查看后台任务日志（支持 --offset 增量读取）
+hearth ssh job stop rtx4090-01 <job-id>               # 停止后台任务
+hearth forward rtx4090-01 6006:6006                   # 端口转发（直连或自动走 WebSocket 中转，支持 --reverse）
+hearth cp ./ckpt rtx4090-01:/data/                    # 机器间并行加密传输文件
 hearth self-update --all                           # 并发升级所有在线机器（中继 SSH 安全重启）
 hearth lib mcp-install                             # 为 Codex / DuCX / Claude Code (ducc) / AGY 注册 hearth MCP
 hearth config --edit                               # 所有配置都在这一个文件里

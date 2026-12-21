@@ -253,7 +253,7 @@ func TestWorkerScopeIsolation(t *testing.T) {
 		Auth:       auth,
 		DeviceName: "worker-node-1",
 		Alias:      "w1",
-		Tags:       []string{"ci", "a100"},
+		Tags:       []string{"ci", "rtx4090"},
 	})
 	if code != http.StatusOK {
 		t.Fatalf("enroll worker: got %d", code)

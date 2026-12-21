@@ -403,7 +403,7 @@ public final class QRLoginController: ObservableObject {
     }
 
     public static func previewVaultUnlock(
-        email: String = "chengyanfu@baidu.com",
+        email: String = "you@example.com",
         errorMessage: String? = nil,
         retriesLeft: Int? = nil
     ) -> QRLoginController {
@@ -416,7 +416,7 @@ public final class QRLoginController: ObservableObject {
     }
 
     public static func previewVaultResetConfirm(
-        email: String = "chengyanfu@baidu.com",
+        email: String = "you@example.com",
         errorMessage: String? = nil,
         resetting: Bool = false
     ) -> QRLoginController {

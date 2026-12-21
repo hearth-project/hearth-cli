@@ -16,26 +16,26 @@ func dev(id, name, gpu, ws string, seen int64) api.Device {
 
 func TestSuggestWorkspace(t *testing.T) {
 	ds := []api.Device{
-		dev("a", "old-bzz2", "cf-ng-bzz2-o", "/ws/old", 10),
-		dev("b", "new-bzz2", "cf-ng-bzz2-o", "/ws/new", 20),
-		dev("c", "gb-box", "cf-ng-gbzz2-o-l", "/ws/gb", 30),
-		dev("self", "me", "cf-ng-bzz2-o", "/ws/self", 40),
+		dev("a", "old-4090", "rtx4090", "/ws/old", 10),
+		dev("b", "new-4090", "rtx4090", "/ws/new", 20),
+		dev("c", "series-box", "cf-oem-rtxzz4-a", "/ws/series", 30),
+		dev("self", "me", "rtx4090", "/ws/self", 40),
 	}
-	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "linux", Arch: "x86_64", GPU: "cf-ng-bzz2-o"}, nil); s.Path != "/ws/new" {
+	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "linux", Arch: "x86_64", GPU: "rtx4090"}, nil); s.Path != "/ws/new" {
 		t.Fatalf("same GPU: %+v", s)
 	}
-	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "linux", Arch: "aarch64", GPU: "cf-ng-gbzz2-x"}, nil); s.Path != "/ws/gb" {
+	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "linux", Arch: "aarch64", GPU: "cf-oem-rtxzz4-b"}, nil); s.Path != "/ws/series" {
 		t.Fatalf("same family: %+v", s)
 	}
 	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "darwin", Arch: "aarch64", GPU: "apple"}, nil); s.Path != "" {
 		t.Fatalf("nothing alike should suggest the home: %+v", s)
 	}
 	// A workspace on a disk this machine does not mount is skipped and named.
-	notNew := func(p string) bool { return p != "/ws/new" && p != "/ws/gb" }
-	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "linux", Arch: "x86_64", GPU: "cf-ng-bzz2-o"}, notNew); s.Path != "/ws/old" || s.Missing != "/ws/new" || s.MissingMachine != "new-bzz2" {
+	notNew := func(p string) bool { return p != "/ws/new" && p != "/ws/series" }
+	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "linux", Arch: "x86_64", GPU: "rtx4090"}, notNew); s.Path != "/ws/old" || s.Missing != "/ws/new" || s.MissingMachine != "new-4090" {
 		t.Fatalf("missing disk: %+v", s)
 	}
-	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "linux", Arch: "aarch64", GPU: "cf-ng-gbzz2-x"}, notNew); s.Path != "" || s.Missing != "/ws/gb" {
+	if s := SuggestWorkspace(ds, "self", mach.Facts{OS: "linux", Arch: "aarch64", GPU: "cf-oem-rtxzz4-b"}, notNew); s.Path != "" || s.Missing != "/ws/series" {
 		t.Fatalf("only alike machine on a missing disk: %+v", s)
 	}
 	root := t.TempDir()

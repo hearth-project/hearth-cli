@@ -12,7 +12,7 @@ import (
 // One library, several kinds of machines: each profile keeps its own workspace.
 func TestMachineProfilesAcrossMachines(t *testing.T) {
 	en := newEnv(t)
-	a := en.machine("h800-box")
+	a := en.machine("rtx4090-box")
 	home := t.TempDir()
 	ws := filepath.Join(home, "work")
 	if err := os.MkdirAll(ws, 0o755); err != nil {
@@ -21,20 +21,20 @@ func TestMachineProfilesAcrossMachines(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("HEARTH_WORKSPACE", ws)
 	t.Setenv("HEARTH_WORKSPACE_FROM_PROFILE", "")
-	t.Setenv("HEARTH_MACHINE", `{"os":"linux","arch":"x86_64","gpu":"h800"}`)
+	t.Setenv("HEARTH_MACHINE", `{"os":"linux","arch":"x86_64","gpu":"rtx4090"}`)
 
 	prof, created, err := EnsureHereProfile(a.Home)
-	if err != nil || prof != "h800" || !created {
+	if err != nil || prof != "rtx4090" || !created {
 		t.Fatalf("profile %q %v %v", prof, created, err)
 	}
 	m, err := Machine(a.Home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := m.File.Get("h800"); p.Workspace != ws {
+	if p, _ := m.File.Get("rtx4090"); p.Workspace != ws {
 		t.Fatalf("profile workspace %q, want %q", p.Workspace, ws)
 	}
-	// A Mac profile with its own workspace, defined from the H800 box.
+	// A Mac profile with its own workspace, defined from the RTX 4090 box.
 	m.File.Set(mach.Profile{Name: "mac", Match: map[string]string{"os": "darwin"}, Workspace: "${HOME}/work"})
 	if err := m.File.Save(MachinesPath(a.Home)); err != nil {
 		t.Fatal(err)
@@ -59,11 +59,11 @@ func TestMachineProfilesAcrossMachines(t *testing.T) {
 		return h
 	}
 
-	// Another H800 machine gets the same workspace path.
-	b := en.machine("h800-2")
-	syncProfile(b, `{"os":"linux","arch":"x86_64","gpu":"h800"}`)
+	// Another RTX 4090 machine gets the same workspace path.
+	b := en.machine("rtx4090-2")
+	syncProfile(b, `{"os":"linux","arch":"x86_64","gpu":"rtx4090"}`)
 	if paths.Workspace() != ws {
-		t.Fatalf("h800 workspace %q want %q", paths.Workspace(), ws)
+		t.Fatalf("rtx4090 workspace %q want %q", paths.Workspace(), ws)
 	}
 
 	// A Mac gets its own workspace expanded under HOME.

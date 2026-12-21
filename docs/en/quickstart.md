@@ -122,11 +122,11 @@ After the master password, setup proposes the working directory from your machin
 **3.2 From any other machine with Hearth**, control the new machine directly from any Codex, Claude Code, or AGY conversation:
 
 - "list my online idle GPU machines" (`list_machines`)
-- "run `nvidia-smi` on `b-node-gpu-0126`" (`run_on_machine`)
+- "run `nvidia-smi` on `rtx4090-01`" (`run_on_machine`)
 - "check disk space across all `gpu` machines in parallel" (`run_on_machines`)
-- "start a background training job on `b-node-gpu-0126` and inspect its logs" (`remote_job`)
-- "read `train.yaml` on `b-node-gpu-0126`" (`read_remote_file` / `list_remote_dir`)
-- "copy `./ckpt` to `b-node-gpu-0126:/data/`" (`copy_between_machines`)
+- "start a background training job on `rtx4090-01` and inspect its logs" (`remote_job`)
+- "read `train.yaml` on `rtx4090-01`" (`read_remote_file` / `list_remote_dir`)
+- "copy `./ckpt` to `rtx4090-01:/data/`" (`copy_between_machines`)
 
 ---
 

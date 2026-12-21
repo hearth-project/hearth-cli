@@ -225,12 +225,12 @@ func TestKeyLinesExpiry(t *testing.T) {
 // sshd listens on every address of the machine the candidates name, in
 // their order, each once; addresses of other machines are dropped.
 func TestSSHCandidates(t *testing.T) {
-	local := map[string]bool{"10.0.0.5": true, "33.1.2.3": true, "10.79.1.1": true}
-	got := sshCandidates(local, nil, []string{"10.79.1.1", "8.8.8.8"}, []string{"33.1.2.3"}, []string{"33.1.2.3", "10.79.1.1"})
-	if strings.Join(got, ",") != "10.79.1.1,33.1.2.3" {
+	local := map[string]bool{"10.0.0.5": true, "33.1.2.3": true, "10.0.0.11": true}
+	got := sshCandidates(local, nil, []string{"10.0.0.11", "8.8.8.8"}, []string{"33.1.2.3"}, []string{"33.1.2.3", "10.0.0.11"})
+	if strings.Join(got, ",") != "10.0.0.11,33.1.2.3" {
 		t.Fatalf("got %v", got)
 	}
-	if got := sshCandidates(local, []string{"10.0.0.5"}, []string{"10.79.1.1"}); got[0] != "10.0.0.5" {
+	if got := sshCandidates(local, []string{"10.0.0.5"}, []string{"10.0.0.11"}); got[0] != "10.0.0.5" {
 		t.Fatalf("bond0 first: %v", got)
 	}
 }

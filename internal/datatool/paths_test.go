@@ -89,7 +89,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestNeedsAFSUGI(t *testing.T) {
-	if !NeedsAFSUGI("afs@cn", "weka@johor") || !NeedsAFSUGI("weka@johor", "afs@cn") || NeedsAFSUGI("gpfs@cn", "weka@johor") {
+	if !NeedsAFSUGI("afs@dc1", "weka@dc2") || !NeedsAFSUGI("weka@dc2", "afs@dc1") || NeedsAFSUGI("gpfs@dc1", "weka@dc2") {
 		t.Error("NeedsAFSUGI")
 	}
 }
