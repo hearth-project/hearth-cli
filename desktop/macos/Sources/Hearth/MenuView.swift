@@ -44,7 +44,7 @@ struct MenuView: View {
                 authenticatedBody
             }
         }
-        .background(snapshot || reduceTransparency ? AnyView(Theme.menuBackground) : AnyView(Color.clear))
+        .background((snapshot || reduceTransparency ? Theme.menuBackground : Theme.popoverCanvas).ignoresSafeArea())
         .background(snapshot ? nil : MenuWindowAnchor(reference: menuWindow) { visible in
             if visible {
                 if store.loginExpired, loginController.phase == .idle {
@@ -727,7 +727,7 @@ struct MenuWindowAnchor: NSViewRepresentable {
         private var tokens: [NSObjectProtocol] = []
         private var pending: DispatchWorkItem?
         private var trims = 0
-        private var trimmedFor: CGFloat = 0
+        private var trimmedFor: NSSize = .zero
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -767,6 +767,7 @@ struct MenuWindowAnchor: NSViewRepresentable {
 
         override func setFrameSize(_ newSize: NSSize) {
             super.setFrameSize(newSize)
+            DispatchQueue.main.async { [weak self] in self?.fit() }
             scheduleFit()
         }
 
@@ -783,27 +784,42 @@ struct MenuWindowAnchor: NSViewRepresentable {
             pending?.cancel()
             let item = DispatchWorkItem { [weak self] in self?.fit() }
             pending = item
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: item)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: item)
         }
 
         private func fit() {
             guard let w = window, w.isVisible, w.attachedSheet == nil, !w.inLiveResize else { return }
             let area = w.contentLayoutRect
             let menu = convert(bounds, to: nil)
-            let above = area.maxY - menu.maxY
-            guard menu.height > 1, menu.minY - area.minY < 2, above > 8 else { return }
-            if abs(menu.height - trimmedFor) > 0.5 { trimmedFor = menu.height; trims = 0 }
+            guard menu.width > 1, menu.height > 1 else { return }
+            let extraHeight = area.height - menu.height
+            let extraWidth = area.width - menu.width
+            guard extraHeight > 2 || extraWidth > 2 else { return }
+            if abs(menu.height - trimmedFor.height) > 0.5 || abs(menu.width - trimmedFor.width) > 0.5 {
+                trimmedFor = menu.size
+                trims = 0
+            }
             guard trims < 3 else { return }
             trims += 1
             let old = w.frame
             var frame = old
-            frame.size.height -= above
-            frame.origin.y += above
-            let note = String(format: "menu window %.0f pt tall for %.0f pt of menu, %.0f pt empty above; trimming",
-                              Double(old.height), Double(menu.height), Double(above))
+            if extraHeight > 2 {
+                frame.size.height -= extraHeight
+                frame.origin.y += extraHeight
+            }
+            if extraWidth > 2 {
+                frame.size.width -= extraWidth
+            }
+            let note = String(format: "menu window %.0fx%.0f pt for %.0fx%.0f pt of menu (extra %.0fx%.0f pt); trimming",
+                              Double(old.width), Double(old.height), Double(menu.width), Double(menu.height),
+                              Double(max(0, extraWidth)), Double(max(0, extraHeight)))
             Self.logger.notice("\(note, privacy: .public)")
             w.setFrame(frame, display: true)
-            if convert(bounds, to: nil).minY < area.minY - 0.5 {
+            w.layoutIfNeeded()
+            let afterArea = w.contentLayoutRect
+            let afterMenu = convert(bounds, to: nil)
+            if afterMenu.minY < afterArea.minY - 1 || afterMenu.maxY > afterArea.maxY + 1
+                || afterMenu.minX < afterArea.minX - 1 || afterMenu.maxX > afterArea.maxX + 1 {
                 w.setFrame(old, display: true)
                 trims = 3
                 Self.logger.error("menu window trim would cut the menu off; restored")

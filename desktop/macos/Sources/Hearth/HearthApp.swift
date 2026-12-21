@@ -56,6 +56,7 @@ struct HearthApp: App {
             MenuBarLabel(store: store)
         }
         .menuBarExtraStyle(.window)
+        .windowResizability(.contentSize)
     }
 }
 

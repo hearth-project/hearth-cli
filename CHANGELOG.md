@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.3.1 — 2026-12-21
+
+### macOS Menu Bar App
+
+- **Live popover sizing & corner clipping**: Applied `.windowResizability(.contentSize)` to `MenuBarExtra` and hardened `MenuWindowAnchor.Tracker.fit()` to trim both symmetric vertical and horizontal slack while keeping the top edge pinned to the menu bar, eliminating top/bottom dark letterbox bars and inset sharp-corner clipping on macOS 13–26.
+- **Adaptive popover canvas contrast**: Added high-opacity adaptive `Theme.popoverCanvas` with `.ignoresSafeArea()` for live `MenuBarExtra` popovers so Light Mode stays crisp off-white even over dark windows (instead of turning muddy gray behind `Color.clear`) and Dark Mode stays rich dark slate even over bright windows, with zero regressions to `QRLoginView`, Reduce Transparency, or CI snapshots.
+
 ## 0.3.0 — 2026-12-20
 
 ### Passwordless EAC / Ruliu QR Login & Multi-Device Vault
