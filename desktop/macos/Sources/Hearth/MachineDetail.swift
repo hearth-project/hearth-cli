@@ -14,6 +14,8 @@ struct MachineDetail: View {
     @State private var addingTag = false
     @State private var tagDraft = ""
     @State private var tagBusy = false
+    @State private var copiedName = false
+    @State private var copyNameToken = 0
     @FocusState private var renameFocused: Bool
 
     var body: some View {
@@ -103,10 +105,11 @@ struct MachineDetail: View {
             editError = nil
             addingTag = false
             tagDraft = ""
+            copiedName = false
         }
     }
 
-    private static let toolOrder = ["ducc", "ducx", "agy"]
+    private static let toolOrder = ["ducc", "agy", "codex", "ducx"]
 
     private var orderedTools: [(name: String, tool: ToolProbe)] {
         guard let tools = machine.tools else { return [] }
@@ -143,12 +146,12 @@ struct MachineDetail: View {
             }
             Spacer(minLength: 8)
             HStack(spacing: 8) {
-                if !machine.isThis && machine.online {
-                    Button("打开 SSH") {
-                        Toasts.shared.show(Actions.openSSHInTerminal(machine.host), error: false)
-                    }
-                    .modifier(PrimaryButton())
+                Button(action: copyName) {
+                    Label(copiedName ? "已复制" : "复制机器名", systemImage: copiedName ? "checkmark" : "doc.on.doc")
                 }
+                .modifier(SecondaryButton())
+                .help("复制机器名 \(machine.host)，方便直接发给 Agent 指定执行目标")
+
                 if machine.online {
                     Button(renaming ? "收起改名" : "重命名") {
                         if renaming {
@@ -163,14 +166,14 @@ struct MachineDetail: View {
                     }
                     .modifier(SecondaryButton())
                 }
+
                 if !machine.isThis {
-                    Button("移除机器…", role: .destructive, action: remove)
-                        .modifier(SecondaryButton())
-                }
-                OverflowMenuButton(accessibilityLabel: "更多机器操作", size: 28) {
-                    Button("复制机器名") { copy(machine.host, message: "已复制机器名") }
-                    if !machine.isThis && machine.online {
-                        Button("复制 SSH 命令") { copy("ssh " + machine.host, message: "已复制 SSH 命令") }
+                    OverflowMenuButton(accessibilityLabel: "更多机器操作", helpText: "更多机器操作", size: 28) {
+                        if machine.online {
+                            Button("复制 SSH 命令") { copy("ssh " + machine.host, message: "已复制 SSH 命令") }
+                            Divider()
+                        }
+                        Button("移除机器…", role: .destructive, action: remove)
                     }
                 }
             }
@@ -351,6 +354,19 @@ struct MachineDetail: View {
     private func memory(_ mb: Int64) -> String {
         let gb = Double(mb) / 1024
         return gb.formatted(.number.precision(.fractionLength(0...1))) + " GB"
+    }
+
+    private func copyName() {
+        copy(machine.host, message: "已复制机器名 \(machine.host)")
+        copyNameToken += 1
+        let token = copyNameToken
+        copiedName = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if copyNameToken == token {
+                copiedName = false
+            }
+        }
     }
 
     private func copy(_ value: String, message: String) {

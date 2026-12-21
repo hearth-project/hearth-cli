@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// One machine in a group card: calm high-density header, hover-revealed quick SSH/copy actions,
-/// and a slim action-first popover drawer (with full inspector kept for non-compact console contexts).
+/// One machine in a group card: calm high-density header, hover-revealed quick copy action,
+/// and an Agent-first popover drawer (with full inspector kept for non-compact console contexts).
 struct MachineRow: View {
-    /// Leading inset matching row horizontal padding (10) + MachineIcon (26) + HStack spacing (10).
-    static let contentLeadingInset: CGFloat = 46
+    /// Leading inset matching row horizontal padding (11) + compact MachineIcon (30) + HStack spacing (10).
+    static let contentLeadingInset: CGFloat = 51
 
     var m: Machine
     var open: Bool
@@ -25,6 +25,10 @@ struct MachineRow: View {
     @State private var renaming = false
     @State private var checking = false
     @State private var hover = false
+    @State private var copiedName = false
+    @State private var copiedSSH = false
+    @State private var copyNameToken = 0
+    @State private var copySSHToken = 0
     @State private var draft = ""
     @State private var saving = false
     @FocusState private var renameFocused: Bool
@@ -36,14 +40,14 @@ struct MachineRow: View {
             rowHeader
                 .contextMenu {
                     Button("复制机器名", action: copyName)
-                    if !m.isThis && m.online {
-                        Button("复制 SSH 命令", action: copySSH)
-                        Button("在终端打开 SSH", action: openSSH)
-                    }
                     if let openInConsole {
                         Button("在控制台查看详情", action: openInConsole)
                     }
                     Button(detailAction, action: toggle)
+                    if !m.isThis && m.online {
+                        Divider()
+                        Button("复制 SSH 命令", action: copySSH)
+                    }
                     if let remove {
                         Divider()
                         Button("移除这台机器…", role: .destructive, action: remove)
@@ -77,19 +81,68 @@ struct MachineRow: View {
         var parts: [String] = []
         let facts = Words.facts(m)
         if !facts.isEmpty { parts.append(facts) }
-        if m.online, let gpus = m.resources?.gpus, !gpus.isEmpty {
-            let avgUtil = gpus.map(\.util_pct).reduce(0, +) / gpus.count
-            parts.append("GPU \(avgUtil)%")
+        if m.online, let r = m.resources {
+            if let gpus = r.gpus, !gpus.isEmpty {
+                let avgUtil = gpus.map(\.util_pct).reduce(0, +) / gpus.count
+                let prefix = gpus.count > 1 ? "\(gpus.count)×GPU" : "GPU"
+                parts.append("\(prefix) \(avgUtil)%")
+            } else {
+                if let cores = r.cpu_cores, cores > 0 {
+                    parts.append("\(cores)c")
+                }
+                if let totalMB = r.mem_total_mb, totalMB > 0 {
+                    let gb = Int((Double(totalMB) / 1024.0).rounded())
+                    if gb > 0 { parts.append("\(gb)G") }
+                }
+            }
         }
         return parts.joined(separator: " · ")
     }
 
+    private var compactInstalledTools: [String] {
+        guard let tools = m.tools, !tools.isEmpty else { return [] }
+        var ordered = Self.compactToolOrder.filter { tools[$0]?.installed == true }
+        for key in tools.keys.sorted() where tools[key]?.installed == true && !ordered.contains(key) {
+            ordered.append(key)
+        }
+        return ordered
+    }
+
+    private var compactFallbackMeta: String? {
+        guard m.online, let r = m.resources else { return nil }
+        var parts: [String] = []
+        if let gpus = r.gpus, !gpus.isEmpty {
+            if let cores = r.cpu_cores, cores > 0 { parts.append("\(cores)c") }
+            if let totalMB = r.mem_total_mb, totalMB > 0 {
+                let gb = Int((Double(totalMB) / 1024.0).rounded())
+                if gb >= 1024 {
+                    parts.append(String(format: "内存 %.1fT", Double(gb) / 1024.0))
+                } else if gb > 0 {
+                    parts.append("内存 \(gb)G")
+                }
+            }
+        }
+        if let free = r.disk_free_gb, free > 0 {
+            if free >= 1024 {
+                parts.append(String(format: "磁盘余 %.1fT", free / 1024.0))
+            } else {
+                parts.append(String(format: "磁盘余 %.0fG", free))
+            }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var hasCompactMetaLine: Bool {
+        !m.tagList.isEmpty || !compactInstalledTools.isEmpty || compactFallbackMeta != nil
+    }
+
     private var rowHeader: some View {
         Button(action: toggle) {
-            HStack(spacing: 10) {
-                MachineIcon(m: m, showOnlineDot: !compact)
+            HStack(alignment: compact ? .top : .center, spacing: 10) {
+                MachineIcon(m: m, showOnlineDot: !compact, size: compact ? 30 : 26)
+                    .padding(.top, compact ? 1 : 0)
 
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: compact ? 3.5 : 1.5) {
                     HStack(spacing: 5) {
                         Text(m.title)
                             .font(.system(size: 12.5, weight: m.failing ? .semibold : .medium))
@@ -116,6 +169,10 @@ struct MachineRow: View {
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
+                        if hasCompactMetaLine {
+                            compactMetaStrip
+                                .padding(.top, 1)
+                        }
                     } else if let sub = m.subtitleHost {
                         Text(sub)
                             .font(.system(size: 10.5))
@@ -134,6 +191,7 @@ struct MachineRow: View {
                         .foregroundStyle(.tertiary)
                         .lineLimit(1)
                         .fixedSize()
+                        .padding(.top, compact ? 2 : 0)
                 }
 
                 HStack(spacing: 6) {
@@ -144,9 +202,10 @@ struct MachineRow: View {
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
                 .fixedSize()
+                .padding(.top, compact ? 3 : 0)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, compact ? 7 : 8)
+            .padding(.horizontal, compact ? 11 : 12)
+            .padding(.vertical, compact ? 11 : 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(RowPressStyle())
@@ -154,49 +213,61 @@ struct MachineRow: View {
         .accessibilityValue(open ? "已展开" : "已收起")
         .accessibilityHint(open ? "收起机器详情" : "展开机器详情")
         .accessibilityAction(named: Text("复制机器名"), copyName)
-        .modifier(RemoteSSHAccessibilityActions(enabled: !m.isThis && m.online, openSSH: openSSH, copySSH: copySSH))
+        .modifier(RemoteCopySSHAccessibilityAction(enabled: !m.isThis && m.online, copySSH: copySSH))
         .help("\(m.host)\n单击\(detailAction)，右键查看更多操作")
-        .overlay(alignment: .trailing) {
+        .overlay(alignment: compact ? .topTrailing : .trailing) {
             hoverQuickActions
-                .padding(.trailing, 24)
+                .padding(.trailing, 26)
+                .padding(.top, compact ? 9 : 0)
                 .opacity(showQuickActions ? 1 : 0)
                 .allowsHitTesting(showQuickActions)
                 .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: showQuickActions)
         }
     }
 
-    private var hoverQuickActions: some View {
-        HStack(spacing: 3) {
-            if !m.isThis && m.online {
-                RowQuickIconButton(
-                    systemImage: "terminal",
-                    accessibilityLabel: "打开 SSH \(m.host)",
-                    helpText: "打开 SSH \(m.host)",
-                    action: openSSH
-                )
-                RowQuickIconButton(
-                    systemImage: "doc.on.doc",
-                    accessibilityLabel: "复制 SSH 命令 \(m.host)",
-                    helpText: "复制 ssh \(m.host)",
-                    action: copySSH
-                )
-            } else {
-                RowQuickIconButton(
-                    systemImage: "doc.on.doc",
-                    accessibilityLabel: "复制机器名 \(m.host)",
-                    helpText: "复制 \(m.host)",
-                    action: copyName
-                )
+    private var compactMetaStrip: some View {
+        let tags = Array(m.tagList.prefix(3))
+        let installed = compactInstalledTools
+        return HStack(spacing: 4.5) {
+            ForEach(tags, id: \.self) { t in
+                Text("#\(t)")
+                    .font(.system(size: 9.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)))
+                    .fixedSize()
+            }
+            if !installed.isEmpty {
+                Text(installed.joined(separator: " · "))
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .padding(.leading, tags.isEmpty ? 0 : 2)
+            } else if tags.isEmpty, let fallback = compactFallbackMeta {
+                Text(fallback)
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
             }
         }
-        .padding(.horizontal, 3)
-        .padding(.vertical, 2)
+    }
+
+    private var hoverQuickActions: some View {
+        RowQuickIconButton(
+            systemImage: copiedName ? "checkmark" : "doc.on.doc",
+            accessibilityLabel: "复制机器名 \(m.host)",
+            helpText: "复制机器名 \(m.host)",
+            tint: copiedName ? Theme.okText : nil,
+            action: copyName
+        )
+        .padding(2)
         .background(
-            Capsule()
+            Circle()
                 .fill(Theme.controlSurface)
                 .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.08), radius: 3, y: 1)
         )
-        .overlay(Capsule().strokeBorder(Theme.controlBorder, lineWidth: 1))
+        .overlay(Circle().strokeBorder(Theme.controlBorder, lineWidth: 1))
     }
 
     private var rowAccessibilityLabel: String {
@@ -212,17 +283,31 @@ struct MachineRow: View {
 
     private func copyName() {
         Actions.copy(m.host)
-        say("已复制 \(m.host)")
+        say("已复制机器名 \(m.host)")
+        copyNameToken += 1
+        let token = copyNameToken
+        copiedName = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if copyNameToken == token {
+                copiedName = false
+            }
+        }
     }
 
     private func copySSH() {
         let cmd = "ssh \(m.host)"
         Actions.copy(cmd)
         say("已复制 \(cmd)")
-    }
-
-    private func openSSH() {
-        say(Actions.openSSHInTerminal(m.host))
+        copySSHToken += 1
+        let token = copySSHToken
+        copiedSSH = true
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if copySSHToken == token {
+                copiedSSH = false
+            }
+        }
     }
 
     private var sortedProblems: [Problem] {
@@ -233,6 +318,8 @@ struct MachineRow: View {
         let others = filtered.filter { $0.level != "error" }
         return errors + others
     }
+
+    private static let compactToolOrder = ["ducc", "agy", "codex", "ducx"]
 
     private var compactTelemetryText: String {
         var parts: [String] = []
@@ -252,64 +339,80 @@ struct MachineRow: View {
         return parts.joined(separator: " · ")
     }
 
+    private var compactToolsText: String? {
+        guard let tools = m.tools, !tools.isEmpty else { return nil }
+        var orderedKeys = Self.compactToolOrder.filter { tools[$0] != nil }
+        for key in tools.keys.sorted() where !orderedKeys.contains(key) {
+            orderedKeys.append(key)
+        }
+        var installed: [String] = []
+        var missing: [String] = []
+        for name in orderedKeys {
+            guard let probe = tools[name] else { continue }
+            if probe.installed {
+                if let v = probe.version, !v.isEmpty {
+                    installed.append("\(name) \(v)")
+                } else {
+                    installed.append(name)
+                }
+            } else {
+                missing.append(name)
+            }
+        }
+        var parts: [String] = []
+        if !installed.isEmpty {
+            parts.append("工具：" + installed.joined(separator: " · "))
+        }
+        if !missing.isEmpty {
+            parts.append("未装 " + missing.joined(separator: "、"))
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func conciseRoute(_ machine: Machine) -> String? {
         switch machine.ssh_route {
-        case "direct": return "SSH 直连"
-        case "relay": return "SSH 中继"
+        case "direct": return "直连"
+        case "relay": return "中继"
         case "unreachable": return "本机无法连接"
         default: return Words.ssh(machine)
         }
     }
 
-    // MARK: - Slim Action-First Popover Drawer (~140pt)
+    // MARK: - Agent-First Popover Drawer
 
     private var compactDetail: some View {
         let problems = sortedProblems
+        let toolsSummary = compactToolsText
+        let canCopySSH = !m.isThis && m.online
         return VStack(alignment: .leading, spacing: 8) {
-            // 1) Top one-click action strip
+            // 1) Agent-first top action strip
             HStack(spacing: 6) {
-                if !m.isThis && m.online {
+                DrawerActionPill(
+                    title: copiedName ? "已复制" : "复制机器名",
+                    systemImage: copiedName ? "checkmark" : "doc.on.doc",
+                    tint: copiedName ? Theme.okText : nil,
+                    action: copyName
+                )
+                .help("复制机器名 \(m.host)，方便直接发给 Agent 指定执行目标")
+
+                if let openInConsole {
                     DrawerActionPill(
-                        title: "打开 SSH",
-                        systemImage: "terminal",
-                        accent: true,
-                        action: openSSH
+                        title: "控制台详情",
+                        trailingSystemImage: "arrow.up.forward",
+                        subtle: true,
+                        action: openInConsole
                     )
-                    DrawerActionPill(
-                        title: "复制 SSH",
-                        systemImage: "doc.on.doc",
-                        accent: false,
-                        action: copySSH
-                    )
-                } else {
-                    DrawerActionPill(
-                        title: "复制主机名",
-                        systemImage: "doc.on.doc",
-                        accent: false,
-                        action: copyName
-                    )
+                    .help("在控制台查看完整详情、重命名与标签管理")
                 }
 
                 Spacer(minLength: 4)
 
-                if let openInConsole {
-                    Button(action: openInConsole) {
-                        HStack(spacing: 2.5) {
-                            Text("控制台详情")
-                            Image(systemName: "arrow.up.forward")
-                                .font(.system(size: 8.5, weight: .semibold))
-                        }
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Theme.accentText)
-                        .fixedSize()
-                    }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .help("在控制台查看完整详情、重命名与标签管理")
+                if let recheck {
+                    recheckButton(recheck)
                 }
             }
 
-            // 2) Top-2 highest-severity problems + overflow link + inline recheck
+            // 2) Top-2 highest-severity problems + overflow link
             if !problems.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(Array(problems.prefix(2)), id: \.self) { p in
@@ -325,26 +428,21 @@ struct MachineRow: View {
                         }
                     }
 
-                    if problems.count > 2 || recheck != nil {
+                    if problems.count > 2 {
                         HStack(spacing: 6) {
-                            if problems.count > 2 {
-                                if let openInConsole {
-                                    Button(action: openInConsole) {
-                                        Text("还有 \(problems.count - 2) 项 · 查看全部")
-                                            .font(.system(size: 10.5, weight: .medium))
-                                            .foregroundStyle(Theme.accentText)
-                                    }
-                                    .buttonStyle(.plain)
-                                } else {
-                                    Text("还有 \(problems.count - 2) 项")
-                                        .font(.system(size: 10.5))
-                                        .foregroundStyle(.secondary)
+                            if let openInConsole {
+                                Button(action: openInConsole) {
+                                    Text("还有 \(problems.count - 2) 项 · 查看全部")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                        .foregroundStyle(Theme.accentText)
                                 }
+                                .buttonStyle(.plain)
+                            } else {
+                                Text("还有 \(problems.count - 2) 项")
+                                    .font(.system(size: 10.5))
+                                    .foregroundStyle(.secondary)
                             }
                             Spacer(minLength: 4)
-                            if let recheck {
-                                recheckButton(recheck)
-                            }
                         }
                         .padding(.top, 2)
                     }
@@ -362,23 +460,40 @@ struct MachineRow: View {
                 )
             }
 
-            // 3) Single compact telemetry strip (path · resources)
-            HStack(spacing: 6) {
+            // 3) Agent-oriented telemetry (route · resources + tools) + low-priority SSH copy link
+            VStack(alignment: .leading, spacing: 4) {
                 Text(compactTelemetryText)
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
-                if problems.isEmpty, let recheck {
-                    recheckButton(recheck)
+
+                if let toolsSummary {
+                    Text(toolsSummary)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary.opacity(0.88))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if canCopySSH {
+                    HStack {
+                        Spacer(minLength: 0)
+                        QuietDrawerLink(
+                            title: copiedSSH ? "已复制 SSH" : "复制 SSH 命令",
+                            helpText: "复制 ssh \(m.host)",
+                            accessibilityLabel: "复制 SSH 命令 \(m.host)",
+                            action: copySSH
+                        )
+                    }
+                    .padding(.top, 2)
                 }
             }
         }
         .padding(.leading, Self.contentLeadingInset)
-        .padding(.trailing, 10)
+        .padding(.trailing, 11)
         .padding(.top, 2)
-        .padding(.bottom, 10)
+        .padding(.bottom, 12)
     }
 
     private func recheckButton(_ action: @escaping () async -> Void) -> some View {
@@ -592,15 +707,13 @@ struct MachineRow: View {
     }
 }
 
-private struct RemoteSSHAccessibilityActions: ViewModifier {
+private struct RemoteCopySSHAccessibilityAction: ViewModifier {
     var enabled: Bool
-    var openSSH: () -> Void
     var copySSH: () -> Void
 
     func body(content: Content) -> some View {
         if enabled {
             content
-                .accessibilityAction(named: Text("打开 SSH"), openSSH)
                 .accessibilityAction(named: Text("复制 SSH 命令"), copySSH)
         } else {
             content
@@ -612,6 +725,7 @@ private struct RowQuickIconButton: View {
     let systemImage: String
     let accessibilityLabel: String
     let helpText: String
+    var tint: Color? = nil
     let action: () -> Void
 
     @State private var hovering = false
@@ -620,7 +734,7 @@ private struct RowQuickIconButton: View {
         Button(action: action) {
             Image(systemName: systemImage)
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(hovering ? .primary : .secondary)
+                .foregroundStyle(tint ?? (hovering ? .primary : .secondary))
                 .frame(width: 22, height: 22)
                 .background(
                     Circle().fill(hovering ? Color.primary.opacity(0.09) : Color.clear)
@@ -636,8 +750,10 @@ private struct RowQuickIconButton: View {
 
 private struct DrawerActionPill: View {
     let title: String
-    let systemImage: String
-    let accent: Bool
+    var systemImage: String? = nil
+    var trailingSystemImage: String? = nil
+    var subtle: Bool = false
+    var tint: Color? = nil
     let action: () -> Void
 
     @State private var hovering = false
@@ -646,24 +762,31 @@ private struct DrawerActionPill: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 4) {
-                Image(systemName: systemImage)
-                    .font(.system(size: 10, weight: .semibold))
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(tint ?? (subtle ? .secondary : .primary.opacity(0.82)))
+                }
                 Text(title)
-                    .font(.system(size: 11, weight: accent ? .semibold : .medium))
+                    .font(.system(size: 11, weight: .medium))
+                if let trailingSystemImage {
+                    Image(systemName: trailingSystemImage)
+                        .font(.system(size: 8.5, weight: .semibold))
+                }
             }
-            .foregroundStyle(accent ? Theme.accentText : .primary.opacity(0.88))
-            .padding(.horizontal, 8.5)
+            .foregroundStyle(tint ?? (subtle ? .secondary : .primary.opacity(0.90)))
+            .padding(.horizontal, 9)
             .frame(height: 24)
             .background(
                 Capsule().fill(
-                    accent
-                        ? Theme.accent.opacity(hovering ? 0.20 : 0.13)
+                    subtle
+                        ? (hovering ? Color.primary.opacity(0.08) : Color.primary.opacity(0.045))
                         : (hovering ? Theme.controlSurfaceHover : Theme.controlSurface)
                 )
             )
             .overlay(
                 Capsule().strokeBorder(
-                    accent ? Theme.accent.opacity(hovering ? 0.36 : 0.24) : Theme.controlBorder,
+                    subtle ? Color.primary.opacity(hovering ? 0.14 : 0.08) : Theme.controlBorder,
                     lineWidth: 1
                 )
             )
@@ -675,6 +798,32 @@ private struct DrawerActionPill: View {
         .buttonStyle(.plain)
         .fixedSize()
         .onHover { hovering = $0 }
+    }
+}
+
+private struct QuietDrawerLink: View {
+    let title: String
+    let helpText: String
+    let accessibilityLabel: String
+    let action: () -> Void
+
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .regular))
+                .foregroundStyle(hovering ? .secondary : .tertiary)
+                .underline(hovering)
+                .fixedSize()
+                .animation(Theme.motion(Theme.hover, reduce: reduceMotion), value: hovering)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovering = $0 }
+        .accessibilityLabel(accessibilityLabel)
+        .help(helpText)
     }
 }
 
@@ -820,18 +969,19 @@ struct TagEditorRow: View {
 struct MachineIcon: View {
     var m: Machine
     var showOnlineDot: Bool = true
+    var size: CGFloat = 26
 
     var body: some View {
         let hasGPU = m.gpu?.isEmpty == false && m.gpu != "apple"
         let symbol = m.os == "darwin" ? "laptopcomputer" : (hasGPU ? "cpu" : "server.rack")
         let tint = m.os == "darwin" ? Theme.blue : (hasGPU ? Theme.accent : Theme.slate)
         let fg = m.os == "darwin" ? Theme.blueText : (hasGPU ? Theme.accentText : Theme.slate)
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
+        RoundedRectangle(cornerRadius: size >= 30 ? 8 : 7, style: .continuous)
             .fill(tint.opacity(m.online ? 0.14 : 0.08))
-            .frame(width: 26, height: 26)
+            .frame(width: size, height: size)
             .overlay(
                 Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.system(size: size >= 30 ? 13 : 12, weight: .medium))
                     .foregroundStyle(m.online ? fg : Color.secondary)
             )
             .overlay(alignment: .bottomTrailing) {

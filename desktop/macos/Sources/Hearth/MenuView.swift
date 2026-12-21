@@ -1,7 +1,7 @@
 import SwiftUI
 import os
 
-/// Calm, high-density menu bar dropdown: machines at a glance, one-click SSH & sync,
+/// Calm, high-density menu bar dropdown: Agent-first machine status, quick machine-name copy,
 /// quick add-machine command, and direct entry to the Hearth console.
 struct MenuView: View {
     @ObservedObject var store: MachineStore
@@ -26,6 +26,7 @@ struct MenuView: View {
 
     private static let outerPadding: CGFloat = 14
     private static let popoverWidth: CGFloat = 356
+    private static let minListHeight: CGFloat = 352
 
     var body: some View {
         Group {
@@ -158,7 +159,7 @@ struct MenuView: View {
 
     private var maxListHeight: CGFloat {
         let screen = (menuWindow.tracker?.window?.screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        return max(160, min(520, screen - 220))
+        return max(220, min(560, screen - 200))
     }
 
     private var syncHelpText: String {
@@ -177,9 +178,9 @@ struct MenuView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            AppTile(size: 28)
+            AppTile(size: 30)
 
-            VStack(alignment: .leading, spacing: 1.5) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text("Hearth")
                         .font(.system(size: 13.5, weight: .semibold))
@@ -231,7 +232,7 @@ struct MenuView: View {
             }
         }
         .padding(.horizontal, Self.outerPadding)
-        .padding(.vertical, 11)
+        .padding(.vertical, 13)
         .help(store.list.map { "\($0.email) · \($0.server)" } ?? "")
     }
 
@@ -311,7 +312,7 @@ struct MenuView: View {
             .padding(.vertical, 24)
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 12) {
                     ForEach(groups, id: \.title) { g in
                         section(g.title, g.machines)
                     }
@@ -320,15 +321,16 @@ struct MenuView: View {
                     }
                 }
                 .padding(.horizontal, Self.outerPadding)
-                .padding(.top, 10)
-                .padding(.bottom, 10)
+                .padding(.top, 12)
+                .padding(.bottom, 14)
+                .frame(minHeight: Self.minListHeight, alignment: .top)
                 .background(GeometryReader { g in
                     Color.clear.preference(key: ListHeight.self, value: g.size.height)
                 })
             }
             .onPreferenceChange(ListHeight.self) { listHeight = $0 }
             .scrollIndicators(.never) // .hidden still shows them when a mouse is connected
-            .frame(height: snapshot ? nil : min(max(listHeight, 44), maxListHeight))
+            .frame(height: snapshot ? nil : min(max(listHeight, Self.minListHeight), maxListHeight))
             .fixedSize(horizontal: false, vertical: snapshot)
         }
     }
@@ -406,7 +408,7 @@ struct MenuView: View {
 
     private func section(_ title: String, _ ms: [Machine]) -> some View {
         let cardShape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-        return VStack(alignment: .leading, spacing: 5) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 5) {
                 Text(title)
                     .font(.system(size: 11, weight: .semibold))
@@ -480,7 +482,7 @@ struct MenuView: View {
             }
         }
         .padding(.horizontal, Self.outerPadding)
-        .frame(height: 42)
+        .frame(height: 46)
     }
 
     private var updateTitle: String {
