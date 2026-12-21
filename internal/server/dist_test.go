@@ -434,3 +434,130 @@ func TestInstallerZshPath(t *testing.T) {
 		}
 	}
 }
+
+func TestInfoAndLandingAIGateCapabilities(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "hearth-bin")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	type infoPayload struct {
+		Registration   string `json:"registration"`
+		AIGate         bool   `json:"aigate"`
+		AIGateOAuth    bool   `json:"aigate_oauth"`
+		AIGateLoopback bool   `json:"aigate_loopback"`
+	}
+
+	getInfo := func(srv *Server) infoPayload {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest("GET", "/v1/info", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("/v1/info status %d: %s", rec.Code, rec.Body.String())
+		}
+		var out infoPayload
+		if err := json.NewDecoder(rec.Body).Decode(&out); err != nil {
+			t.Fatalf("decode /v1/info: %v", err)
+		}
+		return out
+	}
+
+	// 1. Non-AIGate server.
+	sPlain, err := New(Config{
+		DataDir:      filepath.Join(dir, "plain"),
+		Logger:       log.New(io.Discard, "", 0),
+		Registration: "open",
+		Dist:         &Distribution{PublicURL: "https://hearth.example:8787", BinaryPath: bin},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sPlain.Close()
+	if info := getInfo(sPlain); info != (infoPayload{Registration: "open"}) {
+		t.Fatalf("plain /v1/info = %+v", info)
+	}
+	for _, lang := range []string{"zh", "en"} {
+		rec := httptest.NewRecorder()
+		sPlain.ServeHTTP(rec, httptest.NewRequest("GET", "/?lang="+lang, nil))
+		page := html.UnescapeString(rec.Body.String())
+		if !strings.Contains(page, "hearth machine install-command") || !strings.Contains(page, "+ 复制接入命令") {
+			t.Fatalf("plain landing (%s) missing one-time callout:\n%s", lang, page)
+		}
+		if strings.Contains(page, "扫码登录") || strings.Contains(page, "Ruliu / EAC QR login") {
+			t.Fatalf("plain landing (%s) should not show AIGate QR hint", lang)
+		}
+	}
+
+	// 2. Direct EAC OAuth AIGate server.
+	sEAC, err := New(Config{
+		DataDir:         filepath.Join(dir, "eac"),
+		Logger:          log.New(io.Discard, "", 0),
+		Registration:    "open",
+		AIGateAppKey:    "app",
+		AIGateSecretKey: "secret",
+		Dist:            &Distribution{PublicURL: "https://hearth.example:8787", BinaryPath: bin},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sEAC.Close()
+	if info := getInfo(sEAC); info != (infoPayload{Registration: "open", AIGate: true, AIGateOAuth: true, AIGateLoopback: false}) {
+		t.Fatalf("eac /v1/info = %+v", info)
+	}
+	for _, tc := range []struct {
+		lang string
+		want string
+	}{
+		{"zh", "如流 / EAC 扫码登录"},
+		{"en", "Ruliu / EAC QR login is enabled"},
+	} {
+		rec := httptest.NewRecorder()
+		sEAC.ServeHTTP(rec, httptest.NewRequest("GET", "/?lang="+tc.lang, nil))
+		page := html.UnescapeString(rec.Body.String())
+		if !strings.Contains(page, "hearth machine install-command") || !strings.Contains(page, "+ 复制接入命令") {
+			t.Fatalf("eac landing (%s) missing one-time callout:\n%s", tc.lang, page)
+		}
+		if !strings.Contains(page, tc.want) {
+			t.Fatalf("eac landing (%s) missing %q", tc.lang, tc.want)
+		}
+	}
+	skillRec := httptest.NewRecorder()
+	sEAC.ServeHTTP(skillRec, httptest.NewRequest("GET", "/onboard/SKILL.md", nil))
+	skillBody := skillRec.Body.String()
+	if !strings.Contains(skillBody, "hearth machine install-command") || !strings.Contains(skillBody, "Ruliu / EAC QR login") {
+		t.Fatalf("/onboard/SKILL.md missing one-time / EAC guidance")
+	}
+
+	// 3. Loopback EAC OAuth AIGate server.
+	sLoop, err := New(Config{
+		DataDir:           filepath.Join(dir, "loop"),
+		Logger:            log.New(io.Discard, "", 0),
+		Registration:      "closed",
+		AIGateAppKey:      "app",
+		AIGateSecretKey:   "secret",
+		AIGateRedirectURL: "loopback",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sLoop.Close()
+	if info := getInfo(sLoop); info != (infoPayload{Registration: "closed", AIGate: true, AIGateOAuth: true, AIGateLoopback: true}) {
+		t.Fatalf("loopback /v1/info = %+v", info)
+	}
+
+	// 4. Gateway-key-only AIGate server (no direct OAuth).
+	sGW, err := New(Config{
+		DataDir:          filepath.Join(dir, "gw"),
+		Logger:           log.New(io.Discard, "", 0),
+		Registration:     "invite",
+		AIGateGatewayKey: strings.Repeat("g", 32),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sGW.Close()
+	if info := getInfo(sGW); info != (infoPayload{Registration: "invite", AIGate: true, AIGateOAuth: false, AIGateLoopback: false}) {
+		t.Fatalf("gateway /v1/info = %+v", info)
+	}
+}

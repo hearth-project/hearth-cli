@@ -56,6 +56,27 @@ func setupCmd() *cobra.Command {
 			if !cmd.Flags().Changed("aigate") && (create || invite != "" || installToken != "") {
 				aigate = false // Explicit registration and one-time provisioning have their own bootstrap flows.
 			}
+			// On servers with EAC/Ruliu OAuth2 enabled, default bare `hearth setup`
+			// (no --token, no --new/--invite, no HEARTH_PASSWORD, no matching saved login)
+			// to passwordless AIGate QR login unless the user explicitly passed --aigate=false.
+			var serverInfo client.ServerInfo
+			var serverInfoLoaded bool
+			hasMatchingSavedLogin := err == nil && !switchLogin && sameServer(cfg.Server, server) &&
+				(email == "" || strings.EqualFold(cfg.Email, email))
+			otherLockedLogin := err == nil && !switchLogin && !sameServer(cfg.Server, server) &&
+				!(implicitHome && home == client.DefaultHome())
+			if !aigate && !cmd.Flags().Changed("aigate") && installToken == "" && !create && invite == "" &&
+				os.Getenv("HEARTH_PASSWORD") == "" && !hasMatchingSavedLogin && !otherLockedLogin {
+				if prepErr := prepareServer(server, caCert, insecure); prepErr != nil {
+					return prepErr
+				}
+				if info, infoErr := client.FetchServerInfo(home, server); infoErr == nil {
+					serverInfo, serverInfoLoaded = info, true
+					if info.AIGateOAuth && (!info.AIGateLoopback || client.CanOpenBrowser()) {
+						aigate = true
+					}
+				}
+			}
 			var scan *client.AIGateScan
 			if aigate {
 				if create || invite != "" {
@@ -348,12 +369,21 @@ func setupCmd() *cobra.Command {
 						}
 					}
 					cfg, err = client.Login(home, server, email, pw, device)
-					if errors.Is(err, client.ErrBadLogin) && !create && invite == "" && !noRegister &&
-						(client.Registration(home, server) == "open" || client.Registration(home, server) == "approval") {
-						// No account with this password: on an open server that
-						// usually means a new user. Register them right here.
-						if cfg, err = registerOnSetup(home, server, email, pw, device); err != nil {
-							return failStage(client.SetupStageLogin, err)
+					if errors.Is(err, client.ErrBadLogin) {
+						if !serverInfoLoaded {
+							if info, infoErr := client.FetchServerInfo(home, server); infoErr == nil {
+								serverInfo, serverInfoLoaded = info, true
+							}
+						}
+						if !create && invite == "" && !noRegister &&
+							(serverInfo.Registration == "open" || serverInfo.Registration == "approval") {
+							// No account with this password: on an open server that
+							// usually means a new user. Register them right here.
+							if cfg, err = registerOnSetup(home, server, email, pw, device, serverInfo.AIGateOAuth); err != nil {
+								return failStage(client.SetupStageLogin, err)
+							}
+						} else if serverInfo.AIGateOAuth {
+							err = fmt.Errorf("%w (use `hearth setup --aigate` for Ruliu/EAC QR login, or copy a passwordless one-time command via Hearth app (+ 复制接入命令) / `hearth machine install-command`)", err)
 						}
 					}
 					if err != nil {
@@ -639,7 +669,7 @@ func setupCmd() *cobra.Command {
 			return nil
 		},
 	}
-	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "sign in with Ruliu/EAC (direct OAuth2 by default; uses aigate-cli when HEARTH_AIGATE_PATH is set)")
+	c.Flags().BoolVar(&aigate, "aigate", os.Getenv("HEARTH_AIGATE_PATH") != "", "sign in with Ruliu/EAC (auto-enabled on EAC servers when no --token is given; pass --aigate=false for master password)")
 	c.Flags().StringVar(&server, "server", "", "server URL (default: this login's, $HEARTH_SERVER, or the server hearth was installed from)")
 	c.Flags().StringVar(&email, "email", "", "account email (default: this machine's local identity, as hearth login)")
 	c.Flags().StringVar(&device, "device", "", "device name (default: hostname)")
@@ -665,9 +695,13 @@ func setupCmd() *cobra.Command {
 // server. The password is typed again first: a typo would otherwise create
 // a second, unreachable account instead of reporting a wrong password, and
 // an existing account (wrong password) is reported as such.
-func registerOnSetup(home, server, email string, pw []byte, device string) (*client.Config, error) {
+func registerOnSetup(home, server, email string, pw []byte, device string, aigateOAuth bool) (*client.Config, error) {
+	hint := "Already have an account? Press Ctrl-C and copy a passwordless one-time command from Hearth app (+ 复制接入命令) or `hearth machine install-command`, or run setup again (forgotten: hearth recover)."
+	if aigateOAuth {
+		hint = "Already have an account? Press Ctrl-C and run `hearth setup --aigate` (Ruliu/EAC QR), or copy a passwordless one-time command from Hearth app (+ 复制接入命令) / `hearth machine install-command` (forgotten password: hearth recover)."
+	}
 	fmt.Printf("  login        wrong master password, or no account %s yet.\n"+
-		"               Already have an account? Press Ctrl-C and run setup again (forgotten: hearth recover).\n", email)
+		"               %s\n", email, hint)
 	again, err := readPasswordVar("HEARTH_PASSWORD", "  New here? Type the password again to create the account: ", false)
 	if err != nil {
 		return nil, err
@@ -677,7 +711,10 @@ func registerOnSetup(home, server, email string, pw []byte, device string) (*cli
 	}
 	rk, err := client.Register(home, server, email, pw, "")
 	if client.StatusOf(err) == 409 {
-		return nil, fmt.Errorf("%s already has an account and the master password is wrong; run setup again (forgotten: hearth recover)", email)
+		if aigateOAuth {
+			return nil, fmt.Errorf("%s already has an account and the master password is wrong; run `hearth setup --aigate` or copy a passwordless one-time command from Hearth app (+ 复制接入命令) / `hearth machine install-command` (forgotten: hearth recover)", email)
+		}
+		return nil, fmt.Errorf("%s already has an account and the master password is wrong; copy a passwordless one-time command from Hearth app (+ 复制接入命令) / `hearth machine install-command`, or run setup again (forgotten: hearth recover)", email)
 	}
 	if err != nil {
 		return nil, err

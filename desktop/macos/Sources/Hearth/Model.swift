@@ -179,6 +179,12 @@ struct InstallCommand: Decodable {
     var one_time: Bool
 }
 
+/// Structured result of copying an install command to the pasteboard.
+struct InstallCommandCopyResult: Equatable {
+    let message: String
+    let isOneTime: Bool
+}
+
 struct AppUpdateInfo: Decodable {
     var installed: Bool
     var current_version: String?
@@ -769,14 +775,24 @@ final class MachineStore: ObservableObject {
     }
 
     /// Copies the command that adds a machine (one-time, 30 minutes) without
-    /// showing it; returns what to tell the user.
-    func copyInstallCommand() async throws -> String {
+    /// showing it; returns a structured result indicating whether the server
+    /// issued a one-time passwordless token or fell back to a generic command.
+    func copyInstallCommand() async throws -> InstallCommandCopyResult {
         let data = try await HearthCLI.run(["machine", "install-command", "--json"], timeout: 30)
         let command = try JSONDecoder().decode(InstallCommand.self, from: data)
         guard !command.command.isEmpty, Actions.copy(command.command) else {
             throw HearthCLI.Failure.failed("未能复制接入命令，请重试。")
         }
-        return command.one_time ? "已复制，请在新机器的终端运行。30 分钟内可用一次。" : "已复制，请在新机器的终端运行并输入主密码。"
+        if command.one_time {
+            return InstallCommandCopyResult(
+                message: "已复制一次性免密接入命令，请在新机器终端运行（30 分钟内可用一次）。",
+                isOneTime: true
+            )
+        }
+        return InstallCommandCopyResult(
+            message: "当前服务端不支持一次性免密令牌，已复制通用接入命令（新机器执行时需重新登录）。",
+            isOneTime: false
+        )
     }
 
     /// Names a machine (`hearth device rename <id> <name>`; "" clears it),

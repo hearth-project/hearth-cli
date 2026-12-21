@@ -35,7 +35,9 @@ Re-run `hearth onboard status --json` after each step; it is cheap and is the so
 
 ## A. Install
 
-Ask the user for the install command their admin gave them (`setup=$(curl -fsSL --connect-timeout 10 -m 60 [-k] https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh …`), or only the server URL if the server has a normal HTTPS certificate. Install without logging in so you keep control:
+**Adding a machine for an already-signed-in user (recommended, passwordless):** ask the user to copy a one-time install command from the Hearth macOS app (`+ 复制接入命令`) or run `hearth machine install-command` on an existing logged-in machine (valid once for 30 minutes). That command includes `--email <email> --token <token>` and logs the new machine in automatically with no password or QR scan needed — run it directly as given.
+
+**First machine or bare server URL:** ask the user for the install command their admin gave them (`setup=$(curl -fsSL --connect-timeout 10 -m 60 [-k] https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh …`), or only the server URL if the server has a normal HTTPS certificate. Install without logging in so you keep control:
 
 ```bash
 setup=$(curl -fsSL --connect-timeout 10 -m 60 <same curl options> https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --install-only
@@ -60,14 +62,14 @@ Keep the curl options exactly as given (a self-signed server's command has `-k`,
    hearth agents enable ducx    # / codex / claude / agy / comate; disable unwanted ones
    ```
 
-3. The user runs one command in their own terminal (it prompts for the master password):
+3. The user runs one command in their own terminal:
 
    ```bash
    cd <workspace> && hearth setup
    cd <workspace> && hearth setup --invite <code>   # new account on an invite-only server
    ```
 
-   `setup` logs in, assigns the default machine name automatically (no interactive name/workspace prompt; rename anytime with `hearth device rename` or Hearth.app), enables SSH + relay connectivity, and starts the background daemon. Skills, MCP registration, and managed credentials stay lightweight and on demand (`hearth agents pull <agent>`, or pass `--full` to sync everything immediately). Wait until the user says it finished.
+   On servers with AIGate / Ruliu EAC enabled, `hearth setup` (and bare `install.sh`) automatically detects EAC and starts passwordless QR login directly in the terminal (printing a scannable QR code and short URL; pass `--aigate=false` only if master-password login is explicitly desired). On password-only servers, it prompts for the master password. If the user is already signed in on another machine, copying a one-time install command from Hearth app (`+ 复制接入命令`) or `hearth machine install-command` skips both QR and password prompts. `setup` logs in, assigns the default machine name automatically (no interactive name/workspace prompt; rename anytime with `hearth device rename` or Hearth.app), enables SSH + relay connectivity, and starts the background daemon. Skills, MCP registration, and managed credentials stay lightweight and on demand (`hearth agents pull <agent>`, or pass `--full` to sync everything immediately). Wait until the user says it finished.
 4. Finish following `next` in `onboard status`:
    - MCP integration: if an agent was installed after setup, run `hearth lib mcp-install` (registers `hearth mcp` for Codex, DuCX, Claude Code / ducc, and AGY's `mcp_config.json`).
    - `hearth daemon start` (or `hearth daemon restart`) if the daemon is not running.

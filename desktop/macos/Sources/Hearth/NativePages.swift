@@ -141,10 +141,10 @@ struct MachinesPage: View {
         Task {
             defer { copying = false }
             do {
-                let message = try await store.copyInstallCommand()
-                Toasts.shared.show(message, error: false)
+                let result = try await store.copyInstallCommand()
+                Toasts.shared.show(result.message, tone: result.isOneTime ? .success : .warning)
             } catch {
-                Toasts.shared.show(error.localizedDescription, error: true)
+                Toasts.shared.show(error.localizedDescription, tone: .error)
             }
         }
     }
@@ -170,11 +170,17 @@ struct MachinesPage: View {
                 SearchField(placeholder: "搜索机器名或标签", text: $query)
                     .frame(maxWidth: 260)
                 Spacer(minLength: 4)
+                Text("一次性免密 · 30 分钟内有效")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
                 Button(action: copyCommand) {
                     Label(copying ? "正在获取…" : "复制接入命令", systemImage: "doc.on.doc")
                 }
                 .modifier(PrimaryButton())
                 .disabled(copying || store.loginExpired)
+                .help("复制一次性免密接入命令（30 分钟内有效，绑定当前账号）")
+                .accessibilityHint("复制绑定当前账号的 30 分钟一次性免密接入命令")
             }
 
             if !store.allTags.isEmpty {
@@ -245,7 +251,7 @@ struct MachinesPage: View {
                     Panel {
                         if query.isEmpty && selectedTag == nil {
                             Text("接入第一台开发机").font(.headline)
-                            Text("复制上方的接入命令，在新机器的终端运行。").foregroundStyle(.secondary)
+                            Text("点击上方「复制接入命令」获取绑定当前账号的 30 分钟一次性免密命令，在新机器终端运行即可接入。").foregroundStyle(.secondary)
                         } else {
                             Text("没有符合当前条件的机器")
                             Button("清除筛选") { query = ""; selectedTag = nil }
