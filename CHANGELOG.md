@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.3.4 — 2026-12-22
+
+### OAuth2 / QR Login Callback & Polish
+
+- **Reliable close-page UX on OAuth2 QR callback pages**: Updated the OAuth2 callback result pages (success, error, and expired) so mobile QR WebViews and direct tabs where `window.opener` is null no longer show a dead `"关闭窗口"` button; shows clear close-page guidance by default, enables the close button only when `window.opener` exists (with a 180ms blocked-close fallback message and safely guarded mobile bridges), and adds `Referrer-Policy: no-referrer`.
+- **Standardized example GPU fixtures**: Standardized example GPU models and test fixtures across docs, tests, and macOS UI fixtures.
+
 ## 0.3.3 — 2026-12-21
 
 ### Auto-Detected AIGate / EAC QR Onboarding & Headless Terminal UX
