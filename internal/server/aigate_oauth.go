@@ -390,14 +390,19 @@ func (s *Server) completeAIGateOAuth(ctx context.Context, state, code, oauthErr,
 func writeOAuthHTML(w http.ResponseWriter, status int, ok bool, headline, subtitle, detail string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 
 	iconClass := "icon err"
 	iconSVG := `<svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12.5"/><circle cx="12" cy="16.2" r="0.8" fill="currentColor" stroke="none"/></svg>`
+	guideClass := "guide"
+	guideText := "请点左上角 × 关闭此页，返回电脑重新扫码"
 	if ok {
 		iconClass = "icon ok"
 		iconSVG = `<svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.4l2.4 2.4 4.8-5.1"/></svg>`
+		guideClass = "guide ok"
+		guideText = "已完成 · 直接点左上角关闭或切回电脑即可"
 	}
 	detailHTML := ""
 	if detail = strings.TrimSpace(detail); detail != "" {
@@ -413,21 +418,24 @@ func writeOAuthHTML(w http.ResponseWriter, status int, ok bool, headline, subtit
 <meta name="color-scheme" content="light dark">
 <title>Hearth · %s</title>
 <style>
-:root{color-scheme:light dark;--bg:#f5f6f8;--card:#ffffff;--border:rgba(15,23,42,.08);--text:#0f172a;--muted:#475569;--pill-bg:#f1f5f9;--pill-text:#334155;--btn-bg:#0f172a;--btn-text:#ffffff;--ok-bg:rgba(22,163,74,.12);--ok-fg:#16a34a;--err-bg:rgba(220,38,38,.12);--err-fg:#dc2626}
-@media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--card:#141b27;--border:rgba(255,255,255,.09);--text:#f1f5f9;--muted:#94a3b8;--pill-bg:rgba(255,255,255,.07);--pill-text:#cbd5e1;--btn-bg:#f1f5f9;--btn-text:#0f172a;--ok-bg:rgba(34,197,94,.16);--ok-fg:#4ade80;--err-bg:rgba(248,113,113,.16);--err-fg:#f87171}}
+:root{color-scheme:light dark;--bg:#f5f6f8;--card:#ffffff;--border:rgba(15,23,42,.08);--text:#0f172a;--muted:#475569;--pill-bg:#f1f5f9;--pill-text:#334155;--btn-bg:#0f172a;--btn-text:#ffffff;--ok-bg:rgba(22,163,74,.12);--ok-fg:#16a34a;--ok-pill-bg:rgba(22,163,74,.08);--ok-pill-fg:#15803d;--err-bg:rgba(220,38,38,.12);--err-fg:#dc2626}
+@media (prefers-color-scheme:dark){:root{--bg:#0b0f17;--card:#141b27;--border:rgba(255,255,255,.09);--text:#f1f5f9;--muted:#94a3b8;--pill-bg:rgba(255,255,255,.07);--pill-text:#cbd5e1;--btn-bg:#f1f5f9;--btn-text:#0f172a;--ok-bg:rgba(34,197,94,.16);--ok-fg:#4ade80;--ok-pill-bg:rgba(34,197,94,.12);--ok-pill-fg:#86efac;--err-bg:rgba(248,113,113,.16);--err-fg:#f87171}}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{height:100%%;margin:0}
 body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","SF Pro Text","Helvetica Neue",sans-serif;background:var(--bg);color:var(--text);display:flex;align-items:center;justify-content:center;padding:24px;-webkit-font-smoothing:antialiased}
-.card{width:100%%;max-width:360px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:32px 24px 26px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+.card{width:100%%;max-width:360px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:32px 24px 28px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.08)}
 .icon{width:64px;height:64px;margin:0 auto 18px;border-radius:999px;display:flex;align-items:center;justify-content:center}
 .icon.ok{background:var(--ok-bg);color:var(--ok-fg)}
 .icon.err{background:var(--err-bg);color:var(--err-fg)}
 h1{font-size:21px;font-weight:600;margin:0 0 10px;letter-spacing:-.01em}
 p{font-size:14px;line-height:1.6;color:var(--muted);margin:0}
 .detail{margin-top:16px;padding:8px 12px;border-radius:10px;background:var(--pill-bg);color:var(--pill-text);font-size:13px;word-break:break-word}
-button{margin-top:22px;width:100%%;padding:11px 16px;border:0;border-radius:12px;background:var(--btn-bg);color:var(--btn-text);font-size:14px;font-weight:500;cursor:pointer}
+.guide{margin-top:22px;padding:10px 14px;border-radius:12px;background:var(--pill-bg);color:var(--muted);font-size:13px;line-height:1.5;user-select:none}
+.guide.ok{background:var(--ok-pill-bg);color:var(--ok-pill-fg);font-weight:500}
+button{margin-top:22px;width:100%%;padding:11px 16px;border:0;border-radius:12px;background:var(--btn-bg);color:var(--btn-text);font-size:14px;font-weight:500;cursor:pointer;transition:opacity .15s ease}
 button:active{opacity:.85}
-.hint{margin-top:10px;font-size:12px;color:var(--muted);min-height:16px}
+button:disabled,button.muted{background:var(--pill-bg);color:var(--muted);cursor:default;opacity:1;font-size:13px;font-weight:400;line-height:1.5}
 </style>
 </head>
 <body>
@@ -436,20 +444,37 @@ button:active{opacity:.85}
 <h1>%s</h1>
 <p>%s</p>
 %s
-<button type="button" id="closeBtn">关闭页面</button>
-<div class="hint" id="closeHint"></div>
+<div class="%s" id="closeGuide">%s</div>
+<button type="button" id="closeBtn" hidden>关闭窗口</button>
 </main>
 <script>
-document.getElementById("closeBtn").addEventListener("click",function(){
-  try{window.close();}catch(e){}
-  setTimeout(function(){
-    var h=document.getElementById("closeHint");
-    if(h){h.textContent="可直接关闭此标签页返回";}
-  },150);
-});
+(function(){
+  var btn=document.getElementById("closeBtn");
+  var guide=document.getElementById("closeGuide");
+  if(!btn){return;}
+  var hasOpener=false;
+  try{hasOpener=!!window.opener;}catch(e){}
+  if(!hasOpener){return;}
+  btn.hidden=false;
+  if(guide){guide.hidden=true;}
+  btn.addEventListener("click",function(){
+    if(btn.disabled){return;}
+    try{window.close();}catch(e){}
+    try{if(window.WeixinJSBridge&&typeof window.WeixinJSBridge.call==="function"){window.WeixinJSBridge.call("closeWindow");}}catch(e){}
+    try{if(window.hiJSBridge&&typeof window.hiJSBridge.closeWindow==="function"){window.hiJSBridge.closeWindow();}}catch(e){}
+    try{if(window.infoflow&&typeof window.infoflow.closeWindow==="function"){window.infoflow.closeWindow();}}catch(e){}
+    setTimeout(function(){
+      if(!window.closed){
+        btn.disabled=true;
+        btn.classList.add("muted");
+        btn.textContent="浏览器不支持自动关闭，请手动关闭此标签页";
+      }
+    },180);
+  });
+})();
 </script>
 </body>
-</html>`, escHead, iconClass, iconSVG, escHead, escSub, detailHTML)
+</html>`, escHead, iconClass, iconSVG, escHead, escSub, detailHTML, guideClass, html.EscapeString(guideText))
 }
 
 func (s *Server) aigateOAuthCallbackGet(w http.ResponseWriter, r *http.Request) {
