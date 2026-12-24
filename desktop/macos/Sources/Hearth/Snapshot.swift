@@ -60,19 +60,48 @@ enum Snapshot {
                 ("-expired", nil as String?, expired),
                 ("-offline", nil as String?, offlineStore),
             ] {
-                let view = MenuView(store: s, updates: AppUpdateStore(start: false), openConsole: { _, _ in }, snapshot: true, expanded: open)
-                    .environment(\.colorScheme, scheme)
-                let host = NSHostingView(rootView: view)
-                host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-                host.frame.size = host.fittingSize
-                host.layoutSubtreeIfNeeded()
-                guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { continue }
-                host.cacheDisplay(in: host.bounds, to: rep)
-                let path = (outDir as NSString).appendingPathComponent("menu-\(name)\(suffix).png")
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
-                print(path)
+                renderMenuView(store: s, scheme: scheme, expanded: open, outPath: (outDir as NSString).appendingPathComponent("menu-\(name)\(suffix).png"))
             }
         }
+        let stressFixture = fixtureDir.appendingPathComponent("stress/machines-long-tags.json").path
+        if FileManager.default.fileExists(atPath: stressFixture),
+           let stressData = FileManager.default.contents(atPath: stressFixture),
+           let stressList = try? JSONDecoder().decode(MachineList.self, from: stressData) {
+            let prevRef = referenceUnix
+            referenceUnix = stressList.machines.map(\.last_seen).max()
+            let stressRef = referenceUnix ?? Int64(Date().timeIntervalSince1970)
+            let stressStore = MachineStore(fixture: stressList)
+            let stressOffline = MachineStore(fixture: stressList, offlineSyncedAt: Date(timeIntervalSince1970: TimeInterval(stressRef - 12 * 60)))
+            let stressFirst = stressStore.machines.first(where: { !$0.isThis })?.id ?? stressStore.machines.first?.id
+            for (name, scheme) in [("light", ColorScheme.light), ("dark", ColorScheme.dark)] {
+                for (suffix, open, s) in [
+                    ("", nil as String?, stressStore),
+                    ("-open", stressFirst, stressStore),
+                    ("-offline", nil as String?, stressOffline),
+                ] {
+                    renderMenuView(
+                        store: s,
+                        scheme: scheme,
+                        expanded: open,
+                        outPath: (outDir as NSString).appendingPathComponent("stress-long-tags-\(name)\(suffix).png")
+                    )
+                }
+            }
+            referenceUnix = prevRef
+        }
+    }
+
+    @MainActor private static func renderMenuView(store: MachineStore, scheme: ColorScheme, expanded: String?, outPath: String) {
+        let view = MenuView(store: store, updates: AppUpdateStore(start: false), openConsole: { _, _ in }, snapshot: true, expanded: expanded)
+            .environment(\.colorScheme, scheme)
+        let host = NSHostingView(rootView: view)
+        host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        host.frame.size = host.fittingSize
+        host.layoutSubtreeIfNeeded()
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: outPath))
+        print(outPath)
     }
 
     /// The native window's pages (HEARTH_PORTAL_FIXTURE = `hearth app data --json` output).

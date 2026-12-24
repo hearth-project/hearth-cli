@@ -156,7 +156,7 @@ struct MachineRow: View {
                         }
                         if !compact {
                             ForEach(m.tagList.prefix(3), id: \.self) { t in
-                                Badge(text: "#\(t)", color: Theme.blueText, fill: Theme.blue)
+                                Badge(text: "#\(t)", color: Theme.blueText, fill: Theme.blue, maxWidth: 140)
                             }
                         }
                     }
@@ -168,6 +168,7 @@ struct MachineRow: View {
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
+                                .truncationMode(.tail)
                         }
                         if hasCompactMetaLine {
                             compactMetaStrip
@@ -181,6 +182,7 @@ struct MachineRow: View {
                             .truncationMode(.middle)
                     }
                 }
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .layoutPriority(1)
 
                 Spacer(minLength: 6)
@@ -214,7 +216,7 @@ struct MachineRow: View {
         .accessibilityHint(open ? "收起机器详情" : "展开机器详情")
         .accessibilityAction(named: Text("复制机器名"), copyName)
         .modifier(RemoteCopySSHAccessibilityAction(enabled: !m.isThis && m.online, copySSH: copySSH))
-        .help("\(m.host)\n单击\(detailAction)，右键查看更多操作")
+        .help(rowHelpText)
         .overlay(alignment: compact ? .topTrailing : .trailing) {
             hoverQuickActions
                 .padding(.trailing, 26)
@@ -225,32 +227,123 @@ struct MachineRow: View {
         }
     }
 
+    private var rowHelpText: String {
+        var lines = [m.host]
+        if !m.tagList.isEmpty {
+            lines.append("标签：" + m.tagList.map { "#\($0)" }.joined(separator: " "))
+        }
+        lines.append("单击\(detailAction)，右键查看更多操作")
+        return lines.joined(separator: "\n")
+    }
+
+    private var compactNeedsDrawerTags: Bool {
+        let tags = m.tagList
+        guard !tags.isEmpty else { return false }
+        return tags.count > 3
+            || tags.contains(where: { $0.count > 14 })
+            || tags.reduce(0, { $0 + $1.count }) > 24
+    }
+
     private var compactMetaStrip: some View {
-        let tags = Array(m.tagList.prefix(3))
+        let allTags = m.tagList
+        let displayTags = Array(allTags.prefix(3))
         let installed = compactInstalledTools
-        return HStack(spacing: 4.5) {
-            ForEach(tags, id: \.self) { t in
-                Text("#\(t)")
-                    .font(.system(size: 9.5, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)))
-                    .fixedSize()
-            }
-            if !installed.isEmpty {
-                Text(installed.joined(separator: " · "))
-                    .font(.system(size: 10, weight: .regular))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
-                    .padding(.leading, tags.isEmpty ? 0 : 2)
-            } else if tags.isEmpty, let fallback = compactFallbackMeta {
-                Text(fallback)
-                    .font(.system(size: 10, weight: .regular))
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+        let toolsText = installed.isEmpty ? nil : installed.joined(separator: " · ")
+
+        return Group {
+            if displayTags.isEmpty {
+                if let toolsText {
+                    compactMetaTrailingText(toolsText)
+                } else if let fallback = compactFallbackMeta {
+                    compactMetaTrailingText(fallback)
+                }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    if let toolsText {
+                        if displayTags.count >= 3 {
+                            compactTagRow(tags: Array(displayTags.prefix(3)), overflowCount: allTags.count - 3, toolsText: toolsText)
+                        }
+                        if displayTags.count >= 2 {
+                            compactTagRow(tags: Array(displayTags.prefix(2)), overflowCount: allTags.count - 2, toolsText: toolsText)
+                        }
+                        compactTagRow(tags: Array(displayTags.prefix(1)), overflowCount: allTags.count - 1, toolsText: toolsText)
+                    }
+
+                    if displayTags.count >= 3 {
+                        compactTagRow(tags: Array(displayTags.prefix(3)), overflowCount: allTags.count - 3, toolsText: nil)
+                    }
+                    if displayTags.count >= 2 {
+                        compactTagRow(tags: Array(displayTags.prefix(2)), overflowCount: allTags.count - 2, toolsText: nil)
+                    }
+                    compactTagRow(tags: Array(displayTags.prefix(1)), overflowCount: allTags.count - 1, toolsText: nil)
+
+                    HStack(spacing: 4.5) {
+                        compactTagPill(displayTags[0], truncatable: true)
+                        if allTags.count > 1 {
+                            compactOverflowPill(allTags.count - 1)
+                        }
+                    }
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+    }
+
+    private func compactTagRow(tags: [String], overflowCount: Int, toolsText: String?) -> some View {
+        HStack(spacing: 4.5) {
+            ForEach(tags, id: \.self) { t in
+                compactTagPill(t)
+            }
+            if overflowCount > 0 {
+                compactOverflowPill(overflowCount)
+            }
+            if let toolsText {
+                Text(toolsText)
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.leading, 2)
+            }
+        }
+    }
+
+    private func compactMetaTrailingText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .regular))
+            .foregroundStyle(.tertiary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private func compactTagPill(_ tag: String, truncatable: Bool = false) -> some View {
+        let pill = Text("#\(tag)")
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055)))
+        return Group {
+            if truncatable {
+                pill.fixedSize(horizontal: false, vertical: true)
+            } else {
+                pill.fixedSize()
+            }
+        }
+    }
+
+    private func compactOverflowPill(_ count: Int) -> some View {
+        Text("+\(count)")
+            .font(.system(size: 9.5, weight: .medium))
+            .monospacedDigit()
+            .foregroundStyle(.tertiary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(Capsule().fill(Color.primary.opacity(colorScheme == .dark ? 0.065 : 0.045)))
+            .fixedSize()
     }
 
     private var hoverQuickActions: some View {
@@ -460,7 +553,18 @@ struct MachineRow: View {
                 )
             }
 
-            // 3) Agent-oriented telemetry (route · resources + tools) + low-priority SSH copy link
+            // 3) Full wrapping tag list when tags are long or numerous
+            if compactNeedsDrawerTags {
+                Flow(spacing: 4) {
+                    ForEach(m.tagList, id: \.self) { t in
+                        compactTagPill(t, truncatable: true)
+                            .help("#\(t)")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            // 4) Agent-oriented telemetry (route · resources + tools) + low-priority SSH copy link
             VStack(alignment: .leading, spacing: 4) {
                 Text(compactTelemetryText)
                     .font(.system(size: 11))
@@ -839,11 +943,14 @@ struct FilterChip: View {
             HStack(spacing: 4) {
                 Text(title)
                     .font(.system(size: 11, weight: selected ? .semibold : .medium))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 if let c = count {
                     Text("\(c)")
                         .font(.system(size: 10, design: .rounded))
                         .monospacedDigit()
                         .foregroundStyle(selected ? Theme.accentText.opacity(0.88) : Color.secondary)
+                        .fixedSize()
                 }
             }
             .padding(.horizontal, 8)
@@ -853,7 +960,8 @@ struct FilterChip: View {
             .foregroundStyle(selected ? Theme.accentText : Color.primary.opacity(0.8))
         }
         .buttonStyle(.plain)
-        .fixedSize()
+        .fixedSize(horizontal: false, vertical: true)
+        .help(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -877,7 +985,10 @@ struct TagEditorRow: View {
             Flow(spacing: 5) {
                 ForEach(tags, id: \.self) { t in
                     HStack(spacing: 3) {
-                        Text("#\(t)").font(.system(size: 10.5, weight: .medium))
+                        Text("#\(t)")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Button { remove(t) } label: {
                             Image(systemName: "xmark").font(.system(size: 7.5, weight: .bold))
                         }
@@ -890,6 +1001,7 @@ struct TagEditorRow: View {
                     .padding(.leading, 7).padding(.trailing, 5).padding(.vertical, 2)
                     .background(Capsule().fill(Theme.blue.opacity(0.12)))
                     .foregroundStyle(Theme.blueText)
+                    .help("#\(t)")
                 }
                 if adding {
                     HStack(spacing: 4) {
@@ -1035,13 +1147,23 @@ struct Badge: View {
     var text: String
     var color: Color
     var fill: Color? = nil
+    var maxWidth: CGFloat? = nil
 
     var body: some View {
-        Text(text).font(.system(size: 10, weight: .medium))
+        let pill = Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .lineLimit(1)
+            .truncationMode(.tail)
             .padding(.horizontal, 5.5).padding(.vertical, 1.5)
             .background(Capsule().fill((fill ?? color).opacity(0.14)))
             .foregroundStyle(color)
-            .fixedSize()
+        if let maxWidth {
+            pill
+                .frame(maxWidth: maxWidth)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            pill.fixedSize()
+        }
     }
 }
 

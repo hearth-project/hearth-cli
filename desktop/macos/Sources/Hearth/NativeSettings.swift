@@ -355,26 +355,35 @@ private struct UsageMeter: View {
     }
 }
 
-/// Wraps children onto new lines like text.
+/// Wraps children onto new lines like text, clamping any single oversized child to the container width.
 struct Flow: Layout {
     var spacing: CGFloat = 6
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let w = proposal.width ?? .infinity
         var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
         for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x > 0 && x + s.width > w { y += line + spacing; x = 0; line = 0 }
-            x += s.width + spacing; line = max(line, s.height); widest = max(widest, x - spacing)
+            let raw = v.sizeThatFits(.unspecified)
+            let s = (w.isFinite && raw.width > w)
+                ? v.sizeThatFits(ProposedViewSize(width: w, height: nil))
+                : raw
+            let itemW = w.isFinite ? min(s.width, w) : s.width
+            if x > 0 && x + itemW > w { y += line + spacing; x = 0; line = 0 }
+            x += itemW + spacing; line = max(line, s.height); widest = max(widest, x - spacing)
         }
         return CGSize(width: proposal.width ?? widest, height: y + line)
     }
     func placeSubviews(in b: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let w = b.width
         var x = b.minX, y = b.minY, line: CGFloat = 0
         for v in subviews {
-            let s = v.sizeThatFits(.unspecified)
-            if x > b.minX && x + s.width > b.maxX { y += line + spacing; x = b.minX; line = 0 }
-            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
-            x += s.width + spacing; line = max(line, s.height)
+            let raw = v.sizeThatFits(.unspecified)
+            let s = (w > 0 && raw.width > w)
+                ? v.sizeThatFits(ProposedViewSize(width: w, height: nil))
+                : raw
+            let itemW = w > 0 ? min(s.width, w) : s.width
+            if x > b.minX && x + itemW > b.maxX { y += line + spacing; x = b.minX; line = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: itemW, height: s.height))
+            x += itemW + spacing; line = max(line, s.height)
         }
     }
 }

@@ -360,14 +360,16 @@ struct MenuView: View {
                 .padding(.horizontal, Self.outerPadding)
                 .padding(.top, 12)
                 .padding(.bottom, 14)
+                .frame(width: Self.popoverWidth, alignment: .topLeading)
                 .frame(minHeight: Self.minListHeight, alignment: .top)
+                .clipped()
                 .background(GeometryReader { g in
                     Color.clear.preference(key: ListHeight.self, value: g.size.height)
                 })
             }
             .onPreferenceChange(ListHeight.self) { listHeight = $0 }
             .scrollIndicators(.never) // .hidden still shows them when a mouse is connected
-            .frame(height: snapshot ? nil : min(max(listHeight, Self.minListHeight), maxListHeight))
+            .frame(width: Self.popoverWidth, height: snapshot ? nil : min(max(listHeight, Self.minListHeight), maxListHeight))
             .fixedSize(horizontal: false, vertical: snapshot)
         }
     }
@@ -486,6 +488,7 @@ struct MenuView: View {
                     )
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.popoverCard)
             .clipShape(cardShape)
             .overlay(cardShape.strokeBorder(Theme.popoverHairline, lineWidth: 1))
@@ -495,6 +498,7 @@ struct MenuView: View {
                 y: 0.5
             )
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var footer: some View {
