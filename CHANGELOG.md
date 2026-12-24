@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.3.5 — 2026-12-24
+
+### macOS Menu Bar App
+
+- **Prevent long machine tags from overflowing the menu bar popover**: Fixed horizontal clipping in the `356pt` menu bar dropdown where machines with long or multiple `#tag` pills could stretch `ScrollView` content past `356pt` and clip row icons, section headers, chevrons, and offline timestamps. Locked `MenuView`'s scroll content and section cards strictly to `356pt`, replaced `MachineRow`'s compact tag strip with a single-line `ViewThatFits` layout that keeps short tags unchanged while gracefully collapsing long or numerous tags into `+N` overflow pills (with a truncatable fallback, full-tag row tooltip, and wrapping drawer tag list when expanded), and clamped oversized tags/names across `Flow`, `FilterChip`, `TagEditorRow`, `Badge`, and `MachineDetail`.
+- **Automated horizontal-containment regression gate**: Extended `verify-snapshots.py` with exact `356pt` width and outer `14pt` canvas-margin containment checks, and added a neutral long-tag stress fixture (`desktop/macos/Fixtures/stress/machines-long-tags.json`) verified in `macos-app` CI.
+
 ## 0.3.4 — 2026-12-22
 
 ### OAuth2 / QR Login Callback & Polish
