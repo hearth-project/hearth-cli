@@ -109,6 +109,14 @@ MENU_CONTAINMENT_SNAPSHOTS: set[str] = {
     "menu-light-offline.png",
     "menu-dark-offline.png",
 }
+STRESS_MENU_SNAPSHOTS: list[str] = [
+    "stress-long-tags-light.png",
+    "stress-long-tags-dark.png",
+    "stress-long-tags-light-open.png",
+    "stress-long-tags-dark-open.png",
+    "stress-long-tags-light-offline.png",
+    "stress-long-tags-dark-offline.png",
+]
 MENU_LOGICAL_WIDTH = 356
 MENU_MARGIN_MAX_CHANNEL_DIFF = 8
 
@@ -372,11 +380,28 @@ def main(argv: list[str]) -> int:
             errors.append(msg)
             print(f"::error::Snapshot differentiation failed: {msg}", file=sys.stderr)
 
+    print(f"\nVerifying {len(STRESS_MENU_SNAPSHOTS)} long-tag menu containment snapshots:")
+    for name in STRESS_MENU_SNAPSHOTS:
+        path = snap_dir / name
+        try:
+            w, h, size, digest = verify_png(
+                path,
+                MENU_LOGICAL_WIDTH,
+                440,
+                4_000,
+                check_menu_containment=True,
+            )
+            print(f"  OK  {name:<42} {w:4d}x{h:<4d}  {size:8d} B  sha256:{digest[:12]}")
+        except ValueError as exc:
+            msg = f"{name}: {exc}"
+            errors.append(msg)
+            print(f"::error::Stress snapshot verification failed: {msg}", file=sys.stderr)
+
     if errors:
         print(f"\nFAILED: {len(errors)} snapshot check(s) failed.", file=sys.stderr)
         return 1
 
-    print(f"\nPASSED: all {len(EXPECTED_SNAPSHOTS)} snapshots verified (header, CRCs, IDAT, dimensions, non-blank, state diffs).")
+    print(f"\nPASSED: all {len(EXPECTED_SNAPSHOTS)} snapshots + {len(STRESS_MENU_SNAPSHOTS)} long-tag stress snapshots verified (header, CRCs, IDAT, dimensions, non-blank, state diffs, 356pt containment).")
     return 0
 
 
