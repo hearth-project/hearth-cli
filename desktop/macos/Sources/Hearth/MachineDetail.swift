@@ -134,7 +134,12 @@ struct MachineDetail: View {
             MachineIcon(m: machine)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(machine.title).font(.title3.bold()).textSelection(.enabled)
+                    Text(machine.title)
+                        .font(.title3.bold())
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                        .help(machine.title)
                     EnvGlyph(m: machine)
                 }
                 HStack(spacing: 7) {
@@ -240,7 +245,10 @@ struct MachineDetail: View {
             Flow(spacing: 6) {
                 ForEach(machine.tagList, id: \.self) { t in
                     HStack(spacing: 4) {
-                        Text("#\(t)").font(.system(size: 11.5, weight: .medium))
+                        Text("#\(t)")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         Button { removeTag(t) } label: {
                             Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold))
                         }
@@ -253,6 +261,7 @@ struct MachineDetail: View {
                     .padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 3)
                     .background(Capsule().fill(Theme.blue.opacity(0.12)))
                     .foregroundStyle(Theme.blue)
+                    .help("#\(t)")
                 }
                 if addingTag {
                     HStack(spacing: 6) {

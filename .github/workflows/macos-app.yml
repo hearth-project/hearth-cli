@@ -31,6 +31,15 @@ jobs:
           "$RUNNER_TEMP/out/Hearth.app/Contents/MacOS/Hearth" --icon "$SNAP_DIR/icon.png"
           ls -l "$SNAP_DIR"
           python3 scripts/verify-snapshots.py "$SNAP_DIR"
+          STRESS_DIR="$RUNNER_TEMP/out/stress-snapshots"
+          "$RUNNER_TEMP/out/Hearth.app/Contents/MacOS/Hearth" --snapshot Fixtures/stress/machines-long-tags.json "$STRESS_DIR"
+          python3 scripts/verify-snapshots.py --check-menu \
+            "$STRESS_DIR/menu-light.png" \
+            "$STRESS_DIR/menu-dark.png" \
+            "$STRESS_DIR/menu-light-open.png" \
+            "$STRESS_DIR/menu-dark-open.png" \
+            "$STRESS_DIR/menu-light-offline.png" \
+            "$STRESS_DIR/menu-dark-offline.png"
       - uses: actions/upload-artifact@v7
         with:
           name: hearth-menubar

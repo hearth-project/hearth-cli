@@ -1,0 +1,136 @@
+{
+  "server": "https://hearth.example.com:8787",
+  "email": "demo@example.com",
+  "machines": [
+    {
+      "id": "s1",
+      "name": "MacBook-Pro.local",
+      "alias": "MacBook-Pro",
+      "label": "MacBook-Pro (MacBook-Pro.local)",
+      "host": "MacBook-Pro",
+      "this": true,
+      "status": "active",
+      "online": true,
+      "last_seen": 1793600000,
+      "os": "darwin",
+      "arch": "aarch64",
+      "gpu": "apple",
+      "tags": ["mac", "dev"],
+      "resources": {
+        "cpu_cores": 12,
+        "load1": 1.8,
+        "mem_total_mb": 32768,
+        "mem_avail_mb": 20480,
+        "disk_free_gb": 512
+      },
+      "tools": {
+        "ducc": {"installed": true, "version": "2.1.322.3"},
+        "ducx": {"installed": true, "version": "10.172.0.2"},
+        "agy": {"installed": true, "version": "1.5.23"}
+      },
+      "version": "0.3.4",
+      "env": "ok",
+      "problems": [],
+      "ssh": "off"
+    },
+    {
+      "id": "s2",
+      "name": "gpu-node-01.example.com",
+      "alias": "gpu-node-01",
+      "label": "gpu-node-01 (gpu-node-01.example.com)",
+      "host": "gpu-node-01",
+      "status": "active",
+      "online": true,
+      "last_seen": 1793600000,
+      "ip": "10.0.0.11",
+      "os": "linux",
+      "arch": "x86_64",
+      "gpu": "rtx4090",
+      "tags": [
+        "job:train-001",
+        "loop-job",
+        "run:demo-eval-20261224"
+      ],
+      "resources": {
+        "cpu_cores": 64,
+        "load1": 12.6,
+        "mem_total_mb": 524288,
+        "mem_avail_mb": 210000,
+        "disk_free_gb": 920,
+        "gpus": [
+          {"index": 0, "name": "NVIDIA GeForce RTX 4090", "util_pct": 91, "mem_used_mb": 22528, "mem_total_mb": 24564},
+          {"index": 1, "name": "NVIDIA GeForce RTX 4090", "util_pct": 89, "mem_used_mb": 21504, "mem_total_mb": 24564}
+        ]
+      },
+      "tools": {
+        "ducc": {"installed": true, "version": "2.1.322.3"},
+        "agy": {"installed": true, "version": "1.5.23"}
+      },
+      "version": "0.3.4",
+      "env": "ok",
+      "problems": [],
+      "ssh": "ok",
+      "ssh_route": "direct"
+    },
+    {
+      "id": "s3",
+      "name": "super-long-hostname-experiment-node-03.example.com",
+      "label": "super-long-hostname-experiment-node-03.example.com",
+      "host": "super-long-hostname-experiment-node-03",
+      "status": "active",
+      "online": true,
+      "last_seen": 1793600000,
+      "ip": "10.0.0.13",
+      "os": "linux",
+      "arch": "x86_64",
+      "gpu": "rtx4090",
+      "tags": [
+        "run:extremely-long-single-tag-name-exceeding-popover-width-001",
+        "loop-job",
+        "gpu"
+      ],
+      "resources": {
+        "cpu_cores": 32,
+        "load1": 6.4,
+        "mem_total_mb": 262144,
+        "mem_avail_mb": 128000,
+        "disk_free_gb": 480,
+        "gpus": [
+          {"index": 0, "name": "NVIDIA GeForce RTX 4090", "util_pct": 45, "mem_used_mb": 10240, "mem_total_mb": 24564}
+        ]
+      },
+      "tools": {
+        "ducc": {"installed": true, "version": "2.1.310.0"}
+      },
+      "version": "0.3.4",
+      "env": "warn",
+      "problems": [
+        {"code": "outdated", "level": "warn", "tool": "ducc", "have": "2.1.310.0", "latest": "2.1.322.3", "text": "ducc outdated"}
+      ],
+      "ssh": "ok",
+      "ssh_route": "direct"
+    },
+    {
+      "id": "s4",
+      "name": "offline-node-01.example.com",
+      "alias": "offline-node-01",
+      "label": "offline-node-01 (offline-node-01.example.com)",
+      "host": "offline-node-01",
+      "status": "active",
+      "online": false,
+      "last_seen": 1793598620,
+      "os": "linux",
+      "arch": "x86_64",
+      "gpu": "rtx4090",
+      "tags": [
+        "job:train-001",
+        "loop-job",
+        "run:demo-eval-20261224"
+      ],
+      "version": "0.3.4",
+      "env": "ok",
+      "problems": [],
+      "ssh": "stale"
+    }
+  ]
+}

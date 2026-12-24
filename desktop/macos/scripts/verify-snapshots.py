@@ -99,6 +99,19 @@ DISTINCT_PAIRS: list[tuple[str, str, str]] = [
     ("native-machines-offline-dark.png", "native-machines-offline-empty-dark.png", "cached vs empty offline machines (dark)"),
 ]
 
+# Menu list snapshots must stay strictly contained within the 356pt popover width
+# with intact outer left/right canvas margins (regression guard against long-tag overflow).
+MENU_CONTAINMENT_SNAPSHOTS: set[str] = {
+    "menu-light.png",
+    "menu-dark.png",
+    "menu-light-open.png",
+    "menu-dark-open.png",
+    "menu-light-offline.png",
+    "menu-dark-offline.png",
+}
+MENU_LOGICAL_WIDTH = 356
+MENU_MARGIN_MAX_CHANNEL_DIFF = 8
+
 
 def _paeth(a: int, b: int, c: int) -> int:
     p = a + b - c
@@ -112,12 +125,12 @@ def _paeth(a: int, b: int, c: int) -> int:
     return c
 
 
-def _unfilter_scanlines(raw: bytes, width: int, height: int, bpp: int, stride: int) -> list[bytes]:
-    """Reconstruct scanlines (sampled up to 240 rows to keep CI fast while verifying pixel variety)."""
+def _unfilter_scanlines(raw: bytes, width: int, height: int, bpp: int, stride: int, *, full: bool = False) -> list[bytes]:
+    """Reconstruct scanlines (sampled up to ~120 rows unless full=True)."""
     rows: list[bytes] = []
     prev = bytearray(stride)
     pos = 0
-    step = max(1, height // 120)
+    step = 1 if full else max(1, height // 120)
     for y in range(height):
         filt = raw[pos]
         pos += 1
@@ -151,7 +164,52 @@ def _unfilter_scanlines(raw: bytes, width: int, height: int, bpp: int, stride: i
     return rows
 
 
-def verify_png(path: pathlib.Path, min_w: int, min_h: int, min_bytes: int) -> tuple[int, int, int, str]:
+def _verify_menu_margins(rows: list[bytes], width: int, height: int, channels: int) -> None:
+    if width not in (MENU_LOGICAL_WIDTH, MENU_LOGICAL_WIDTH * 2):
+        raise ValueError(
+            f"menu popover width {width}px != expected {MENU_LOGICAL_WIDTH}px (1x) or {MENU_LOGICAL_WIDTH * 2}px (2x)"
+        )
+    if channels < 3:
+        return
+    scale = width // MENU_LOGICAL_WIDTH
+    y_start = 66 * scale
+    y_end = height - 50 * scale
+    if y_end <= y_start:
+        return
+    ref_y = 64 * scale
+    ref_x = 4 * scale
+    ref = rows[ref_y][ref_x * channels : ref_x * channels + 3]
+
+    max_diff_left = 0
+    max_diff_right = 0
+    for y in range(y_start, y_end, scale):
+        row = rows[y]
+        for x in range(2 * scale, 7 * scale):
+            px = row[x * channels : x * channels + 3]
+            d = max(abs(px[0] - ref[0]), abs(px[1] - ref[1]), abs(px[2] - ref[2]))
+            if d > max_diff_left:
+                max_diff_left = d
+        for x in range(width - 7 * scale, width - 2 * scale):
+            px = row[x * channels : x * channels + 3]
+            d = max(abs(px[0] - ref[0]), abs(px[1] - ref[1]), abs(px[2] - ref[2]))
+            if d > max_diff_right:
+                max_diff_right = d
+
+    if max_diff_left > MENU_MARGIN_MAX_CHANNEL_DIFF or max_diff_right > MENU_MARGIN_MAX_CHANNEL_DIFF:
+        raise ValueError(
+            f"menu horizontal overflow/clipping detected in outer 14pt canvas margins "
+            f"(max_diff_left={max_diff_left}, max_diff_right={max_diff_right} > {MENU_MARGIN_MAX_CHANNEL_DIFF})"
+        )
+
+
+def verify_png(
+    path: pathlib.Path,
+    min_w: int,
+    min_h: int,
+    min_bytes: int,
+    *,
+    check_menu_containment: bool = False,
+) -> tuple[int, int, int, str]:
     if not path.is_file():
         raise ValueError("file is missing")
     data = path.read_bytes()
@@ -232,10 +290,11 @@ def verify_png(path: pathlib.Path, min_w: int, min_h: int, min_bytes: int) -> tu
 
         if bit_depth == 8:
             bpp = channels
-            sampled_rows = _unfilter_scanlines(raw, width, height, bpp, stride)
+            sampled_rows = _unfilter_scanlines(raw, width, height, bpp, stride, full=check_menu_containment)
             distinct_pixels: set[bytes] = set()
             pixel_step = max(1, width // 120)
-            for row in sampled_rows:
+            row_step = max(1, len(sampled_rows) // 120)
+            for row in sampled_rows[::row_step]:
                 for x in range(0, width, pixel_step):
                     px = row[x * bpp : (x + 1) * bpp]
                     distinct_pixels.add(px)
@@ -245,14 +304,40 @@ def verify_png(path: pathlib.Path, min_w: int, min_h: int, min_bytes: int) -> tu
                     break
             if len(distinct_pixels) < 8:
                 raise ValueError(f"render appears blank or nearly solid ({len(distinct_pixels)} distinct sampled pixels)")
+            if check_menu_containment:
+                _verify_menu_margins(sampled_rows, width, height, channels)
 
     digest = hashlib.sha256(data).hexdigest()
     return width, height, size, digest
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) >= 3 and argv[1] == "--check-menu":
+        errors: list[str] = []
+        print(f"Verifying menu horizontal containment on {len(argv) - 2} snapshot(s):")
+        for raw_path in argv[2:]:
+            path = pathlib.Path(raw_path)
+            try:
+                w, h, size, digest = verify_png(
+                    path,
+                    MENU_LOGICAL_WIDTH,
+                    440,
+                    4_000,
+                    check_menu_containment=True,
+                )
+                print(f"  OK  {path.name:<42} {w:4d}x{h:<4d}  {size:8d} B  sha256:{digest[:12]}")
+            except ValueError as exc:
+                msg = f"{path}: {exc}"
+                errors.append(msg)
+                print(f"::error::Menu containment check failed: {msg}", file=sys.stderr)
+        if errors:
+            print(f"\nFAILED: {len(errors)} menu containment check(s) failed.", file=sys.stderr)
+            return 1
+        print(f"\nPASSED: all {len(argv) - 2} menu snapshot(s) verified (exact 356pt width, unclipped outer margins).")
+        return 0
+
     if len(argv) != 2:
-        print(f"usage: {argv[0]} <snapshot-dir>", file=sys.stderr)
+        print(f"usage: {argv[0]} <snapshot-dir> | --check-menu <menu.png> [...]", file=sys.stderr)
         return 2
 
     snap_dir = pathlib.Path(argv[1])
@@ -267,7 +352,13 @@ def main(argv: list[str]) -> int:
     for name, min_w, min_h, min_bytes in EXPECTED_SNAPSHOTS:
         path = snap_dir / name
         try:
-            w, h, size, digest = verify_png(path, min_w, min_h, min_bytes)
+            w, h, size, digest = verify_png(
+                path,
+                min_w,
+                min_h,
+                min_bytes,
+                check_menu_containment=(name in MENU_CONTAINMENT_SNAPSHOTS),
+            )
             digests[name] = digest
             print(f"  OK  {name:<42} {w:4d}x{h:<4d}  {size:8d} B  sha256:{digest[:12]}")
         except ValueError as exc:
