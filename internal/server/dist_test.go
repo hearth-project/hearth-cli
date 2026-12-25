@@ -487,6 +487,10 @@ func TestInfoAndLandingAIGateCapabilities(t *testing.T) {
 		if strings.Contains(page, "扫码登录") || strings.Contains(page, "Ruliu / EAC QR login") {
 			t.Fatalf("plain landing (%s) should not show AIGate QR hint", lang)
 		}
+		wantNew := `<pre class="install-command">` + sPlain.InstallCommand() + ` --new</pre>`
+		if !strings.Contains(page, wantNew) {
+			t.Fatalf("plain open landing (%s) should still show --new command %q:\n%s", lang, wantNew, page)
+		}
 	}
 
 	// 2. Direct EAC OAuth AIGate server.
@@ -520,6 +524,13 @@ func TestInfoAndLandingAIGateCapabilities(t *testing.T) {
 		}
 		if !strings.Contains(page, tc.want) {
 			t.Fatalf("eac landing (%s) missing %q", tc.lang, tc.want)
+		}
+		wantBare := `<pre class="install-command">` + sEAC.InstallCommand() + `</pre>`
+		if !strings.Contains(page, wantBare) {
+			t.Fatalf("eac landing (%s) missing bare install command %q", tc.lang, wantBare)
+		}
+		if strings.Contains(page, "--new") {
+			t.Fatalf("eac landing (%s) must not show --new:\n%s", tc.lang, page)
 		}
 	}
 	skillRec := httptest.NewRecorder()

@@ -384,7 +384,7 @@ func (s *Server) handleOnboardSkill(w http.ResponseWriter, _ *http.Request) {
 			cmd + " --install-only`\n" +
 			"> Already signed in on another machine? Copy a passwordless one-time command via Hearth app (`+ 复制接入命令`) or `hearth machine install-command`.\n"
 		if s.aigateApiGoEnabled() {
-			note += "> Ruliu / EAC QR login is enabled on this server: running bare `install.sh` or `hearth setup` automatically starts passwordless QR login.\n"
+			note += "> Ruliu / EAC QR login is enabled on this server: new and existing users simply run bare `install.sh` or `hearth setup` (no `--new`, email, or master password needed) to auto-register and sign in via QR scan.\n"
 		}
 		if i := strings.Index(body, "\n# Hearth\n"); i >= 0 {
 			body = body[:i] + note + body[i:]

@@ -22,7 +22,7 @@ setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh
 setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --install-only
 ```
 
-`curl -fsS https://<server>/v1/info` tells the registration mode: `open` (anyone who can reach the server may sign up), `invite` (an invite code is needed) or `closed`.
+`curl -fsS https://<server>/v1/info` tells the registration mode: `open` (anyone who can reach the server may sign up), `invite` (an invite code is needed) or `closed`. When Ruliu / EAC QR login is enabled (`aigate_oauth: true`), both new and existing users simply run the bare first command (no `--new`, email, or master password needed) to sign in and auto-register via QR scan.
 
 ### One-time install command (no password on the new machine)
 

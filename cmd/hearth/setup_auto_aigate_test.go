@@ -343,3 +343,176 @@ func TestLoginAutoEnablesAIGateOnEACServer(t *testing.T) {
 		t.Fatalf("LoadConfig = (%+v, %v), want autoqr@example.com", cfg, err)
 	}
 }
+
+func TestSetupNewAutoEnablesAIGateOnEACServer(t *testing.T) {
+	for _, regMode := range []string{"open", "invite", "closed"} {
+		t.Run("registration="+regMode, func(t *testing.T) {
+			_, home := isolateSetupEnv(t)
+			t.Setenv("HEARTH_NO_BROWSER", "1")
+			t.Setenv("HEARTH_PASSWORD", "")
+
+			backendURL, cleanup := newMockEACAndServer(t, regMode)
+			defer cleanup()
+
+			var authCalls int
+			prevHandler := client.AIGateAuthURLHandler
+			defer func() { client.AIGateAuthURLHandler = prevHandler }()
+			client.AIGateAuthURLHandler = func(authURL string) {
+				authCalls++
+				go func() {
+					resp, err := http.Get(authURL)
+					if err == nil {
+						_, _ = io.Copy(io.Discard, resp.Body)
+						resp.Body.Close()
+					}
+				}()
+			}
+
+			// Provide an immediately-closed stdin so any email or password prompt
+			// would fail immediately instead of succeeding.
+			origStdin := os.Stdin
+			r, w, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = w.Close()
+			os.Stdin = r
+			origReader := stdinLines
+			stdinLines = bufio.NewReader(r)
+			defer func() {
+				os.Stdin = origStdin
+				stdinLines = origReader
+				_ = r.Close()
+			}()
+
+			// New user runs `hearth setup --new` on an EAC server without --aigate or --email.
+			cmd := setupCmd()
+			cmd.SilenceUsage, cmd.SilenceErrors = true, true
+			cmd.SetArgs([]string{"--new", "--server", backendURL, "--no-daemon", "--no-app"})
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("setup --new on EAC server (registration=%s) failed: %v", regMode, err)
+			}
+			if authCalls != 1 {
+				t.Fatalf("expected AIGate OAuth to auto-trigger once for --new, got %d", authCalls)
+			}
+			cfg, err := client.LoadConfig(home)
+			if err != nil {
+				t.Fatalf("LoadConfig: %v", err)
+			}
+			if cfg.Email != "autoqr@example.com" {
+				t.Fatalf("logged-in email = %q, want autoqr@example.com", cfg.Email)
+			}
+			e, err := client.NewEngine(home)
+			if err != nil {
+				t.Fatalf("NewEngine after auto-AIGate --new: %v", err)
+			}
+			if err := e.SetSecret(client.Secret{Name: "smoke", Value: []byte("ok")}); err != nil {
+				t.Fatalf("vault write after auto-AIGate --new: %v", err)
+			}
+		})
+	}
+}
+
+func TestSetupNewAIGateFalseForcesPasswordRegister(t *testing.T) {
+	_, home := isolateSetupEnv(t)
+	t.Setenv("HEARTH_NO_BROWSER", "1")
+	t.Setenv("HEARTH_PASSWORD", "")
+
+	backendURL, cleanup := newMockEACAndServer(t, "open")
+	defer cleanup()
+
+	var authCalls int
+	prevHandler := client.AIGateAuthURLHandler
+	defer func() { client.AIGateAuthURLHandler = prevHandler }()
+	client.AIGateAuthURLHandler = func(_ string) {
+		authCalls++
+	}
+
+	const email = "newpw@example.com"
+	const pass = "explicit-new-password-123"
+	origStdin := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// readPassword(..., confirm=true) reads the password once and confirmation once on non-TTY stdin.
+	_, _ = w.WriteString(pass + "\n" + pass + "\n")
+	_ = w.Close()
+	os.Stdin = r
+	origReader := stdinLines
+	stdinLines = bufio.NewReader(r)
+	defer func() {
+		os.Stdin = origStdin
+		stdinLines = origReader
+		_ = r.Close()
+	}()
+
+	cmd := setupCmd()
+	cmd.SilenceUsage, cmd.SilenceErrors = true, true
+	cmd.SetArgs([]string{"--new", "--aigate=false", "--server", backendURL, "--email", email, "--no-daemon", "--no-app"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("setup --new --aigate=false failed: %v", err)
+	}
+	if authCalls != 0 {
+		t.Fatalf("--new --aigate=false must not trigger AIGate, got %d calls", authCalls)
+	}
+	cfg, err := client.LoadConfig(home)
+	if err != nil || cfg.Email != email {
+		t.Fatalf("LoadConfig = (%+v, %v), want %q", cfg, err, email)
+	}
+}
+
+func TestSetupInviteSkipsAutoAIGateAndRejectsExplicitAIGate(t *testing.T) {
+	isolateSetupEnv(t)
+	t.Setenv("HEARTH_NO_BROWSER", "1")
+	t.Setenv("HEARTH_PASSWORD", "")
+
+	backendURL, cleanup := newMockEACAndServer(t, "invite")
+	defer cleanup()
+
+	var authCalls int
+	prevHandler := client.AIGateAuthURLHandler
+	defer func() { client.AIGateAuthURLHandler = prevHandler }()
+	client.AIGateAuthURLHandler = func(_ string) {
+		authCalls++
+	}
+
+	// Explicit --aigate + --invite is rejected with an actionable message.
+	cmdExplicit := setupCmd()
+	cmdExplicit.SilenceUsage, cmdExplicit.SilenceErrors = true, true
+	cmdExplicit.SetArgs([]string{"--aigate", "--invite", "inv-test", "--server", backendURL, "--no-daemon", "--no-app"})
+	if err := cmdExplicit.Execute(); err == nil || !strings.Contains(err.Error(), "--invite cannot be combined with --aigate") {
+		t.Fatalf("expected --aigate + --invite error, got: %v", err)
+	}
+	if authCalls != 0 {
+		t.Fatalf("expected 0 AIGate calls for --aigate + --invite, got %d", authCalls)
+	}
+
+	// Implicit --invite (without --aigate) bypasses auto-AIGate and runs password+invite registration.
+	origStdin := os.Stdin
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = w.WriteString("invite-pw-123\ninvite-pw-123\n")
+	_ = w.Close()
+	os.Stdin = r
+	origReader := stdinLines
+	stdinLines = bufio.NewReader(r)
+	defer func() {
+		os.Stdin = origStdin
+		stdinLines = origReader
+		_ = r.Close()
+	}()
+
+	cmdInvite := setupCmd()
+	cmdInvite.SilenceUsage, cmdInvite.SilenceErrors = true, true
+	cmdInvite.SetArgs([]string{"--invite", "inv-nonexistent", "--email", "invited@example.com", "--server", backendURL, "--no-daemon", "--no-app"})
+	err = cmdInvite.Execute()
+	if authCalls != 0 {
+		t.Fatalf("--invite without --aigate must not auto-trigger AIGate, got %d calls", authCalls)
+	}
+	if err == nil {
+		t.Fatal("expected invalid invite code to fail password registration")
+	}
+}
