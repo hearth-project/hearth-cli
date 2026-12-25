@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.3.6 — 2026-12-25
+
+### Onboarding & AIGate / EAC QR Login
+
+- **Auto-enable Ruliu / EAC QR login on `hearth setup --new`**: `hearth setup --new` (including `install.sh ... sh --new`) now automatically detects direct EAC OAuth2 servers and starts passwordless Ruliu / EAC QR login before any email or master-password prompt, auto-creating a brand-new account on scan regardless of password registration mode (`open`, `invite`, or `closed`). Explicit `--aigate=false`, `--invite`, `--token`, `HEARTH_PASSWORD`, and matching saved logins keep their existing flows, and combining `--aigate` with `--invite` returns an actionable error.
+- **Hide `--new` on EAC-enabled landing pages & align onboarding guidance**: Removed the misleading `--new` password-registration command from `GET /` (both ZH and EN) when `aigate_oauth` is enabled, clarifying that new and existing users simply run the bare install command to sign in and auto-register via QR scan, while keeping `--new` on plain password-only servers. Updated server startup logs, `/onboard/SKILL.md`, `skills/hearth/SKILL.md`, installation guides, and regenerated `docs/cli.md`.
+
 ## 0.3.5 — 2026-12-24
 
 ### macOS Menu Bar App
