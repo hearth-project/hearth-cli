@@ -693,11 +693,10 @@ func (cs *builtinConnState) handleSession(newChan ssh.NewChannel) {
 				ws := clampWinsize(p.Rows, p.Cols, p.Width, p.Height)
 				mu.Lock()
 				ptyWin = ws
-				f := ptmx
-				mu.Unlock()
-				if f != nil {
-					_ = pty.Setsize(f, &ws)
+				if ptmx != nil {
+					_ = pty.Setsize(ptmx, &ws)
 				}
+				mu.Unlock()
 				if req.WantReply {
 					_ = req.Reply(true, nil)
 				}
@@ -964,26 +963,38 @@ func (cs *builtinConnState) startCommandSession(
 				waitDone <- cmd.Wait()
 			}()
 
+			closePTMX := func() {
+				mu.Lock()
+				f := *ptmxRef
+				*ptmxRef = nil
+				if f != nil {
+					_ = f.Close()
+				}
+				mu.Unlock()
+			}
+
 			var waitErr error
 			select {
 			case waitErr = <-waitDone:
 			case <-cs.done:
 				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGHUP)
-				_ = ptmx.Close()
+				closePTMX()
 				waitErr = <-waitDone
 			}
+
+			mu.Lock()
+			*activeCmdRef = nil
+			*activePGIDRef = 0
+			mu.Unlock()
 
 			// Allow trailing PTY output buffered in kernel to flush before closing ptmx.
 			select {
 			case <-outDone:
 			case <-time.After(200 * time.Millisecond):
-				_ = ptmx.Close()
+				closePTMX()
 				<-outDone
 			}
-			mu.Lock()
-			*ptmxRef = nil
-			mu.Unlock()
-			_ = ptmx.Close()
+			closePTMX()
 
 			sendExitStatus(ch, waitErr)
 		}()
@@ -1063,6 +1074,9 @@ func (cs *builtinConnState) startCommandSession(
 		// os/exec requires draining stdout/stderr pipes before calling cmd.Wait.
 		outWG.Wait()
 		waitErr := cmd.Wait()
+		mu.Lock()
+		*activeCmdRef = nil
+		mu.Unlock()
 		sendExitStatus(ch, waitErr)
 	}()
 }
