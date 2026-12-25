@@ -31,9 +31,9 @@ table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding
 <p>{{.T.InstallHint}}</p>
 {{if .AIGateOAuth}}<p class="muted">{{.T.AIGateHint}}</p>{{end}}
 <pre class="install-command">{{.Cmd}}</pre>
-<p>{{.T.NewUser}}</p>
+{{if not .AIGateOAuth}}<p>{{.T.NewUser}}</p>
 <pre class="install-command">{{.CmdNew}}</pre>
-<p>{{.T.InstallOnly}}</p>
+{{end}}<p>{{.T.InstallOnly}}</p>
 <pre class="install-command">{{.CmdOnly}}</pre>
 <p class="muted">{{.T.Registration}}: <code>{{.Registration}}</code>{{if .PinnedInstall}} · {{.T.Pin}}{{end}}</p>
 <h2>{{.T.Then}}</h2>
@@ -94,7 +94,7 @@ var landingTexts = map[string]landingText{
 		OneTimeTitle: "已有登录 Hearth 的机器？推荐免密一键接入：",
 		OneTimeBody:  "在已登录的 Mac 上打开 Hearth 菜单栏点击「+ 复制接入命令」，或在任意已登录机器终端运行 hearth machine install-command 获取一次性免密接入命令（30 分钟内有效一次，无需输入密码也无需扫码）。",
 		InstallHint:  "首次在新机器安装时可在终端执行以下命令。脚本按系统和架构选择安装包、校验 SHA-256、安装到 ~/.local/bin、写入 PATH、给本机的 Codex / Claude Code / AGY / Comate 装上 hearth skill，然后登录并启动后台同步（默认自动更新）：",
-		AIGateHint:   "本服务器已开启如流 / EAC 扫码登录：直接执行下方命令会自动进入如流扫码登录，无需主密码。",
+		AIGateHint:   "本服务器已开启如流 / EAC 扫码登录：新用户与已有账号均直接执行下方命令即可通过如流 / EAC 扫码登录并自动注册账号，无需输入邮箱或主密码。",
 		Then:         "然后：跨机器使用 Skills 与远程控制",
 		ThenHint:     "安装结束时会打印这台机器的名字。在任意一台已登录 Hearth 的机器上，直接让你的 agent（Codex / Claude Code / AGY / Comate）通过 Hearth MCP 管理多台机器，或在终端使用 hearth ssh / hearth exec / hearth cp 操作这台机器。",
 		ThenSay:      "查看在线机器并在 <机器名> 上检查环境",
@@ -120,7 +120,7 @@ var landingTexts = map[string]landingText{
 		OneTimeTitle: "Already signed in on another machine? Use a passwordless one-time command:",
 		OneTimeBody:  "Open the Hearth macOS app and click '+ 复制接入命令', or run hearth machine install-command on any logged-in machine (valid once for 30 minutes; skips both password and QR login).",
 		InstallHint:  "For first-time setup on a new machine, run in a terminal. The script picks the build for your OS and CPU, checks its SHA-256, installs it to ~/.local/bin, adds it to PATH, installs the hearth skill for Codex / Claude Code / AGY / Comate on this machine, then logs in and starts background sync with automatic updates enabled by default:",
-		AIGateHint:   "Ruliu / EAC QR login is enabled on this server: running the command below automatically enters QR login with no master password needed.",
+		AIGateHint:   "Ruliu / EAC QR login is enabled on this server: new and existing users simply run the command below directly to sign in and auto-register via QR scan (no email or master password needed).",
 		Then:         "Then: use shared skills and remote control",
 		ThenHint:     "The installer ends with this machine's name. On any other machine with Hearth, ask your agent (Codex / Claude Code / AGY / Comate) via the Hearth MCP server to manage your machines, or use hearth ssh / hearth exec / hearth cp directly from the terminal.",
 		ThenSay:      "list my online machines and check <machine>",

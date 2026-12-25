@@ -53,19 +53,20 @@ func setupCmd() *cobra.Command {
 			}
 			// A copied one-time command names its account. Never guess it from the
 			// shared directory if that part of the command is missing.
-			if !cmd.Flags().Changed("aigate") && (create || invite != "" || installToken != "") {
-				aigate = false // Explicit registration and one-time provisioning have their own bootstrap flows.
+			if !cmd.Flags().Changed("aigate") && (invite != "" || installToken != "") {
+				aigate = false // Explicit invite registration and one-time provisioning have their own bootstrap flows.
 			}
-			// On servers with EAC/Ruliu OAuth2 enabled, default bare `hearth setup`
-			// (no --token, no --new/--invite, no HEARTH_PASSWORD, no matching saved login)
-			// to passwordless AIGate QR login unless the user explicitly passed --aigate=false.
+			// On servers with EAC/Ruliu OAuth2 enabled, default `hearth setup`
+			// (including `--new`, when no --token, no --invite, no HEARTH_PASSWORD,
+			// and no matching saved login) to passwordless AIGate QR login unless
+			// the user explicitly passed --aigate=false.
 			var serverInfo client.ServerInfo
 			var serverInfoLoaded bool
 			hasMatchingSavedLogin := err == nil && !switchLogin && sameServer(cfg.Server, server) &&
 				(email == "" || strings.EqualFold(cfg.Email, email))
 			otherLockedLogin := err == nil && !switchLogin && !sameServer(cfg.Server, server) &&
 				!(implicitHome && home == client.DefaultHome())
-			if !aigate && !cmd.Flags().Changed("aigate") && installToken == "" && !create && invite == "" &&
+			if !aigate && !cmd.Flags().Changed("aigate") && installToken == "" && invite == "" &&
 				os.Getenv("HEARTH_PASSWORD") == "" && !hasMatchingSavedLogin && !otherLockedLogin {
 				if prepErr := prepareServer(server, caCert, insecure); prepErr != nil {
 					return prepErr
@@ -79,8 +80,8 @@ func setupCmd() *cobra.Command {
 			}
 			var scan *client.AIGateScan
 			if aigate {
-				if create || invite != "" {
-					return errors.New("register the Hearth account before linking AIGate")
+				if invite != "" {
+					return errors.New("--invite cannot be combined with --aigate; AIGate auto-creates accounts on scan (pass --aigate=false to register with an invite code and master password)")
 				}
 				if prepErr := prepareServer(server, caCert, insecure); prepErr != nil {
 					return prepErr
@@ -329,7 +330,7 @@ func setupCmd() *cobra.Command {
 				if device == "" {
 					device, _ = os.Hostname()
 				}
-				if create || invite != "" {
+				if scan == nil && (create || invite != "") {
 					switch mode := client.Registration(home, server); {
 					case mode == "closed":
 						return failStage(client.SetupStageLogin, fmt.Errorf("%s does not accept new accounts; ask its admin", server))
@@ -674,7 +675,7 @@ func setupCmd() *cobra.Command {
 	c.Flags().StringVar(&email, "email", "", "account email (default: this machine's local identity, as hearth login)")
 	c.Flags().StringVar(&device, "device", "", "device name (default: hostname)")
 	c.Flags().StringVar(&caCert, "ca-cert", "", "PEM certificate to trust for a self-signed server")
-	c.Flags().BoolVar(&create, "new", false, "create the account first (first machine only; servers in invite mode also need --invite)")
+	c.Flags().BoolVar(&create, "new", false, "create the account first (first machine only; on EAC/Ruliu servers bare setup auto-creates accounts on QR scan; password-only servers in invite mode also need --invite)")
 	c.Flags().BoolVar(&switchLogin, "switch", false, "replace an existing login to another account or server")
 	c.Flags().StringVar(&invite, "invite", "", "invite code: create the account first (first machine only)")
 	c.Flags().StringVar(&installToken, "token", "", "one-time install token from an install command (the Hearth app, hearth machine install-command): log in without the password (works once, 30 minutes) [$HEARTH_INSTALL_TOKEN]")

@@ -22,7 +22,7 @@ setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh
 setup=$(curl -fsSL --connect-timeout 10 -m 60 https://<server>/install.sh) && sh -c "${setup:?empty Hearth installer}" sh --install-only
 ```
 
-服务器注册方式可用 `curl -fsS https://<server>/v1/info` 查看：`open`（任何能访问服务器的人可注册）、`invite`（需要邀请码）、`closed`（不接受新账号）。
+服务器注册方式可用 `curl -fsS https://<server>/v1/info` 查看：`open`（任何能访问服务器的人可注册）、`invite`（需要邀请码）、`closed`（不接受新账号）。如果服务器开启了如流 / EAC 扫码登录（`aigate_oauth: true`），新用户与已有账号均直接运行第一条不带参数的命令即可扫码登录并自动注册，无需加 `--new`，也无需输入邮箱或主密码。
 
 ### 一次性安装命令（新机器上不用输密码）
 

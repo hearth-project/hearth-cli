@@ -145,9 +145,14 @@ func serverCmd() *cobra.Command {
 			}()
 			if cmdline := srv.InstallCommand(); cmdline != "" {
 				log.Printf("client builds: %s", strings.Join(srv.DistPlatforms(), ", "))
-				first := map[string]string{server.RegistrationOpen: "nothing to add, setup creates the account",
-					server.RegistrationInvite: "append -s -- --invite <code> to sh (hearth server invite) to create the account",
-					server.RegistrationClosed: "registration is closed: only existing accounts"}[cfg.Registration]
+				var first string
+				if cfg.AIGateAppKey != "" && cfg.AIGateSecretKey != "" {
+					first = "nothing to add — run directly to sign in and auto-register via Ruliu/EAC QR scan (no --new, email, or password needed)"
+				} else {
+					first = map[string]string{server.RegistrationOpen: "nothing to add, setup creates the account",
+						server.RegistrationInvite: "append -s -- --invite <code> to sh (hearth server invite) to create the account",
+						server.RegistrationClosed: "registration is closed: only existing accounts"}[cfg.Registration]
+				}
 				log.Printf("new machines can join with:\n  %s\n  (first machine of a new user: %s)", cmdline, first)
 			}
 			ln, err := net.Listen("tcp", addr)

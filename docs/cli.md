@@ -200,7 +200,7 @@ Flags:
       --full[=true|false]          sync library, skills, team sources and managed credentials now instead of lightweight on-demand setup
       --insecure[=true|false]      allow plain HTTP to a non-loopback server
       --invite string              invite code: create the account first (first machine only)
-      --new[=true|false]           create the account first (first machine only; servers in invite mode also need --invite)
+      --new[=true|false]           create the account first (first machine only; on EAC/Ruliu servers bare setup auto-creates accounts on QR scan; password-only servers in invite mode also need --invite)
       --no-app[=true|false]        on a Mac, do not install the menu bar app [$HEARTH_NO_APP=1]
       --no-daemon[=true|false]     do not start background sync
       --no-import[=true|false]     with --full, do not auto-import this machine's skills and agents into the library
