@@ -2,6 +2,23 @@
 
 ## Unreleased
 
+## 0.3.7 — 2026-12-26
+
+### Built-in SSH Server Fallback & Remote Readiness
+
+- **Automatic built-in pure-Go SSH server fallback (`hearth _sshd`)**: Linux containers and minimal hosts without `/usr/sbin/sshd` (`openssh-server`) now automatically launch a detached pure-Go SSH server fallback (powered by `golang.org/x/crypto/ssh`, `github.com/creack/pty`, and `github.com/pkg/sftp`) with zero `apt-get`, zero root privileges, and zero OS package mutation. Supports public-key authentication with dynamic `authorized_keys` reload, OpenSSH `expiry-time`, `PermitUserEnvironment` (`HEARTH_USER`, `HEARTH_HOME`), `exec`, login `shell`, interactive PTY + `window-change` + signals, detached background job survival (`hearth ssh job`), `ForwardAgent`, local and reverse port forwarding (`direct-tcpip` / `tcpip-forward`), `keepalive@openssh.com`, SFTP subsystem (enabling modern `scp` and `sftp`), permissive `$HOME` `authorized_keys` fallback, and relay-only `127.0.0.1` loopback fallback. Hosts with system OpenSSH `sshd` keep using it by default (`[ssh] backend = "auto" | "openssh" | "builtin"`), and `hearth ssh status` clearly reports `(built-in sshd pid ...)`.
+- **Accurate SSH health & readiness reporting across CLI, MCP, server, and macOS app**:
+  - `hearth status` now emits an actionable SSH next step when SSH is enabled but `sshd` is not running instead of printing `all set`.
+  - MCP `list_machines` now surfaces `ssh:down (<detail>)` when inbound SSH fails rather than reporting a misleading `ssh:off`.
+  - `hearth machine wait` (`GET /v1/machines/wait`) now requires an active SSH endpoint (`port > 0`) or `health.ssh.answers == true` before marking a worker SSH-ready, preventing false-ready results when the relay is connected without a listening SSH server.
+  - macOS `Hearth.app` now surfaces `ssh_down` problems with their detail text inside the `356pt` popover drawer and hides `"复制 SSH 命令"` while SSH is down.
+
+### Container Home Resolution & Workspace Safety
+
+- **Keep single-user container setups in `~/.hearth` by default**: `hearth setup` inside single-user containers (including `root` in Docker/Kubernetes) no longer forces logins out of `~/.hearth` into a nested workspace directory unless multi-user sharing is detected or `--shared` / `--workspace` is explicitly passed.
+- **Automatic exclusive-workspace & `HEARTH_USER` home fallback**: Commands run from `$HOME` or outside a workspace now automatically resolve a sole exclusive (or `HEARTH_USER`-matched) local workspace login when `~/.hearth` is unlogged, while multi-user shared workspaces (`--shared` or `users/` layout) stay strictly isolated.
+- **Preserve explicit `HEARTH_HOME` in `hearth mcp`**: `hearth mcp` now respects explicit `HEARTH_HOME` instead of overwriting it from the current working directory.
+
 ## 0.3.6 — 2026-12-25
 
 ### Onboarding & AIGate / EAC QR Login
