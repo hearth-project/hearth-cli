@@ -941,12 +941,16 @@ func (s *Server) findReadyMachine(uid int64, tag, alias string) (*api.MachineWai
 
 		sshEp := extractWorkerSSHEndpoint(machine)
 		relayed := s.relayConnected(d.ID)
+		sshAnswers := false
+		if hs, ok := health["ssh"].(map[string]any); ok {
+			sshAnswers, _ = hs["answers"].(bool)
+		}
 		scope := d.Scope
 		if scope == "" {
 			scope = api.ScopeFull
 		}
 		if scope == api.ScopeWorker {
-			if (sshEp == nil || sshEp.Port <= 0) && !relayed {
+			if (sshEp == nil || sshEp.Port <= 0) && !sshAnswers {
 				continue
 			}
 		}

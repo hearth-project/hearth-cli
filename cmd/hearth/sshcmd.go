@@ -282,15 +282,19 @@ func unreachableHint(e *client.Engine, ep client.SSHEndpoint) string {
 }
 
 func printSSHStatus(st client.SSHStatus) {
+	kind := "sshd"
+	if st.Builtin {
+		kind = "built-in sshd"
+	}
 	switch {
 	case !st.On:
 		fmt.Println("ssh: off on this machine (hearth ssh enable)")
 	case st.Running && st.External:
 		fmt.Printf("ssh: accepting %d key(s) of your devices at %s:%d (an sshd started outside Hearth; keys in ~/.ssh/authorized_keys)\n", st.Keys, st.Address, st.Port)
 	case st.Running && st.Shared:
-		fmt.Printf("ssh: accepting %d key(s) of your devices at %s:%d (sshd pid %d, one for everyone using Hearth on this account)\n", st.Keys, st.Address, st.Port, st.PID)
+		fmt.Printf("ssh: accepting %d key(s) of your devices at %s:%d (%s pid %d, one for everyone using Hearth on this account)\n", st.Keys, st.Address, st.Port, kind, st.PID)
 	case st.Running:
-		fmt.Printf("ssh: accepting %d key(s) of your devices at %s:%d (sshd pid %d)\n", st.Keys, st.Address, st.Port, st.PID)
+		fmt.Printf("ssh: accepting %d key(s) of your devices at %s:%d (%s pid %d)\n", st.Keys, st.Address, st.Port, kind, st.PID)
 	default:
 		msg := "not running yet (the daemon starts it within a minute)"
 		if st.Err != "" {

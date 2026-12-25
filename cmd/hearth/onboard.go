@@ -286,6 +286,13 @@ func collectOnboard() (st onboardStatus) {
 	if !st.DaemonRunning {
 		add(nextStep{ID: "daemon", Why: "background sync is not running", Command: "hearth daemon start"})
 	}
+	if ss := client.SSHServerStatus(home); ss.On && !ss.Running {
+		why := "inbound SSH is enabled on this machine but sshd is not running"
+		if ss.Err != "" {
+			why += ": " + ss.Err
+		}
+		add(nextStep{ID: "ssh", Why: why, Command: "hearth ssh status"})
+	}
 	// Machines this one can SSH to but that the user's apps do not list.
 	if missing := sshConfigMissing(e); len(missing) > 0 {
 		add(nextStep{ID: "ssh-config", Why: fmt.Sprintf("%d of your machines are not in ~/.ssh/config for ssh / VS Code / Cursor (%s)", len(missing), joinMax(missing, 3)),

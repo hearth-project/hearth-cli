@@ -44,7 +44,7 @@ struct MachineRow: View {
                         Button("在控制台查看详情", action: openInConsole)
                     }
                     Button(detailAction, action: toggle)
-                    if !m.isThis && m.online {
+                    if !m.isThis && m.online && m.ssh != "down" {
                         Divider()
                         Button("复制 SSH 命令", action: copySSH)
                     }
@@ -215,7 +215,7 @@ struct MachineRow: View {
         .accessibilityValue(open ? "已展开" : "已收起")
         .accessibilityHint(open ? "收起机器详情" : "展开机器详情")
         .accessibilityAction(named: Text("复制机器名"), copyName)
-        .modifier(RemoteCopySSHAccessibilityAction(enabled: !m.isThis && m.online, copySSH: copySSH))
+        .modifier(RemoteCopySSHAccessibilityAction(enabled: !m.isThis && m.online && m.ssh != "down", copySSH: copySSH))
         .help(rowHelpText)
         .overlay(alignment: compact ? .topTrailing : .trailing) {
             hoverQuickActions
@@ -404,11 +404,8 @@ struct MachineRow: View {
     }
 
     private var sortedProblems: [Problem] {
-        let filtered = m.problems.filter {
-            !(m.online && m.ssh == "down" && m.ssh_route == nil && $0.code == "ssh_down")
-        }
-        let errors = filtered.filter { $0.level == "error" }
-        let others = filtered.filter { $0.level != "error" }
+        let errors = m.problems.filter { $0.level == "error" }
+        let others = m.problems.filter { $0.level != "error" }
         return errors + others
     }
 
@@ -476,7 +473,7 @@ struct MachineRow: View {
     private var compactDetail: some View {
         let problems = sortedProblems
         let toolsSummary = compactToolsText
-        let canCopySSH = !m.isThis && m.online
+        let canCopySSH = !m.isThis && m.online && m.ssh != "down"
         return VStack(alignment: .leading, spacing: 8) {
             // 1) Agent-first top action strip
             HStack(spacing: 6) {

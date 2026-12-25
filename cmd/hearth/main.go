@@ -33,6 +33,14 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) >= 2 && os.Args[1] == "_sshd" {
+		client.Version = version
+		if err := runSSHDBuiltinCmd(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	client.Version = version
 	if err := rootCommand().Execute(); err != nil {
 		var ec *exitCodeError

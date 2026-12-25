@@ -48,6 +48,8 @@ type sshState struct {
 	Port      int      `json:"port,omitempty"`
 	PID       int      `json:"pid,omitempty"`
 	External  bool     `json:"external,omitempty"` // an sshd Hearth did not start (left running when SSH is turned off)
+	Builtin   bool     `json:"builtin,omitempty"`  // Hearth's built-in pure-Go SSH server (`hearth _sshd`)
+	AuthPath  string   `json:"auth_path,omitempty"`
 	HostKey   string   `json:"host_key,omitempty"`
 	Shared    bool     `json:"shared,omitempty"` // Hearth's own sshd for a workspace on a shared account
 	Joint     bool     `json:"joint,omitempty"`  // the account's one shared sshd (sshd_shared.go), not this person's own
@@ -85,16 +87,60 @@ func SSHOn(home string) bool {
 	return runtime.GOOS == "linux"
 }
 
+// SSHBackend reports the configured [ssh] backend ("auto", "openssh", or "builtin").
+func SSHBackend(home string) string {
+	c, err := UserConfig(home)
+	if err == nil && c.SSH != nil {
+		switch strings.ToLower(strings.TrimSpace(c.SSH.Backend)) {
+		case "openssh", "builtin", "auto":
+			return strings.ToLower(strings.TrimSpace(c.SSH.Backend))
+		}
+	}
+	return "auto"
+}
+
+// Test hooks for system sshd discovery and built-in `_sshd` binary path.
+var (
+	lookSystemSSHD = findSystemSSHD
+	builtinSSHDExe = os.Executable
+)
+
+func findSystemSSHD() (string, bool) {
+	if bin, err := exec.LookPath("sshd"); err == nil {
+		return bin, true
+	}
+	if _, err := os.Stat("/usr/sbin/sshd"); err == nil {
+		return "/usr/sbin/sshd", true
+	}
+	return "", false
+}
+
+func wantBuiltinSSHD(home string) bool {
+	switch SSHBackend(home) {
+	case "builtin":
+		return true
+	case "openssh":
+		return false
+	default:
+		_, ok := lookSystemSSHD()
+		return !ok
+	}
+}
+
 // keyExpiry is the expiry-time option for accepted device keys: today
 // plus [ssh] key_days (default 7), day granularity so the file changes
 // once a day; "" when off or this sshd is older than OpenSSH 8.2 (it
 // would reject the option and with it the key).
 func keyExpiry(home string, now time.Time) string {
+	return keyExpiryFor(home, now, false)
+}
+
+func keyExpiryFor(home string, now time.Time, builtin bool) string {
 	days := 7
 	if c, err := UserConfig(home); err == nil && c.SSH != nil && c.SSH.KeyDays != nil {
 		days = *c.SSH.KeyDays
 	}
-	if days <= 0 || !sshdSupportsExpiry() {
+	if days <= 0 || (!builtin && !sshdSupportsExpiry()) {
 		return ""
 	}
 	return now.AddDate(0, 0, days).Format("20060102")
@@ -324,6 +370,7 @@ type SSHStatus struct {
 	On       bool
 	Running  bool
 	External bool // an sshd started outside Hearth (e.g. by hand), used as it is
+	Builtin  bool // Hearth's built-in pure-Go SSH server (`hearth _sshd`)
 	Address  string
 	Port     int
 	PID      int
@@ -335,10 +382,10 @@ type SSHStatus struct {
 // SSHServerStatus reports this machine's sshd without changing it.
 func SSHServerStatus(home string) SSHStatus {
 	s := loadSSHState(home)
-	st := SSHStatus{On: SSHOn(home), Address: s.Address, Port: s.Port, PID: s.PID, External: s.External, Err: s.LastErr}
+	st := SSHStatus{On: SSHOn(home), Address: s.Address, Port: s.Port, PID: s.PID, External: s.External, Builtin: s.Builtin, Err: s.LastErr}
 	if s.Joint {
 		sh, ok := sharedSSHDRunning()
-		st.Running, st.PID, st.Shared = ok && sh.Port == s.Port, sh.PID, true
+		st.Running, st.PID, st.Shared, st.Builtin = ok && sh.Port == s.Port, sh.PID, true, sh.Builtin
 		st.Keys = sharedKeysOf(homeOwner(home))
 		return st
 	}
@@ -348,6 +395,19 @@ func SSHServerStatus(home string) SSHStatus {
 	if p, err := authorizedKeysPath(); err == nil {
 		if b, err := os.ReadFile(p); err == nil {
 			st.Keys = len(managedKeys(string(b), homeOwner(home)))
+		}
+	}
+	if st.Keys == 0 && s.AuthPath != "" {
+		if b, err := os.ReadFile(s.AuthPath); err == nil {
+			if k := len(managedKeys(string(b), homeOwner(home))); k > 0 {
+				st.Keys = k
+			} else {
+				for _, l := range strings.Split(string(b), "\n") {
+					if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+						st.Keys++
+					}
+				}
+			}
 		}
 	}
 	return st
@@ -373,7 +433,10 @@ func StopSSHD(home string) error {
 			}
 		}
 	}
-	s.PID, s.External, s.Port, s.Joint = 0, false, 0, false
+	if s.AuthPath != "" && strings.HasPrefix(s.AuthPath, sshDir(home)+string(filepath.Separator)) {
+		_ = os.Remove(s.AuthPath)
+	}
+	s.PID, s.External, s.Builtin, s.Port, s.Joint, s.AuthPath = 0, false, false, 0, false, ""
 	_ = os.Remove(workerEndpointPath(home))
 	if cfg, err := readConfig(home); err == nil && cfg.IsWorker() {
 		s.Endpoint = ""
@@ -423,10 +486,22 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 	if err != nil {
 		return fail(err)
 	}
-	lines := keyLines(keys, keyExpiry(home, time.Now()))
+	useBuiltin := wantBuiltinSSHD(home)
+	lines := keyLines(keys, keyExpiryFor(home, time.Now(), useBuiltin))
 	authPath, err := authorizedKeysPath()
+	fallbackAuth := false
 	if err != nil {
-		return fail(err)
+		if !useBuiltin {
+			return fail(err)
+		}
+		// Containers with permissive $HOME (e.g. 0777 /root) fail OpenSSH's
+		// strictOK check; Hearth's built-in SSH server keeps a mode-0600 copy
+		// inside mode-0700 $HEARTH_HOME/ssh instead.
+		authPath = filepath.Join(sshDir(home), "authorized_keys")
+		if mkErr := os.MkdirAll(filepath.Dir(authPath), 0o700); mkErr != nil {
+			return fail(mkErr)
+		}
+		fallbackAuth = true
 	}
 	cur, _ := os.ReadFile(authPath)
 	if out := setManagedKeys(string(cur), e.Cfg.Email, lines, []string{deviceKeyLine(home)}); out != string(cur) {
@@ -435,6 +510,11 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 		}
 	}
 	addrs := SSHAddresses(home, e.Cfg.Server)
+	if len(addrs) == 0 && RelayOn(home) {
+		// Relay-only container with no non-loopback IPv4: bind loopback so the
+		// local relay agent can still bridge inbound SSH connections.
+		addrs = []string{"127.0.0.1"}
+	}
 	if len(addrs) == 0 {
 		return fail(errors.New("no IPv4 address to listen on; set [ssh] address in config.toml"))
 	}
@@ -456,11 +536,16 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 			setEnv += " HEARTH_HOME=" + home
 		}
 	}
+	if fallbackAuth {
+		s.AuthPath = sshdAuth
+	} else {
+		s.AuthPath = ""
+	}
 	hostKey := s.HostKey
-	if shared && sshdUserEnvPatterns() {
+	if shared && (useBuiltin || sshdUserEnvPatterns()) {
 		// One sshd for everyone on this account who uses a workspace: each
 		// person's keys carry their HEARTH_USER / HEARTH_HOME.
-		if hostKey, err = e.joinSharedSSHD(&s, lines, addrs); err != nil {
+		if hostKey, err = e.joinSharedSSHD(&s, lines, addrs, useBuiltin); err != nil {
 			return fail(err)
 		}
 	} else {
@@ -470,8 +555,8 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 			s.Joint, s.Port = false, 0
 		}
 		want := sshPortWanted(home)
-		ours := !s.External && alive(s.PID) && s.Flags == sshdFlags && s.Shared == shared && slices.Equal(s.addrs(), addrs) && s.Port >= want && s.Port < want+20 && listening(addr, s.Port)
-		adopted := !shared && s.External && s.Address == addr && s.Port == want && listening(addr, s.Port)
+		ours := !s.External && alive(s.PID) && s.Flags == sshdFlags && s.Shared == shared && s.Builtin == useBuiltin && slices.Equal(s.addrs(), addrs) && s.Port >= want && s.Port < want+20 && listening(addr, s.Port)
+		adopted := !shared && !useBuiltin && s.External && s.Address == addr && s.Port == want && listening(addr, s.Port)
 		if !ours && !adopted {
 			hostKey = ""
 			if alive(s.PID) && !s.External {
@@ -480,10 +565,11 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 					time.Sleep(100 * time.Millisecond) // not taken for an sshd started by hand
 				}
 			}
-			s.PID, s.External, s.Port = 0, false, 0
-			if hk, err := probeHostKey(addr, want); err == nil && !shared {
+			s.PID, s.External, s.Builtin, s.Port = 0, false, false, 0
+			adoptAllowed := !shared && SSHBackend(home) != "builtin"
+			if hk, err := probeHostKey(addr, want); err == nil && adoptAllowed {
 				// An sshd is already there (started by hand): use it.
-				s.External, s.Address, s.Addresses, s.Port, hostKey = true, addr, nil, want, hk
+				s.External, s.Builtin, s.Address, s.Addresses, s.Port, hostKey = true, false, addr, nil, want, hk
 			} else {
 				port := 0
 				for p := want; p < want+20; p++ {
@@ -495,15 +581,26 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 				if port == 0 {
 					return fail(fmt.Errorf("no free port from %d on %s", want, strings.Join(addrs, ", ")))
 				}
-				var extra []string
-				if setEnv != "" {
-					extra = []string{"-o", "SetEnv=" + setEnv} // whose sessions these are (shared accounts)
+				var pid int
+				var startedBuiltin bool
+				if useBuiltin {
+					var envList []string
+					if setEnv != "" {
+						envList = []string{setEnv}
+					}
+					pid, err = startBuiltinSSHD(sshDir(home), sshdAuth, addrs, port, envList, nil)
+					startedBuiltin = true
+				} else {
+					var extra []string
+					if setEnv != "" {
+						extra = []string{"-o", "SetEnv=" + setEnv} // whose sessions these are (shared accounts)
+					}
+					pid, err = startSSHD(sshDir(home), sshdAuth, addrs, port, extra)
 				}
-				pid, err := startSSHD(sshDir(home), sshdAuth, addrs, port, extra)
 				if err != nil {
 					return fail(err)
 				}
-				s.PID, s.Address, s.Addresses, s.Port, s.Flags, s.Shared = pid, addr, addrs, port, sshdFlags, shared
+				s.PID, s.Address, s.Addresses, s.Port, s.Flags, s.Shared, s.Builtin = pid, addr, addrs, port, sshdFlags, shared, startedBuiltin
 			}
 		}
 		if s.External {
@@ -572,12 +669,9 @@ func (e *Engine) EnsureSSHD() (SSHStatus, error) {
 // manual setup: the system config and host keys when running as root,
 // else a config of its own with Hearth's host key.
 func startSSHD(dir, authPath string, addrs []string, port int, extra []string) (int, error) {
-	bin, err := exec.LookPath("sshd")
-	if err != nil {
-		if _, err2 := os.Stat("/usr/sbin/sshd"); err2 != nil {
-			return 0, errNoSSHD
-		}
-		bin = "/usr/sbin/sshd"
+	bin, ok := lookSystemSSHD()
+	if !ok {
+		return 0, errNoSSHD
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return 0, err
@@ -642,6 +736,81 @@ func startSSHD(dir, authPath string, addrs []string, port int, extra []string) (
 	}
 	_ = cmd.Process.Kill()
 	return 0, fmt.Errorf("sshd did not start: %s", tail)
+}
+
+// startBuiltinSSHD launches Hearth's detached pure-Go SSH server (`hearth _sshd`)
+// when system OpenSSH sshd is missing or [ssh] backend = "builtin".
+func startBuiltinSSHD(dir, authPath string, addrs []string, port int, setEnv, permitUserEnv []string) (int, error) {
+	exe, err := builtinSSHDExe()
+	if err != nil {
+		return 0, fmt.Errorf("resolve hearth executable for built-in sshd: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return 0, err
+	}
+	hk := filepath.Join(dir, "ssh_host_ed25519_key")
+	if _, err := ensureKey(hk, "hearth-host"); err != nil {
+		return 0, err
+	}
+	u, _ := user.Current()
+	username := ""
+	if u != nil {
+		username = u.Username
+	}
+	args := []string{
+		"_sshd",
+		"--host-key", hk,
+		"--authorized-keys", authPath,
+		"--pid-file", filepath.Join(dir, "sshd.pid"),
+	}
+	if username != "" {
+		args = append(args, "--user", username)
+	}
+	for _, a := range addrs {
+		args = append(args, "--listen", net.JoinHostPort(a, strconv.Itoa(port)))
+	}
+	for _, kv := range setEnv {
+		if strings.TrimSpace(kv) != "" {
+			args = append(args, "--set-env", kv)
+		}
+	}
+	for _, k := range permitUserEnv {
+		if strings.TrimSpace(k) != "" {
+			args = append(args, "--permit-user-env", k)
+		}
+	}
+
+	logPath := filepath.Join(dir, "sshd.log")
+	if fi, err := os.Stat(logPath); err == nil && fi.Size() > 5<<20 {
+		_ = os.Remove(logPath)
+	}
+	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return 0, err
+	}
+	defer logf.Close()
+
+	cmd := exec.Command(exe, args...)
+	cmd.Stdout, cmd.Stderr, cmd.Stdin = logf, logf, nil
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return 0, err
+	}
+	pid := cmd.Process.Pid
+	go cmd.Wait() // reap if it exits while we run
+	for i := 0; i < 30; i++ {
+		if listening(addrs[0], port) {
+			return pid, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	tail := ""
+	if b, err := os.ReadFile(logPath); err == nil {
+		lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+		tail = lines[len(lines)-1]
+	}
+	_ = cmd.Process.Kill()
+	return 0, fmt.Errorf("built-in sshd did not start: %s", tail)
 }
 
 // probeHostKey connects to an SSH server and returns its host key

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,7 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/client"
+	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/mcpserver"
 )
 
@@ -392,5 +396,127 @@ func TestParseForwardSpec(t *testing.T) {
 		if !tc.reverse && !strings.HasPrefix(disp, "local ") {
 			t.Errorf("local display = %q", disp)
 		}
+	}
+}
+
+func TestListMachinesSummarySurfacesSSHDown(t *testing.T) {
+	home := t.TempDir()
+	now := time.Now().Unix()
+	devices := []api.Device{
+		{ID: "self-id", Name: "macbook", Status: "active", Online: true, LastSeen: now},
+		{
+			ID:       "down-id",
+			Name:     "gpu-container",
+			Alias:    "gpu-a",
+			Status:   "active",
+			Online:   true,
+			LastSeen: now,
+			Env: map[string]any{
+				"status": "error",
+				"ssh": map[string]any{
+					"status": "down",
+					"detail": "no sshd on this machine",
+				},
+			},
+		},
+		{
+			ID:       "off-id",
+			Name:     "mac-mini",
+			Status:   "active",
+			Online:   true,
+			LastSeen: now,
+			Env: map[string]any{
+				"status": "ok",
+				"ssh": map[string]any{
+					"status": "off",
+				},
+			},
+		},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/devices":
+			_ = json.NewEncoder(w).Encode(devices)
+		case "/v1/relay/status":
+			_ = json.NewEncoder(w).Encode(map[string][]string{"devices": {}})
+		case "/v1/secrets":
+			_ = json.NewEncoder(w).Encode([]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	e := &client.Engine{
+		Home: home,
+		Cfg:  &client.Config{Server: srv.URL, Email: "alice@example.com", DeviceID: "self-id", DeviceName: "macbook"},
+		API:  client.NewAPI(srv.URL, "tok", srv.Client()),
+	}
+	out, err := listMachinesSummary(context.Background(), e, false, "")
+	if err != nil {
+		t.Fatalf("listMachinesSummary: %v", err)
+	}
+	if !strings.Contains(out, "ssh:down (no sshd on this machine)") {
+		t.Fatalf("expected ssh:down detail for broken container, got:\n%s", out)
+	}
+	if !strings.Contains(out, "mac-mini (mac-mini) | online | ssh:off") {
+		t.Fatalf("expected ssh:off for machine with SSH disabled, got:\n%s", out)
+	}
+}
+
+func TestCollectOnboardAddsSSHNextStepWhenSSHDNotRunning(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HEARTH_HOME", home)
+	t.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "1")
+	t.Setenv("HOME", t.TempDir())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			w.WriteHeader(http.StatusOK)
+		case "/v1/teams", "/v1/devices", "/v1/secrets":
+			_ = json.NewEncoder(w).Encode([]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if err := client.SaveConfig(home, &client.Config{
+		Server:     srv.URL,
+		Email:      "alice@example.com",
+		DeviceID:   "dev-1",
+		DeviceName: "container-1",
+		Token:      "tok",
+		Scope:      api.ScopeWorker,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	ucfg, _ := client.UserConfig(home)
+	ucfg.SSH = &library.SSHConfig{Enabled: &on}
+	if err := client.SaveUserConfig(home, ucfg); err != nil {
+		t.Fatal(err)
+	}
+	// Record an ssh state with a last_error and no running sshd.
+	if err := os.MkdirAll(filepath.Join(home, "ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "ssh", "state.json"), []byte(`{"last_error":"no sshd on this machine"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := collectOnboard()
+	foundSSH := false
+	for _, n := range st.Next {
+		if n.ID == "ssh" {
+			foundSSH = true
+			if !strings.Contains(n.Why, "no sshd on this machine") || n.Command != "hearth ssh status" {
+				t.Fatalf("unexpected ssh nextStep: %+v", n)
+			}
+		}
+	}
+	if !foundSSH {
+		t.Fatalf("expected ssh nextStep when SSHOn && !Running, got %+v", st.Next)
 	}
 }

@@ -174,7 +174,7 @@ struct MachineDetail: View {
 
                 if !machine.isThis {
                     OverflowMenuButton(accessibilityLabel: "更多机器操作", helpText: "更多机器操作", size: 28) {
-                        if machine.online {
+                        if machine.online && machine.ssh != "down" {
                             Button("复制 SSH 命令") { copy("ssh " + machine.host, message: "已复制 SSH 命令") }
                             Divider()
                         }

@@ -202,6 +202,14 @@ func listMachinesSummary(_ context.Context, e *client.Engine, onlineOnly bool, t
 			} else {
 				sshInfo = fmt.Sprintf("ssh:%s:%d", ep.Address, ep.Port)
 			}
+		} else if envSSH, ok := d.Env["ssh"].(map[string]any); ok {
+			if st, _ := envSSH["status"].(string); st == "down" {
+				if detail, _ := envSSH["detail"].(string); strings.TrimSpace(detail) != "" {
+					sshInfo = fmt.Sprintf("ssh:down (%s)", strings.TrimSpace(detail))
+				} else {
+					sshInfo = "ssh:down"
+				}
+			}
 		}
 		selfTag := ""
 		if isSelf {
