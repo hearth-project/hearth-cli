@@ -192,6 +192,57 @@ func TestIdentityScriptExclusiveFallbackAndSharedIsolation(t *testing.T) {
 		t.Fatalf("other HEARTH_USER hijacked: got %q", got)
 	}
 
+	// Inside a different initialized workspace (e.g. colleague's newly created workspace),
+	// exclusive fallback must not trap the shell with alice's HEARTH_HOME.
+	otherWS := t.TempDir()
+	if _, err := InitWorkspace(otherWS); err != nil {
+		t.Fatal(err)
+	}
+	runInDir := func(dir, hearthUser string) string {
+		t.Helper()
+		cmd := exec.Command("sh", "-c", `. "$1"; printf '%s|%s' "${HEARTH_HOME:-}" "${HEARTH_WORKSPACE:-}"`, "_", identityScript(home))
+		cmd.Dir = dir
+		cmd.Env = []string{
+			"PATH=" + os.Getenv("PATH"),
+			"HOME=" + homeRoot,
+			"PWD=" + dir,
+		}
+		if hearthUser != "" {
+			cmd.Env = append(cmd.Env, "HEARTH_USER="+hearthUser)
+		}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("sh failed: %v (%s)", err, string(out))
+		}
+		return string(out)
+	}
+	if got := runInDir(otherWS, ""); got != "|" {
+		t.Fatalf("exclusive identity.sh trapped another initialized workspace: got %q", got)
+	}
+	if got := runInDir(ws, ""); got != want {
+		t.Fatalf("exclusive identity.sh inside own workspace: got %q want %q", got, want)
+	}
+
+	// Explicit Shared=true in workspace.json tightens identity.sh to HEARTH_USER-only.
+	if err := SetWorkspaceShared(home, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RefreshIdentityRC(home, cfg.Email); err != nil {
+		t.Fatal(err)
+	}
+	if got := runScript("", ""); got != "|" {
+		t.Fatalf("shared-marked workspace must not fallback when HEARTH_USER is unset: got %q", got)
+	}
+	if got := runScript("alice@example.com", ""); got != want {
+		t.Fatalf("shared-marked workspace matching HEARTH_USER: got %q want %q", got, want)
+	}
+	if err := SetWorkspaceShared(home, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RefreshIdentityRC(home, cfg.Email); err != nil {
+		t.Fatal(err)
+	}
+
 	// Once a second workspace login exists on this account, identity.sh tightens to HEARTH_USER only.
 	ws2 := t.TempDir()
 	home2, err := InitWorkspace(ws2)

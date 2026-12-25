@@ -229,5 +229,14 @@ func HomeFor(cwd string) string {
 			return WorkspaceHomeHere(ws)
 		}
 	}
-	return DefaultHome()
+	def := DefaultHome()
+	if fileExists(filepath.Join(def, "config.json")) {
+		return def
+	}
+	if implicitWorkspaceFallbackAllowed() && !paths.WorkspaceDiscoveryDisabled() {
+		if fb := fallbackWorkspaceHome(); fb != "" {
+			return fb
+		}
+	}
+	return def
 }

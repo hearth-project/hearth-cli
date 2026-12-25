@@ -23,7 +23,7 @@ func setupCmd() *cobra.Command {
 	var server, email, device, caCert, invite, team string
 	var installToken string
 	var aigate bool
-	var insecure, noDaemon, yes, create, switchLogin, noRegister, noImport, noApp, full, newLogin bool
+	var insecure, noDaemon, yes, create, switchLogin, noRegister, noImport, noApp, full, newLogin, shared bool
 	var alias string
 	var continued *takenOver
 	// Activate (in the root pre-run) sets HEARTH_HOME even for an implicit
@@ -33,7 +33,10 @@ func setupCmd() *cobra.Command {
 		Use:   "setup",
 		Short: "Log in, enable SSH, and start background sync (new machine; --full also syncs skills and credentials)",
 		RunE: func(cmd *cobra.Command, _ []string) (setupErr error) {
-			home := client.Home()
+			home := client.HomeWithFallback(false)
+			if shared && client.WorkspaceOf(home) == "" && !isTTY() {
+				return errors.New("--shared requires --workspace <your directory> (or run from inside a workspace) in non-interactive mode")
+			}
 			out := newSetupOut()
 			defer func() { out.close(setupErr) }()
 			out.line("version", version)
@@ -406,9 +409,11 @@ func setupCmd() *cobra.Command {
 					return failStage(client.SetupStageNamed, err)
 				}
 				markDone(client.SetupStageNamed, alias)
-				// Where this person works on this machine: proposed from their
-				// machines of the same kind, confirmed (or changed) by them.
-				home, err = chooseSetupWorkspace(out, home, cfg, continued, staging != "")
+				// Where this person works on this machine: keep ~/.hearth for
+				// single-user installs (preserving surviving PVC workspace state
+				// on takeover), and isolate into a workspace when ~/.hearth is
+				// occupied or --shared is requested.
+				home, err = chooseSetupWorkspace(out, home, cfg, continued, staging != "" || shared)
 				if err != nil {
 					return failStage(client.SetupStageWorkspace, err)
 				}
@@ -435,7 +440,7 @@ func setupCmd() *cobra.Command {
 				namedNow = true
 			}
 			if !newLogin && resuming && !state.Done(client.SetupStageWorkspace) {
-				home, err = chooseSetupWorkspace(out, home, cfg, continued, false)
+				home, err = chooseSetupWorkspace(out, home, cfg, continued, shared)
 				if err != nil {
 					return failStage(client.SetupStageWorkspace, err)
 				}
@@ -448,6 +453,11 @@ func setupCmd() *cobra.Command {
 				markDone(client.SetupStageWorkspace, client.WorkspaceOf(home))
 			}
 
+			if shared && client.WorkspaceOf(home) != "" {
+				if err := client.SetWorkspaceShared(home, true); err != nil {
+					return failStage(client.SetupStageWorkspace, err)
+				}
+			}
 			rememberServerURL(home, cfg.Server)
 			client.RememberSetupWorkspace(home, cfg)
 			// A login reused from an earlier setup already has its home in
@@ -689,6 +699,7 @@ func setupCmd() *cobra.Command {
 	c.Flags().BoolVar(&noImport, "no-import", false, "with --full, do not auto-import this machine's skills and agents into the library")
 	c.Flags().BoolVar(&noRegister, "no-register", false, "never create the account; fail when the login does not exist")
 	c.Flags().StringVar(&team, "team", "", "join a team with this invite code, or create a team of this name")
+	c.Flags().BoolVar(&shared, "shared", false, "mark the workspace as shared by multiple people on one Unix account (disables implicit $HOME fallback)")
 	return c
 }
 
@@ -842,7 +853,10 @@ func factsMap() map[string]any {
 }
 
 // chooseSetupWorkspace honours an explicit directory or a continued device's
-// workspace. A first-time login in a terminal can choose its working directory.
+// surviving workspace. For single-user installs (mustMove == false) with a free
+// ~/.hearth, state stays in ~/.hearth without prompting; only shared-account
+// installs (mustMove == true) prompt for a dedicated workspace directory and
+// mark it shared in workspace.json.
 func chooseSetupWorkspace(out *setupOut, home string, cfg *client.Config, prev *takenOver, mustMove bool) (string, error) {
 	if client.WorkspaceOf(home) != "" || (!mustMove && os.Getenv("HEARTH_WORKSPACE") != "" && os.Getenv("HEARTH_WORKSPACE_FROM_PROFILE") == "") {
 		return home, nil
@@ -852,23 +866,29 @@ func chooseSetupWorkspace(out *setupOut, home string, cfg *client.Config, prev *
 	if prev != nil {
 		replacedID = prev.old.ID
 		if ws := client.WorkspaceOfDevice(prev.old); ws != "" && client.WorkspaceUsable(ws) && (!mustMove || filepath.Clean(ws) != filepath.Clean(h)) {
-			return moveSetupHome(out, home, h, ws, replacedID)
+			// When ~/.hearth is free, only move into the continued device's
+			// workspace if its .hearth directory actually survived on disk
+			// (e.g., a persistent volume across a container rebuild).
+			if mustMove || hasExistingDir(filepath.Join(ws, ".hearth")) {
+				nh, err := moveSetupHome(out, home, h, ws, replacedID)
+				if err == nil && mustMove && client.WorkspaceOf(nh) != "" {
+					_ = client.SetWorkspaceShared(nh, true)
+				}
+				return nh, err
+			}
 		}
 	}
-	if !isTTY() {
-		if mustMove {
-			return "", errors.New("~/.hearth holds another login: run setup again with --workspace <your directory>")
-		}
+	if !mustMove {
 		return home, nil
 	}
-	def := h
-	if mustMove {
-		def = filepath.Join(h, setupUserName(cfg.Email))
+	if !isTTY() {
+		return "", errors.New("~/.hearth holds another login: run setup again with --workspace <your directory>")
 	}
+	def := filepath.Join(h, setupUserName(cfg.Email))
 	if e, err := client.NewEngine(home); err == nil {
 		if ds, err := e.API.Devices(); err == nil {
 			sug := client.SuggestWorkspace(ds, cfg.DeviceID, client.Facts(), client.WorkspaceUsable)
-			if sug.Path != "" && (!mustMove || filepath.Clean(sug.Path) != filepath.Clean(h)) {
+			if sug.Path != "" && filepath.Clean(sug.Path) != filepath.Clean(h) {
 				def = sug.Path
 			}
 		}
@@ -876,21 +896,27 @@ func chooseSetupWorkspace(out *setupOut, home string, cfg *client.Config, prev *
 	for {
 		ans, ok := askLine(fmt.Sprintf("\nWorkspace [%s]: ", def))
 		if !ok {
-			if mustMove {
-				return "", errors.New("no directory chosen: run setup again (or pass --workspace <your directory>)")
-			}
-			return home, nil
+			return "", errors.New("no directory chosen: run setup again (or pass --workspace <your directory>)")
 		}
 		choice := def
 		if ans != "" {
 			choice = client.ExpandUserDir(ans)
 		}
-		if mustMove && filepath.Clean(choice) == filepath.Clean(h) {
+		if filepath.Clean(choice) == filepath.Clean(h) {
 			fmt.Fprintln(os.Stderr, "Choose your own directory. ~/.hearth already holds another login.")
 			continue
 		}
-		return moveSetupHome(out, home, h, choice, replacedID)
+		nh, err := moveSetupHome(out, home, h, choice, replacedID)
+		if err == nil && client.WorkspaceOf(nh) != "" {
+			_ = client.SetWorkspaceShared(nh, true)
+		}
+		return nh, err
 	}
+}
+
+func hasExistingDir(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.IsDir()
 }
 
 // setupUserName is the directory name proposed for a person's own

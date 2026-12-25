@@ -12,15 +12,48 @@ import (
 	"github.com/hearth-project/hearth-cli/internal/paths"
 )
 
+func setupHintsBucketKey(server, email string) string {
+	if server == "" || email == "" {
+		return ""
+	}
+	key := strings.Join([]string{hostKey(), strings.TrimRight(server, "/"), strings.ToLower(email)}, "\x00")
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+}
+
 // setupHintsDir is local to this Unix account, host, server and Hearth user.
 // Each file contains only a workspace path, never a login or vault key.
 func setupHintsDir(server, email string) string {
 	dir, err := os.UserCacheDir()
-	if err != nil || server == "" || email == "" {
+	bucket := setupHintsBucketKey(server, email)
+	if err != nil || bucket == "" {
 		return ""
 	}
-	key := strings.Join([]string{hostKey(), strings.TrimRight(server, "/"), strings.ToLower(email)}, "\x00")
-	return filepath.Join(dir, "hearth", "setup-workspaces", fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
+	return filepath.Join(dir, "hearth", "setup-workspaces", bucket)
+}
+
+// setupWorkspaceCacheRoots lists the cache roots where setup workspace hints
+// may live (os.UserCacheDir plus ~/.cache on hosts where XDG_CACHE_HOME varies
+// between interactive shells and subprocesses), deduplicated and TCC-safe.
+func setupWorkspaceCacheRoots() []string {
+	var roots []string
+	seen := map[string]bool{}
+	add := func(cacheDir string) {
+		if cacheDir == "" || paths.ResolvesToTCCProtectedPath(cacheDir) {
+			return
+		}
+		r := filepath.Join(filepath.Clean(cacheDir), "hearth", "setup-workspaces")
+		if !seen[r] {
+			seen[r] = true
+			roots = append(roots, r)
+		}
+	}
+	if dir, err := os.UserCacheDir(); err == nil {
+		add(dir)
+	}
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		add(filepath.Join(h, ".cache"))
+	}
+	return roots
 }
 
 // RememberSetupWorkspace lets the next install find this login even if SSH
@@ -112,8 +145,7 @@ func LocalWorkspaceLogins() []WorkspaceLogin {
 		return nil
 	}
 	candidates := map[string]bool{}
-	if cacheDir, err := os.UserCacheDir(); err == nil && cacheDir != "" {
-		root := filepath.Join(cacheDir, "hearth", "setup-workspaces")
+	for _, root := range setupWorkspaceCacheRoots() {
 		if buckets, err := os.ReadDir(root); err == nil {
 			for _, bucket := range buckets {
 				if !bucket.IsDir() {
@@ -161,6 +193,41 @@ func LocalWorkspaceLogins() []WorkspaceLogin {
 	return matches
 }
 
+// fallbackWorkspaceHome resolves a verified local workspace login when
+// HEARTH_HOME is unset, cwd is outside any workspace, and ~/.hearth has no
+// login. When HEARTH_USER is set, it matches strictly by email (if unique).
+// Otherwise it falls back only when a single non-shared, exclusive local
+// workspace login exists on this host.
+func fallbackWorkspaceHome() string {
+	if paths.WorkspaceDiscoveryDisabled() {
+		return ""
+	}
+	logins := LocalWorkspaceLogins()
+	if len(logins) == 0 {
+		return ""
+	}
+	if u := strings.TrimSpace(os.Getenv("HEARTH_USER")); u != "" {
+		var matched string
+		for _, l := range logins {
+			if strings.EqualFold(l.Config.Email, u) {
+				if matched != "" && filepath.Clean(matched) != filepath.Clean(l.Home) {
+					return ""
+				}
+				matched = l.Home
+			}
+		}
+		return matched
+	}
+	if len(logins) != 1 {
+		return ""
+	}
+	l := logins[0]
+	if IsSharedWorkspace(l.Home) || !isExclusiveWorkspaceLogin(l.Home, l.Config.Email) {
+		return ""
+	}
+	return l.Home
+}
+
 // DiagnoseNotLoggedIn enriches ErrNotLoggedIn when Hearth fell back to the
 // unlogged default ~/.hearth while one or more workspace logins exist on this
 // host (for example, in shells where HEARTH_HOME/HEARTH_USER were not set).
@@ -195,14 +262,17 @@ func DiagnoseNotLoggedIn(home string, err error) error {
 // the caller must still prove the existing login before using it.
 func SetupWorkspaces(server, email string) []WorkspaceLogin {
 	candidates := map[string]bool{}
-	if dir := setupHintsDir(server, email); dir != "" {
-		files, _ := os.ReadDir(dir)
-		for _, f := range files {
-			if !f.Type().IsRegular() || len(f.Name()) != 64 {
-				continue
-			}
-			if b, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil && filepath.IsAbs(string(b)) {
-				candidates[WorkspaceHomeFor(string(b), email)] = true
+	if bucket := setupHintsBucketKey(server, email); bucket != "" {
+		for _, root := range setupWorkspaceCacheRoots() {
+			dir := filepath.Join(root, bucket)
+			files, _ := os.ReadDir(dir)
+			for _, f := range files {
+				if !f.Type().IsRegular() || len(f.Name()) != 64 {
+					continue
+				}
+				if b, err := os.ReadFile(filepath.Join(dir, f.Name())); err == nil && filepath.IsAbs(string(b)) {
+					candidates[WorkspaceHomeFor(string(b), email)] = true
+				}
 			}
 		}
 	}

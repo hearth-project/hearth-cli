@@ -89,7 +89,9 @@ func rootCommand() *cobra.Command {
 			os.Setenv("HEARTH_HOME", client.DefaultHome())
 		}
 		if cmd.Name() != "server" && (cmd.Parent() == nil || cmd.Parent().Name() != "server") {
-			home := client.Activate()
+			isAuthMutation := (cmd.Parent() == nil || cmd.Parent() == root) &&
+				(cmd.Name() == "setup" || cmd.Name() == "login" || cmd.Name() == "register" || cmd.Name() == "init")
+			home := client.ActivateWithFallback(!isAuthMutation)
 			if !chosen && cmd.Name() != "setup" {
 				warnSharedWorkspace(home)
 			}
@@ -222,7 +224,7 @@ func readPasswordVar(envVar, prompt string, confirm bool) ([]byte, error) {
 }
 
 func initCmd() *cobra.Command {
-	var moveLogin bool
+	var moveLogin, shared bool
 	c := &cobra.Command{
 		Use:   "init [dir]",
 		Short: "Make a directory your hearth workspace (state in <dir>/.hearth; --move-login brings the login of ~/.hearth)",
@@ -284,6 +286,11 @@ func initCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if shared {
+				if err := client.SetWorkspaceShared(home, true); err != nil {
+					return err
+				}
+			}
 			if moveLogin {
 				// Links and registrations named the old home: point them here.
 				os.Setenv("HEARTH_HOME", home)
@@ -319,6 +326,7 @@ func initCmd() *cobra.Command {
 		},
 	}
 	c.Flags().BoolVar(&moveLogin, "move-login", false, "move the login and state of ~/.hearth into this workspace")
+	c.Flags().BoolVar(&shared, "shared", false, "mark this workspace as shared by multiple people on one Unix account (disables implicit $HOME fallback)")
 	return c
 }
 
