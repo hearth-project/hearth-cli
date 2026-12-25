@@ -345,6 +345,40 @@ func TestEnrollKeyJoinWaitRunLeaveCLI(t *testing.T) {
 		t.Fatal("worker state dir must not contain vault.key")
 	}
 
+	// On platforms where SSHOn defaults to false (macOS) with --no-daemon,
+	// publish a synthetic worker SSH endpoint heartbeat so step 5 exercises the
+	// SSH-ready `machine wait` path consistently across Darwin and Linux CI.
+	if joinRes.SSHPort == 0 {
+		we, err := client.NewEngine(workerDir)
+		if err != nil {
+			t.Fatalf("NewEngine(workerDir): %v", err)
+		}
+		if _, err := we.API.HeartbeatReport(
+			map[string]any{
+				"ssh": map[string]any{
+					"address":  "127.0.0.1",
+					"port":     8022,
+					"user":     "worker",
+					"host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestWorkerKey",
+					"updated":  time.Now().Unix(),
+				},
+			},
+			map[string]any{
+				"status": "ready",
+				"ssh": map[string]any{
+					"on":      true,
+					"running": true,
+					"answers": true,
+					"address": "127.0.0.1",
+					"port":    8022,
+				},
+				"checked_at": time.Now().Unix(),
+			},
+		); err != nil {
+			t.Fatalf("worker ready heartbeat: %v", err)
+		}
+	}
+
 	// 5. `machine wait` resolves the online worker and exits 0.
 	out, err = runCLI("machine", "wait", "--tag", "job-42", "--timeout", "5s", "--json")
 	if err != nil {

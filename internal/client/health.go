@@ -47,6 +47,7 @@ type HealthReport struct {
 type SSHHealth struct {
 	On      bool   `json:"on"`
 	Running bool   `json:"running"`
+	Builtin bool   `json:"builtin,omitempty"`
 	Address string `json:"address,omitempty"`
 	// Addresses: all it listens on, Address first (when more than one).
 	Addresses []string `json:"addresses,omitempty"`
@@ -60,7 +61,7 @@ type SSHHealth struct {
 // sshHealth checks this machine's sshd the way the user's devices reach it.
 func sshHealth(home string) *SSHHealth {
 	st := SSHServerStatus(home)
-	h := &SSHHealth{On: st.On, Running: st.Running, Address: st.Address, Port: st.Port, Keys: st.Keys, Detail: st.Err}
+	h := &SSHHealth{On: st.On, Running: st.Running, Builtin: st.Builtin, Address: st.Address, Port: st.Port, Keys: st.Keys, Detail: st.Err}
 	if a := loadSSHState(home).addrs(); len(a) > 1 {
 		h.Addresses = a
 	}

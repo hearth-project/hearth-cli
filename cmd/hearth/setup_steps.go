@@ -67,6 +67,9 @@ func printSetupSummary(out *setupOut, email, name, workspace, sshAddress string,
 	}
 }
 
+// detectInContainer is overridden in unit tests.
+var detectInContainer = inContainer
+
 // inContainer guesses whether this runs in a container (Docker, Kubernetes).
 func inContainer() bool {
 	if os.Getenv("KUBERNETES_SERVICE_HOST") != "" {

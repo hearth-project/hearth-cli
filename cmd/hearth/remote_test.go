@@ -2,15 +2,28 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"golang.org/x/crypto/ssh"
+
+	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/client"
+	"github.com/hearth-project/hearth-cli/internal/library"
 	"github.com/hearth-project/hearth-cli/internal/mcpserver"
 )
 
@@ -392,5 +405,323 @@ func TestParseForwardSpec(t *testing.T) {
 		if !tc.reverse && !strings.HasPrefix(disp, "local ") {
 			t.Errorf("local display = %q", disp)
 		}
+	}
+}
+
+func TestListMachinesSummarySurfacesSSHDown(t *testing.T) {
+	home := t.TempDir()
+	now := time.Now().Unix()
+	devices := []api.Device{
+		{ID: "self-id", Name: "macbook", Status: "active", Online: true, LastSeen: now},
+		{
+			ID:       "down-id",
+			Name:     "gpu-container",
+			Alias:    "gpu-a",
+			Status:   "active",
+			Online:   true,
+			LastSeen: now,
+			Env: map[string]any{
+				"status": "error",
+				"ssh": map[string]any{
+					"status": "down",
+					"detail": "no sshd on this machine",
+				},
+			},
+		},
+		{
+			ID:       "off-id",
+			Name:     "mac-mini",
+			Status:   "active",
+			Online:   true,
+			LastSeen: now,
+			Env: map[string]any{
+				"status": "ok",
+				"ssh": map[string]any{
+					"status": "off",
+				},
+			},
+		},
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/devices":
+			_ = json.NewEncoder(w).Encode(devices)
+		case "/v1/relay/status":
+			_ = json.NewEncoder(w).Encode(map[string][]string{"devices": {}})
+		case "/v1/secrets":
+			_ = json.NewEncoder(w).Encode([]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	e := &client.Engine{
+		Home: home,
+		Cfg:  &client.Config{Server: srv.URL, Email: "alice@example.com", DeviceID: "self-id", DeviceName: "macbook"},
+		API:  client.NewAPI(srv.URL, "tok", srv.Client()),
+	}
+	out, err := listMachinesSummary(context.Background(), e, false, "")
+	if err != nil {
+		t.Fatalf("listMachinesSummary: %v", err)
+	}
+	if !strings.Contains(out, "ssh:down (no sshd on this machine)") {
+		t.Fatalf("expected ssh:down detail for broken container, got:\n%s", out)
+	}
+	if !strings.Contains(out, "mac-mini (mac-mini) | online | ssh:off") {
+		t.Fatalf("expected ssh:off for machine with SSH disabled, got:\n%s", out)
+	}
+}
+
+func TestCollectOnboardAddsSSHNextStepWhenSSHDNotRunning(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HEARTH_HOME", home)
+	t.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "1")
+	t.Setenv("HOME", t.TempDir())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			w.WriteHeader(http.StatusOK)
+		case "/v1/teams", "/v1/devices", "/v1/secrets":
+			_ = json.NewEncoder(w).Encode([]any{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	if err := client.SaveConfig(home, &client.Config{
+		Server:     srv.URL,
+		Email:      "alice@example.com",
+		DeviceID:   "dev-1",
+		DeviceName: "container-1",
+		Token:      "tok",
+		Scope:      api.ScopeWorker,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	ucfg, _ := client.UserConfig(home)
+	ucfg.SSH = &library.SSHConfig{Enabled: &on}
+	if err := client.SaveUserConfig(home, ucfg); err != nil {
+		t.Fatal(err)
+	}
+	// Record an ssh state with a last_error and no running sshd.
+	if err := os.MkdirAll(filepath.Join(home, "ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, "ssh", "state.json"), []byte(`{"last_error":"no sshd on this machine"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	st := collectOnboard()
+	foundSSH := false
+	for _, n := range st.Next {
+		if n.ID == "ssh" {
+			foundSSH = true
+			if !strings.Contains(n.Why, "no sshd on this machine") || n.Command != "hearth ssh status" {
+				t.Fatalf("unexpected ssh nextStep: %+v", n)
+			}
+		}
+	}
+	if !foundSSH {
+		t.Fatalf("expected ssh nextStep when SSHOn && !Running, got %+v", st.Next)
+	}
+}
+
+func generateTestEd25519Key(t *testing.T, privPath, comment string) string {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, err := ssh.MarshalPrivateKey(priv, comment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(privPath, pem.EncodeToMemory(blk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sp, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(sp))) + " " + comment
+}
+
+// TestBuiltinSSHDChildSessionResolvesWorkspaceFallback verifies the cross-track
+// integration between Track A's detached `hearth _sshd` and Track B's exclusive
+// workspace home fallback:
+//  1. `_sshd` strips daemon-inherited HEARTH_DAEMON / HEARTH_HOME /
+//     HEARTH_NO_WORKSPACE_DISCOVERY so an SSH session landing in $HOME resolves
+//     an exclusive workspace login at $HOME/workspace/.hearth via client.Home().
+//  2. When authorized_keys carries environment="HEARTH_USER=...,HEARTH_HOME=...",
+//     `_sshd` injects those overrides and `hearth whoami` honors the explicit home.
+func TestBuiltinSSHDChildSessionResolvesWorkspaceFallback(t *testing.T) {
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh client not installed")
+	}
+	binDir := t.TempDir()
+	hearthBin := filepath.Join(binDir, "hearth")
+	if out, err := exec.Command("go", "build", "-o", hearthBin, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build hearth binary: %v\n%s", err, string(out))
+	}
+
+	fakeHome := t.TempDir()
+	// Set up an exclusive workspace login at <fakeHome>/workspace/.hearth (and NO <fakeHome>/.hearth/config.json).
+	wsDir := filepath.Join(fakeHome, "workspace")
+	if err := os.MkdirAll(wsDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("HEARTH_HOME", "")
+	t.Setenv("HEARTH_USER", "")
+	t.Setenv("HEARTH_WORKSPACE", "")
+	t.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "")
+
+	wsHome, err := client.InitWorkspace(wsDir)
+	if err != nil {
+		t.Fatalf("InitWorkspace: %v", err)
+	}
+	host, _ := os.Hostname()
+	aliceCfg := &client.Config{
+		Server:     "https://hearth.example.com",
+		Email:      "alice@example.com",
+		DeviceID:   "dev-alice",
+		DeviceName: host,
+		Token:      "tok-alice",
+	}
+	if err := client.SaveConfig(wsHome, aliceCfg); err != nil {
+		t.Fatal(err)
+	}
+	client.RememberSetupWorkspace(wsHome, aliceCfg)
+
+	// Set up a second key with explicit authorized_keys environment= override (shared mode).
+	bobHome := filepath.Join(fakeHome, "shared-bob", ".hearth")
+	if err := os.MkdirAll(bobHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SaveConfig(bobHome, &client.Config{
+		Server:     "https://hearth.example.com",
+		Email:      "bob@example.com",
+		DeviceID:   "dev-bob",
+		DeviceName: host,
+		Token:      "tok-bob",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	sshTmp := t.TempDir()
+	hostKey := filepath.Join(sshTmp, "host_ed25519")
+	hostPub := generateTestEd25519Key(t, hostKey, "test-host")
+	aliceKey := filepath.Join(sshTmp, "alice_ed25519")
+	alicePub := generateTestEd25519Key(t, aliceKey, "alice")
+	bobKey := filepath.Join(sshTmp, "bob_ed25519")
+	bobPub := generateTestEd25519Key(t, bobKey, "bob")
+
+	authFile := filepath.Join(sshTmp, "authorized_keys")
+	authBody := fmt.Sprintf(
+		"%s\nenvironment=\"HEARTH_USER=bob@example.com\",environment=\"HEARTH_HOME=%s\" %s\n",
+		alicePub, bobHome, bobPub,
+	)
+	if err := os.WriteFile(authFile, []byte(authBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	probeLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := probeLn.Addr().(*net.TCPAddr).Port
+	_ = probeLn.Close()
+
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	knownHosts := filepath.Join(sshTmp, "known_hosts")
+	if err := os.WriteFile(knownHosts, []byte(fmt.Sprintf("[127.0.0.1]:%d %s\n", port, hostPub)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Launch real `hearth _sshd` with daemon-like polluted env to confirm `_sshd`
+	// skips PersistentPreRunE and strips daemon-internal env vars in child sessions.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sshdCmd := exec.CommandContext(ctx, hearthBin,
+		"_sshd",
+		"--listen", fmt.Sprintf("127.0.0.1:%d", port),
+		"--host-key", hostKey,
+		"--authorized-keys", authFile,
+		"--user", u.Username,
+		"--permit-user-env", "HEARTH_USER,HEARTH_HOME",
+	)
+	sshdCmd.Env = append(os.Environ(),
+		"HOME="+fakeHome,
+		"HEARTH_DAEMON=1",
+		"HEARTH_NO_WORKSPACE_DISCOVERY=1",
+		"HEARTH_HOME="+filepath.Join(fakeHome, "polluted-daemon-home"),
+	)
+	if err := sshdCmd.Start(); err != nil {
+		t.Fatalf("start hearth _sshd: %v", err)
+	}
+	defer func() {
+		cancel()
+		_ = sshdCmd.Wait()
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond); err == nil {
+			_ = c.Close()
+			ready = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("hearth _sshd did not listen on 127.0.0.1:%d", port)
+	}
+
+	runSSH := func(keyPath, remoteCmd string) string {
+		t.Helper()
+		out, err := exec.Command("ssh",
+			"-F", "/dev/null",
+			"-i", keyPath,
+			"-o", "IdentitiesOnly=yes",
+			"-o", "BatchMode=yes",
+			"-o", "UserKnownHostsFile="+knownHosts,
+			"-o", "StrictHostKeyChecking=yes",
+			"-o", "LogLevel=ERROR",
+			"-p", strconv.Itoa(port),
+			"-T", u.Username+"@127.0.0.1",
+			remoteCmd,
+		).CombinedOutput()
+		if err != nil {
+			t.Fatalf("ssh %q failed: %v\n%s", remoteCmd, err, string(out))
+		}
+		return string(out)
+	}
+
+	// 1) Alice connects -> lands in fakeHome (outside workspace), daemon env vars stripped ->
+	//    Track B's client.Home() fallback resolves <fakeHome>/workspace/.hearth!
+	aliceCmd := fmt.Sprintf(`printf 'ENV=%%s|%%s|%%s\nPWD=%%s\n' "${HEARTH_DAEMON:-}" "${HEARTH_NO_WORKSPACE_DISCOVERY:-}" "${HEARTH_HOME:-}" "$(pwd)"; %s whoami; %s daemon rc status`,
+		shellQuote(hearthBin), shellQuote(hearthBin))
+	aliceOut := runSSH(aliceKey, aliceCmd)
+	if !strings.Contains(aliceOut, "ENV=||") {
+		t.Fatalf("daemon env vars leaked into child session:\n%s", aliceOut)
+	}
+	if !strings.Contains(aliceOut, "alice@example.com") || !strings.Contains(aliceOut, wsHome) {
+		t.Fatalf("expected exclusive workspace fallback to resolve alice@example.com (%s), got:\n%s", wsHome, aliceOut)
+	}
+
+	// 2) Bob connects with authorized_keys environment= -> explicit HEARTH_HOME/HEARTH_USER honored!
+	bobCmd := fmt.Sprintf(`%s whoami; %s daemon rc status`, shellQuote(hearthBin), shellQuote(hearthBin))
+	bobOut := runSSH(bobKey, bobCmd)
+	if !strings.Contains(bobOut, "bob@example.com") || !strings.Contains(bobOut, bobHome) {
+		t.Fatalf("expected authorized_keys env override to resolve bob@example.com (%s), got:\n%s", bobHome, bobOut)
 	}
 }

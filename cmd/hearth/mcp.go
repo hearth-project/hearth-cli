@@ -49,11 +49,13 @@ func mcpCmd() *cobra.Command {
 		Short: "Serve centralized skill search and multi-machine remote control over MCP on stdio",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			home := client.Home()
-			if wd, err := os.Getwd(); err == nil && client.FoundHome(home) {
-				// Registered in an agent config dir that several people may
-				// share: answer for the workspace this session runs in.
-				home = client.HomeFor(wd)
-				os.Setenv("HEARTH_HOME", home)
+			if !client.ExplicitHomeEnv() {
+				if wd, err := os.Getwd(); err == nil && client.FoundHome(home) {
+					// Registered in an agent config dir that several people may
+					// share: answer for the workspace this session runs in.
+					home = client.HomeFor(wd)
+					os.Setenv("HEARTH_HOME", home)
+				}
 			}
 			os.MkdirAll(home, 0o700)
 			svc := &mcpserver.Service{Sources: skillSources(extra), UsageLog: usageLog(),

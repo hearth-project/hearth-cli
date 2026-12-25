@@ -68,7 +68,12 @@ type TransferPathRule struct {
 type SSHConfig struct {
 	// Enabled for every machine of the account (default: on for Linux);
 	// `hearth ssh disable` turns one machine off.
-	Enabled *bool  `toml:"enabled,omitempty"`
+	Enabled *bool `toml:"enabled,omitempty"`
+	// Backend selects the inbound SSH server implementation: "auto" (default:
+	// system sshd when available, else Hearth's built-in pure-Go server),
+	// "openssh" (system sshd only), or "builtin" (always use Hearth's built-in
+	// pure-Go server).
+	Backend string `toml:"backend,omitempty"`
 	Port    int    `toml:"port,omitempty"`    // first port to try (default 8022)
 	Address string `toml:"address,omitempty"` // the one listen address (default: bond0, the addresses the host name resolves to, the routes' source addresses)
 	// ShareKeys: also accept each device's usual keys (~/.ssh/id_*.pub),

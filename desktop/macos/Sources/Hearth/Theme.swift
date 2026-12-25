@@ -323,6 +323,12 @@ enum Words {
             }
             return "Hearth 可升级到 \(p.latest ?? "新版本")"
         case "ssh_down":
+            let detail = p.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !detail.isEmpty && detail != "ssh_down" {
+                let prefix = "remote ssh does not work: "
+                let cleaned = detail.hasPrefix(prefix) ? String(detail.dropFirst(prefix.count)) : detail
+                return "远程 SSH 服务不可用：\(cleaned)"
+            }
             return "远程 SSH 服务不可用"
         case "ssh_hostkey":
             return "SSH 主机密钥发生变化，请核对后重连"

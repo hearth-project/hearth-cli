@@ -942,3 +942,94 @@ func TestMigrateCopiesEnrollKeysAndSSHKeys(t *testing.T) {
 		t.Fatalf("want migrated account_ssh_keys, got %+v", keys)
 	}
 }
+
+func TestWaitMachineDoesNotTreatRelayWithoutSSHDAsReady(t *testing.T) {
+	h := newEnrollTestHarness(t)
+	ek, auth := h.createEnrollKey(api.CreateEnrollKeyRequest{
+		Name:      "no-sshd-pool",
+		Scope:     api.ScopeWorker,
+		Ephemeral: true,
+		Tags:      []string{"gpu"},
+	})
+	code, w := h.enroll(api.EnrollLoginRequest{
+		ID:         ek.ID,
+		Auth:       auth,
+		DeviceName: "pod-no-sshd",
+		Alias:      "worker-no-sshd",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("enroll: %d", code)
+	}
+
+	// Simulate the worker's relay agent being connected while sshd failed to start.
+	h.srv.relay.mu.Lock()
+	h.srv.relay.agents[w.DeviceID] = &relayAgent{uid: 1, open: make(chan string, 1), done: make(chan struct{})}
+	h.srv.relay.mu.Unlock()
+	t.Cleanup(func() { h.srv.disconnectRelay(w.DeviceID) })
+
+	r := h.doJSON(http.MethodPost, "/v1/devices/self/heartbeat", w.Token, api.DeviceHeartbeat{
+		Health: map[string]any{
+			"status": "needs_setup",
+			"ssh": map[string]any{
+				"on":      true,
+				"running": false,
+				"answers": false,
+				"detail":  "no sshd on this machine",
+			},
+			"checked_at": h.clock.Load(),
+		},
+	})
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("heartbeat: %d", r.StatusCode)
+	}
+
+	// Even though relay is connected, sshd is down (Port==0 & answers==false), so wait must return 204.
+	wr := h.doJSON(http.MethodGet, "/v1/machines/wait?tag=gpu&timeout=0", h.token, nil)
+	wr.Body.Close()
+	if wr.StatusCode != http.StatusNoContent {
+		t.Fatalf("wait with relay only and no sshd: want 204, got %d", wr.StatusCode)
+	}
+
+	// Once worker publishes an SSH endpoint, wait succeeds and preserves Relayed=true.
+	r = h.doJSON(http.MethodPost, "/v1/devices/self/heartbeat", w.Token, api.DeviceHeartbeat{
+		Machine: map[string]any{
+			"ssh": map[string]any{
+				"address":  "127.0.0.1",
+				"port":     8022,
+				"user":     "worker",
+				"host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBuiltinKey",
+				"updated":  h.clock.Load(),
+			},
+		},
+		Health: map[string]any{
+			"status": "ready",
+			"ssh": map[string]any{
+				"on":      true,
+				"running": true,
+				"builtin": true,
+				"answers": true,
+				"address": "127.0.0.1",
+				"port":    8022,
+			},
+			"checked_at": h.clock.Load(),
+		},
+	})
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("ready heartbeat: %d", r.StatusCode)
+	}
+
+	wr = h.doJSON(http.MethodGet, "/v1/machines/wait?tag=gpu&timeout=0", h.token, nil)
+	defer wr.Body.Close()
+	if wr.StatusCode != http.StatusOK {
+		t.Fatalf("wait after ssh ready: want 200, got %d", wr.StatusCode)
+	}
+	var got api.MachineWaitResponse
+	if err := json.NewDecoder(wr.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	if !got.Relayed || got.Port != 8022 || got.Address != "127.0.0.1" {
+		t.Fatalf("unexpected wait response: %+v", got)
+	}
+}

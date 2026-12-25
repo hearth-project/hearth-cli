@@ -111,6 +111,8 @@ func TestNameContinuesOfflineMachine(t *testing.T) {
 // home; only the new login moves in.
 func TestMoveHomeOver(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	ws := filepath.Join(root, "work")
 	target := filepath.Join(ws, ".hearth")
 	os.MkdirAll(filepath.Join(target, "agent-homes", "codex"), 0o700)

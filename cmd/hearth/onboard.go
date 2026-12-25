@@ -135,8 +135,33 @@ func collectOnboard() (st onboardStatus) {
 	default:
 		st.WorkspaceSource = "none"
 	}
-	if h, _ := os.UserHomeDir(); h == "/root" && st.Workspace == "" {
-		st.SharedHome = true // GPU machines often share root between people
+	hasOtherUserLogin := func(h string) bool {
+		emails := map[string]bool{}
+		if defCfg, err := client.LoadConfig(client.DefaultHome()); err == nil && strings.TrimSpace(defCfg.Email) != "" {
+			emails[strings.ToLower(strings.TrimSpace(defCfg.Email))] = true
+		}
+		for _, l := range client.LocalWorkspaceLogins() {
+			if l.Config != nil && strings.TrimSpace(l.Config.Email) != "" {
+				emails[strings.ToLower(strings.TrimSpace(l.Config.Email))] = true
+			}
+		}
+		if len(emails) > 1 {
+			return true
+		}
+		if id, ok := client.DetectLocalIdentity(h); ok && strings.TrimSpace(id.Email) != "" {
+			me := strings.ToLower(strings.TrimSpace(id.Email))
+			for e := range emails {
+				if e != me {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if client.IsSharedWorkspace(home) || len(client.IdentityChoices(home)) > 1 || hasOtherUserLogin(home) {
+		st.SharedHome = true
+	} else if h, _ := os.UserHomeDir(); h == "/root" && st.Workspace == "" && !detectInContainer() {
+		st.SharedHome = true // bare-metal GPU machines often share root between people
 	}
 	m, _ := client.Machine(home)
 	st.Machine, st.Profiles = m.Facts.Summary(), m.Names()
@@ -285,6 +310,13 @@ func collectOnboard() (st onboardStatus) {
 	}
 	if !st.DaemonRunning {
 		add(nextStep{ID: "daemon", Why: "background sync is not running", Command: "hearth daemon start"})
+	}
+	if ss := client.SSHServerStatus(home); ss.On && !ss.Running {
+		why := "inbound SSH is enabled on this machine but sshd is not running"
+		if ss.Err != "" {
+			why += ": " + ss.Err
+		}
+		add(nextStep{ID: "ssh", Why: why, Command: "hearth ssh status"})
 	}
 	// Machines this one can SSH to but that the user's apps do not list.
 	if missing := sshConfigMissing(e); len(missing) > 0 {

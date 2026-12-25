@@ -34,6 +34,7 @@ type sharedSSHDState struct {
 	Addresses []string `json:"addresses,omitempty"`
 	Port      int      `json:"port,omitempty"`
 	Flags     int      `json:"flags,omitempty"`
+	Builtin   bool     `json:"builtin,omitempty"`
 }
 
 // sharedSSHDir holds the shared sshd's files: inside ~/.ssh, where sshd's
@@ -125,7 +126,7 @@ func sharedHasKeys(text string) bool {
 // sure the shared sshd runs on addrs (and the addresses it listened on
 // before). It updates s to point at it and returns its host key ("" when
 // it has to be probed).
-func (e *Engine) joinSharedSSHD(s *sshState, lines, addrs []string) (string, error) {
+func (e *Engine) joinSharedSSHD(s *sshState, lines, addrs []string, useBuiltin bool) (string, error) {
 	dir, err := sharedSSHDir()
 	if err != nil {
 		return "", err
@@ -158,7 +159,7 @@ func (e *Engine) joinSharedSSHD(s *sshState, lines, addrs []string) (string, err
 			all = append(all, a)
 		}
 	}
-	running := alive(st.PID) && st.Flags == sharedSSHDFlags && st.Port > 0 && len(st.Addresses) > 0 && listening(st.Addresses[0], st.Port)
+	running := alive(st.PID) && st.Flags == sharedSSHDFlags && st.Builtin == useBuiltin && st.Port > 0 && len(st.Addresses) > 0 && listening(st.Addresses[0], st.Port)
 	covers := running
 	for _, a := range addrs {
 		covers = covers && slices.Contains(st.Addresses, a)
@@ -185,11 +186,16 @@ func (e *Engine) joinSharedSSHD(s *sshState, lines, addrs []string) (string, err
 		if port == 0 {
 			return "", fmt.Errorf("no free port from %d on %s", base, strings.Join(all, ", "))
 		}
-		pid, err := startSSHD(dir, authPath, all, port, []string{"-o", "PermitUserEnvironment=" + sharedSSHEnv})
+		var pid int
+		if useBuiltin {
+			pid, err = startBuiltinSSHD(dir, authPath, all, port, nil, []string{sharedSSHEnv})
+		} else {
+			pid, err = startSSHD(dir, authPath, all, port, []string{"-o", "PermitUserEnvironment=" + sharedSSHEnv})
+		}
 		if err != nil {
 			return "", err
 		}
-		st = sharedSSHDState{PID: pid, Addresses: all, Port: port, Flags: sharedSSHDFlags}
+		st = sharedSSHDState{PID: pid, Addresses: all, Port: port, Flags: sharedSSHDFlags, Builtin: useBuiltin}
 		if err := saveSharedSSHD(dir, st); err != nil {
 			return "", err
 		}
@@ -202,7 +208,7 @@ func (e *Engine) joinSharedSSHD(s *sshState, lines, addrs []string) (string, err
 			pub = append(pub, a)
 		}
 	}
-	s.PID, s.External, s.Shared, s.Joint = 0, false, true, true
+	s.PID, s.External, s.Shared, s.Joint, s.Builtin = 0, false, true, true, st.Builtin
 	s.Address, s.Addresses, s.Port, s.Flags = pub[0], pub, st.Port, sharedSSHDFlags
 	return hostKey, nil
 }
