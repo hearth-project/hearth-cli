@@ -206,6 +206,7 @@ Flags:
       --no-import[=true|false]     with --full, do not auto-import this machine's skills and agents into the library
       --no-register[=true|false]   never create the account; fail when the login does not exist
       --server string              server URL (default: this login's, $HEARTH_SERVER, or the server hearth was installed from)
+      --shared[=true|false]        mark the workspace as shared by multiple people on one Unix account (disables implicit $HOME fallback)
       --switch[=true|false]        replace an existing login to another account or server
       --team string                join a team with this invite code, or create a team of this name
       --token string               one-time install token from an install command (the Hearth app, hearth machine install-command): log in without the password (works once, 30 minutes) [$HEARTH_INSTALL_TOKEN]
@@ -1588,6 +1589,7 @@ hearth init [dir] [flags]
 
 Flags:
       --move-login[=true|false]   move the login and state of ~/.hearth into this workspace
+      --shared[=true|false]       mark this workspace as shared by multiple people on one Unix account (disables implicit $HOME fallback)
 ```
 
 ## hearth daemon

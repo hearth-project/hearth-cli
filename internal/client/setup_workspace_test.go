@@ -204,3 +204,113 @@ func TestLocalWorkspaceLoginsAndDiagnoseNotLoggedIn(t *testing.T) {
 		t.Fatalf("non-default home should stay bare ErrNotLoggedIn, got %v", got)
 	}
 }
+
+func TestHomeExclusiveWorkspaceFallback(t *testing.T) {
+	homeRoot := t.TempDir()
+	t.Setenv("HOME", homeRoot)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(homeRoot, ".cache"))
+	t.Setenv("HEARTH_HOME", "")
+	t.Setenv("HEARTH_WORKSPACE", "")
+	t.Setenv("HEARTH_USER", "")
+	t.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "")
+
+	ws := filepath.Join(homeRoot, "workspace")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wsHome, err := InitWorkspace(ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aliceCfg := &Config{DeviceID: "dev-a", DeviceName: hostname(), Email: "alice@example.com", Server: "https://h.example.com"}
+	if err := SaveConfig(wsHome, aliceCfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. From outside any workspace, sole exclusive login resolves automatically.
+	t.Chdir(homeRoot)
+	if got := Home(); got != wsHome {
+		t.Fatalf("Home() from $HOME = %q, want %q", got, wsHome)
+	}
+	if got := HomeFor(homeRoot); got != wsHome {
+		t.Fatalf("HomeFor($HOME) = %q, want %q", got, wsHome)
+	}
+	if got := HomeWithFallback(false); got != DefaultHome() {
+		t.Fatalf("HomeWithFallback(false) = %q, want %q", got, DefaultHome())
+	}
+
+	// 2. XDG_CACHE_HOME drift still finds hints stored in $HOME/.cache.
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	if got := Home(); got != wsHome {
+		t.Fatalf("Home() with drifted XDG_CACHE_HOME = %q, want %q", got, wsHome)
+	}
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(homeRoot, ".cache"))
+
+	// 3. HEARTH_NO_WORKSPACE_DISCOVERY disables fallback (TCC guard).
+	t.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "1")
+	if got := Home(); got != DefaultHome() {
+		t.Fatalf("Home() with HEARTH_NO_WORKSPACE_DISCOVERY=1 = %q, want %q", got, DefaultHome())
+	}
+	if got := HomeFor(homeRoot); got != DefaultHome() {
+		t.Fatalf("HomeFor() with HEARTH_NO_WORKSPACE_DISCOVERY=1 = %q, want %q", got, DefaultHome())
+	}
+	t.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "")
+
+	// 4. Explicit FindWorkspace(cwd) beats fallback (a newly initialized colleague workspace).
+	wsBob := filepath.Join(homeRoot, "bob")
+	if err := os.MkdirAll(wsBob, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bobHome, err := InitWorkspace(wsBob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(wsBob)
+	if got := Home(); got != bobHome {
+		t.Fatalf("Home() inside unlogged wsBob = %q, want %q", got, bobHome)
+	}
+	t.Chdir(homeRoot)
+
+	// 5. Marking workspace shared disables unset-HEARTH_USER fallback, while HEARTH_USER still matches.
+	if err := SetWorkspaceShared(wsHome, true); err != nil {
+		t.Fatal(err)
+	}
+	if !IsSharedWorkspace(wsHome) {
+		t.Fatal("expected IsSharedWorkspace=true after SetWorkspaceShared(true)")
+	}
+	if got := Home(); got != DefaultHome() {
+		t.Fatalf("Home() with Shared=true and unset HEARTH_USER = %q, want %q", got, DefaultHome())
+	}
+	t.Setenv("HEARTH_USER", "alice@example.com")
+	if got := Home(); got != wsHome {
+		t.Fatalf("Home() with Shared=true and matching HEARTH_USER = %q, want %q", got, wsHome)
+	}
+	t.Setenv("HEARTH_USER", "bob@example.com")
+	if got := Home(); got != DefaultHome() {
+		t.Fatalf("Home() with non-matching HEARTH_USER = %q, want %q", got, DefaultHome())
+	}
+	t.Setenv("HEARTH_USER", "")
+	if err := SetWorkspaceShared(wsHome, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// 6. Second workspace login disables unset-HEARTH_USER fallback; HEARTH_USER selects per user.
+	bobCfg := &Config{DeviceID: "dev-b", DeviceName: hostname(), Email: "bob@example.com", Server: "https://h.example.com"}
+	if err := SaveConfig(bobHome, bobCfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := Home(); got != DefaultHome() {
+		t.Fatalf("Home() with 2 workspace logins and unset HEARTH_USER = %q, want %q", got, DefaultHome())
+	}
+	t.Setenv("HEARTH_USER", "alice@example.com")
+	if got := Home(); got != wsHome {
+		t.Fatalf("Home() with HEARTH_USER=alice = %q, want %q", got, wsHome)
+	}
+	t.Setenv("HEARTH_USER", "bob@example.com")
+	if got := Home(); got != bobHome {
+		t.Fatalf("Home() with HEARTH_USER=bob = %q, want %q", got, bobHome)
+	}
+	if got := HomeFor(homeRoot); got != bobHome {
+		t.Fatalf("HomeFor() with HEARTH_USER=bob = %q, want %q", got, bobHome)
+	}
+}

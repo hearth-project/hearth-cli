@@ -187,6 +187,8 @@ func TestSetupStateMatches(t *testing.T) {
 
 func TestSetupStateFollowsMoveHome(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	from := filepath.Join(root, "home", ".hearth")
 	ws := filepath.Join(root, "work")
 	if err := os.MkdirAll(from, 0o700); err != nil {
@@ -232,6 +234,8 @@ func TestSetupStateFollowsMoveHome(t *testing.T) {
 
 func TestSetupStateFollowsMoveHomeOver(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CACHE_HOME", filepath.Join(root, "cache"))
 	ws := filepath.Join(root, "work")
 	target := filepath.Join(ws, ".hearth")
 	if err := os.MkdirAll(target, 0o700); err != nil {

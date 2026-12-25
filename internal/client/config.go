@@ -11,16 +11,52 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 
 	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/crypto"
 )
 
+var (
+	implicitWorkspaceFallbackDisabled atomic.Bool
+	explicitHomeEnvSet                atomic.Bool
+)
+
+// SetImplicitWorkspaceFallback enables or disables falling back to a verified
+// local workspace login when HEARTH_HOME is unset, cwd is outside any workspace,
+// and ~/.hearth has no login.
+func SetImplicitWorkspaceFallback(enabled bool) {
+	implicitWorkspaceFallbackDisabled.Store(!enabled)
+}
+
+func implicitWorkspaceFallbackAllowed() bool {
+	return !implicitWorkspaceFallbackDisabled.Load()
+}
+
+// ExplicitHomeEnv reports whether HEARTH_HOME was already set in the environment
+// before Activate ran (for example, by the user or by --workspace).
+func ExplicitHomeEnv() bool {
+	return explicitHomeEnvSet.Load()
+}
+
+// SetExplicitHomeEnv overrides the recorded explicit HEARTH_HOME state (tests).
+func SetExplicitHomeEnv(explicit bool) {
+	explicitHomeEnvSet.Store(explicit)
+}
+
 // Home returns the client state directory: $HEARTH_HOME, else the
 // .hearth directory of the workspace containing the current directory
 // (found like .git, so several people sharing one Unix account each get
-// their own state), else ~/.hearth.
+// their own state), else ~/.hearth (falling back to a sole exclusive or
+// HEARTH_USER-matched local workspace login when ~/.hearth is unlogged).
 func Home() string {
+	return HomeWithFallback(implicitWorkspaceFallbackAllowed())
+}
+
+// HomeWithFallback resolves the client state directory with explicit control
+// over whether an unlogged ~/.hearth may fall back to a local workspace login.
+func HomeWithFallback(allowFallback bool) string {
 	if h := os.Getenv("HEARTH_HOME"); h != "" {
 		return h
 	}
@@ -31,18 +67,24 @@ func Home() string {
 			}
 		}
 	}
-	h, err := os.UserHomeDir()
-	if err != nil {
-		return ".hearth"
+	def := DefaultHome()
+	if fileExists(filepath.Join(def, "config.json")) {
+		return def
 	}
-	return filepath.Join(h, ".hearth")
+	if allowFallback && !paths.WorkspaceDiscoveryDisabled() {
+		if fb := fallbackWorkspaceHome(); fb != "" {
+			return fb
+		}
+	}
+	return def
 }
 
 // workspaceMarker marks <workspace>/.hearth as a workspace's state dir.
 const workspaceMarker = "workspace.json"
 
 type workspaceFile struct {
-	Path string `json:"path"`
+	Path   string `json:"path"`
+	Shared bool   `json:"shared,omitempty"`
 }
 
 // FindWorkspace walks up from dir to the nearest initialised workspace.
@@ -85,7 +127,9 @@ func InitWorkspaceHome(dir, home string) (string, error) {
 	}
 	// The marker FindWorkspace looks for, also when this machine's home is
 	// another one (a shared disk where another machine owns <ws>/.hearth).
-	if WorkspaceOf(base) == "" {
+	var baseFile workspaceFile
+	baseHasMarker := loadJSON(filepath.Join(base, workspaceMarker), &baseFile) == nil && baseFile.Path != ""
+	if !baseHasMarker {
 		if err := saveJSON(filepath.Join(base, workspaceMarker), workspaceFile{Path: abs}); err != nil {
 			return "", err
 		}
@@ -103,7 +147,73 @@ func InitWorkspaceHome(dir, home string) (string, error) {
 	if err := adoptCA(home); err != nil {
 		return "", err
 	}
-	return home, saveJSON(filepath.Join(home, workspaceMarker), workspaceFile{Path: abs})
+	var homeFile workspaceFile
+	_ = loadJSON(filepath.Join(home, workspaceMarker), &homeFile)
+	shared := baseFile.Shared || homeFile.Shared || strings.Contains(filepath.ToSlash(filepath.Clean(home)), "/.hearth/users/")
+	return home, saveJSON(filepath.Join(home, workspaceMarker), workspaceFile{Path: abs, Shared: shared})
+}
+
+// IsSharedWorkspace reports whether home belongs to a multi-user shared
+// workspace (explicitly marked shared in workspace.json, located under
+// <ws>/.hearth/users/, or sharing a workspace that has user subdirectories).
+func IsSharedWorkspace(home string) bool {
+	if home == "" {
+		return false
+	}
+	clean := filepath.Clean(home)
+	if strings.Contains(filepath.ToSlash(clean), "/.hearth/users/") {
+		return true
+	}
+	var w workspaceFile
+	if loadJSON(filepath.Join(clean, workspaceMarker), &w) != nil || w.Path == "" {
+		return false
+	}
+	if w.Shared {
+		return true
+	}
+	base := filepath.Join(w.Path, ".hearth")
+	if filepath.Clean(base) != clean {
+		var bw workspaceFile
+		if loadJSON(filepath.Join(base, workspaceMarker), &bw) == nil && bw.Shared {
+			return true
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(base, "users")); err == nil {
+		for _, e := range entries {
+			if e.IsDir() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// SetWorkspaceShared records whether an initialized workspace home is shared
+// across multiple people on the same Unix account.
+func SetWorkspaceShared(home string, shared bool) error {
+	clean := filepath.Clean(home)
+	var w workspaceFile
+	if err := loadJSON(filepath.Join(clean, workspaceMarker), &w); err != nil {
+		return err
+	}
+	if w.Path == "" {
+		return fmt.Errorf("%s is not a workspace home", home)
+	}
+	w.Shared = shared
+	if err := saveJSON(filepath.Join(clean, workspaceMarker), w); err != nil {
+		return err
+	}
+	if shared {
+		base := filepath.Join(w.Path, ".hearth")
+		if filepath.Clean(base) != clean {
+			var bw workspaceFile
+			if loadJSON(filepath.Join(base, workspaceMarker), &bw) == nil && bw.Path != "" && !bw.Shared {
+				bw.Shared = true
+				_ = saveJSON(filepath.Join(base, workspaceMarker), bw)
+			}
+		}
+	}
+	return nil
 }
 
 // InitOnlyFile reports whether a file in a home is one InitWorkspace writes
@@ -179,7 +289,14 @@ func WorkspaceOf(home string) string {
 // HEARTH_WORKSPACE and the configured agent homes (CODEX_HOME, ...),
 // without overriding values the user already set.
 func Activate() string {
-	home := Home()
+	return ActivateWithFallback(implicitWorkspaceFallbackAllowed())
+}
+
+// ActivateWithFallback is Activate with explicit control over whether an
+// unlogged ~/.hearth may fall back to a local workspace login.
+func ActivateWithFallback(allowFallback bool) string {
+	explicitHomeEnvSet.Store(strings.TrimSpace(os.Getenv("HEARTH_HOME")) != "")
+	home := HomeWithFallback(allowFallback)
 	os.Setenv("HEARTH_HOME", home)
 	if ws := WorkspaceOf(home); ws != "" && os.Getenv("HEARTH_WORKSPACE") == "" {
 		os.Setenv("HEARTH_WORKSPACE", ws)
@@ -316,6 +433,9 @@ func SaveConfig(home string, c *Config) error {
 	}
 	if !c.Ephemeral && !c.IsWorker() {
 		claimHost(home)
+		if WorkspaceOf(home) != "" {
+			RememberSetupWorkspace(home, c)
+		}
 	}
 	return nil
 }

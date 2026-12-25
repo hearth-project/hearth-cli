@@ -1,11 +1,13 @@
 package main
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/hearth-project/hearth-cli/internal/api"
 	"github.com/hearth-project/hearth-cli/internal/client"
 )
 
@@ -172,5 +174,189 @@ func TestSetupWorkspaceMustMoveOutOfSharedHome(t *testing.T) {
 		if got := setupUserName(in); got != want {
 			t.Errorf("setupUserName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestChooseSetupWorkspaceSingleUserAndPVCTakeover(t *testing.T) {
+	homeRoot := t.TempDir()
+	t.Setenv("HOME", homeRoot)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HEARTH_WORKSPACE", "")
+	t.Setenv("HEARTH_WORKSPACE_FROM_PROFILE", "")
+
+	defHome := client.DefaultHome()
+	if err := client.SaveConfig(defHome, &client.Config{
+		Server: "https://hearth.example.org", Email: "alice@example.com", DeviceID: "new-dev",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out := newSetupOut()
+	defer out.close(nil)
+	cfg, _ := client.LoadConfig(defHome)
+
+	// 1. Fresh single-user setup (mustMove=false, prev=nil) stays in ~/.hearth without prompting.
+	got, err := chooseSetupWorkspace(out, defHome, cfg, nil, false)
+	if err != nil || got != defHome {
+		t.Fatalf("fresh single-user chooseSetupWorkspace = %q, %v; want %q", got, err, defHome)
+	}
+
+	// 2. Takeover when previous device's workspace has NO surviving .hearth on disk stays in ~/.hearth.
+	emptyWS := filepath.Join(homeRoot, "empty-ws")
+	if err := os.MkdirAll(emptyWS, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prevNoPVC := &takenOver{old: api.Device{
+		ID:      "old-dev",
+		Machine: map[string]any{"workspace": emptyWS},
+	}}
+	got, err = chooseSetupWorkspace(out, defHome, cfg, prevNoPVC, false)
+	if err != nil || got != defHome {
+		t.Fatalf("takeover without surviving .hearth = %q, %v; want %q", got, err, defHome)
+	}
+
+	// 3. Takeover when previous device's workspace HAS surviving .hearth on disk (PVC) reuses it.
+	pvcWS := filepath.Join(homeRoot, "pvc-ws")
+	pvcHearth := filepath.Join(pvcWS, ".hearth")
+	if err := os.MkdirAll(filepath.Join(pvcHearth, "library"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	host, _ := os.Hostname()
+	if err := client.SaveConfig(pvcHearth, &client.Config{
+		Server: "https://hearth.example.org", Email: "alice@example.com", DeviceID: "old-pvc", DeviceName: host,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prevPVC := &takenOver{old: api.Device{
+		ID:      "old-pvc",
+		Machine: map[string]any{"workspace": pvcWS},
+	}}
+	got, err = chooseSetupWorkspace(out, defHome, cfg, prevPVC, false)
+	if err != nil || got != pvcHearth {
+		t.Fatalf("takeover with surviving PVC .hearth = %q, %v; want %q", got, err, pvcHearth)
+	}
+	if client.IsSharedWorkspace(got) {
+		t.Fatal("single-user PVC takeover should not mark workspace shared")
+	}
+
+	// 4. mustMove=true takeover marks the moved workspace Shared=true.
+	staging, err := client.NewSetupHome()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(staging)
+	if err := client.SaveConfig(staging, &client.Config{
+		Server: "https://hearth.example.org", Email: "bob@example.com", DeviceID: "bob-dev",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bobWS := filepath.Join(homeRoot, "bob-ws")
+	if err := os.MkdirAll(bobWS, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prevShared := &takenOver{old: api.Device{
+		ID:      "old-bob",
+		Machine: map[string]any{"workspace": bobWS},
+	}}
+	got, err = chooseSetupWorkspace(out, staging, &client.Config{Email: "bob@example.com"}, prevShared, true)
+	if err != nil || filepath.Clean(got) != filepath.Clean(filepath.Join(bobWS, ".hearth")) {
+		t.Fatalf("mustMove=true takeover = %q, %v", got, err)
+	}
+	if !client.IsSharedWorkspace(got) {
+		t.Fatal("mustMove=true must mark workspace Shared=true")
+	}
+}
+
+func TestSetupSharedFlagAndSecondUserAuthGuard(t *testing.T) {
+	homeRoot := t.TempDir()
+	t.Setenv("HOME", homeRoot)
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("HEARTH_HOME", "")
+	t.Setenv("HEARTH_WORKSPACE", "")
+	t.Setenv("HEARTH_USER", "")
+	t.Setenv("HEARTH_NO_WORKSPACE_DISCOVERY", "")
+	t.Setenv("HEARTH_INSTALL_TOKEN", "")
+
+	// 1. `hearth init --shared <dir>` creates a shared workspace (no $HOME fallback).
+	sharedDir := filepath.Join(homeRoot, "shared-ws")
+	if err := os.MkdirAll(sharedDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(homeRoot)
+	root := rootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"init", "--shared", sharedDir})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("hearth init --shared: %v", err)
+	}
+	sharedHome := filepath.Join(sharedDir, ".hearth")
+	if !client.IsSharedWorkspace(sharedHome) {
+		t.Fatal("hearth init --shared did not mark workspace Shared=true")
+	}
+
+	// 2. `hearth setup --shared` non-TTY outside any workspace fails before login.
+	t.Setenv("HEARTH_HOME", "")
+	t.Setenv("HEARTH_WORKSPACE", "")
+	root = rootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"setup", "--shared", "--server", "https://hearth.example.org"})
+	if err := root.Execute(); err == nil || !strings.Contains(err.Error(), "--shared requires --workspace") {
+		t.Fatalf("hearth setup --shared non-TTY: got %v", err)
+	}
+
+	// 3. Shared-root 2nd-user guard: Alice has an exclusive workspace login,
+	//    and Bob runs `hearth setup` / `hearth login` / `hearth init` from $HOME.
+	//    Auth-mutation commands must NOT fall back into Alice's workspace.
+	aliceWS := filepath.Join(homeRoot, "alice-ws")
+	if err := os.MkdirAll(aliceWS, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	aliceHome, err := client.InitWorkspace(aliceWS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _ := os.Hostname()
+	if err := client.SaveConfig(aliceHome, &client.Config{
+		Server: "https://hearth.example.org", Email: "alice@example.com", DeviceID: "alice-dev", DeviceName: host,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(homeRoot)
+	// Confirm normal read command resolves Alice's exclusive workspace.
+	t.Setenv("HEARTH_HOME", "")
+	if got := client.Home(); got != aliceHome {
+		t.Fatalf("expected normal Home() to resolve Alice's exclusive workspace %q, got %q", aliceHome, got)
+	}
+	// Now Bob runs `hearth setup` from $HOME with an incomplete one-time token (stops before network).
+	t.Setenv("HEARTH_HOME", "")
+	t.Setenv("HEARTH_WORKSPACE", "")
+	root = rootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"setup", "--server", "https://hearth.example.org", "--token", "test-only"})
+	err = root.Execute()
+	if err == nil || !strings.Contains(err.Error(), "requires --email") {
+		t.Fatalf("setup from $HOME: unexpected err %v", err)
+	}
+	if got := os.Getenv("HEARTH_HOME"); filepath.Clean(got) != filepath.Clean(client.DefaultHome()) {
+		t.Fatalf("auth-mutation setup fell back into Alice's workspace: HEARTH_HOME=%q, want %q", got, client.DefaultHome())
+	}
+	// Bob runs `hearth init` for his own directory from $HOME.
+	bobWS := filepath.Join(homeRoot, "bob-ws")
+	if err := os.MkdirAll(bobWS, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HEARTH_HOME", "")
+	t.Setenv("HEARTH_WORKSPACE", "")
+	root = rootCommand()
+	root.SetOut(io.Discard)
+	root.SetErr(io.Discard)
+	root.SetArgs([]string{"init", bobWS})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("hearth init bob-ws from $HOME: %v", err)
+	}
+	if got := os.Getenv("HEARTH_HOME"); filepath.Clean(got) != filepath.Clean(client.DefaultHome()) {
+		t.Fatalf("auth-mutation init fell back into Alice's workspace: HEARTH_HOME=%q, want %q", got, client.DefaultHome())
 	}
 }

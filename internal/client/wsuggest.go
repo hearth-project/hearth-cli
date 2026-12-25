@@ -171,6 +171,9 @@ func MoveHome(from, ws string) (string, error) {
 	}
 	rehomeSetupState(target, abs)
 	rehomeRC(from, target)
+	if cfg, err := readConfig(target); err == nil && !cfg.Ephemeral && !cfg.IsWorker() {
+		RememberSetupWorkspace(target, cfg)
+	}
 	return target, nil
 }
 
